@@ -895,7 +895,7 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .ops-results .panel-head { gap: 8px; }
 .ops-results.folded > :not(.panel-head) { display: none; }
 /* Liseré orange sous le header */
-.topbar { border-bottom: 3px solid #F28C28; }
+.topbar { border-bottom: 5px solid #FF7A00; }
 /* Calendrier : pleine largeur sous le header */
 /* Le calendrier remplit tout l'espace sous le header, même quand le menu passe sur deux lignes (téléphone) */
 .shell:has(.main-full) { height: 100vh; height: 100dvh; }

@@ -120,7 +120,7 @@ html:not([data-theme]) .fab { background: #0E8A9A; box-shadow: 0 10px 24px -8px 
 }
 
 /* Liseré au-dessus des jours : orange fixe, fin (comme sous le header Gestion) */
-.cal-grid::before { background: #F28C28 !important; animation: none !important; height: 3px !important; }
+.cal-grid::before { background: #FF7A00 !important; animation: none !important; height: 5px !important; }
 html:not([data-theme]) .cal-table th.sunday-head { background: #34506F; color: #fff; }
 html:not([data-theme]) .cal-table th, html:not([data-theme]) .cal-table thead { box-shadow: none; }
 
