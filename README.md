@@ -31,6 +31,7 @@ Les données (`data/`), les sauvegardes et `config.json` ne sont **jamais** sur 
    (envoie les changements sur GitHub).
 2. Sur chaque autre PC : double-cliquer sur **Mettre à jour Gestion** (ou `Mettre-a-jour.bat`).
    Le serveur redémarre tout seul ; recharger la page (F5). Les données ne sont pas touchées.
+   (Seul le serveur de ce dossier est redémarré, grâce à `data/server.pid`.)
 
 ## Sauvegardes
 
