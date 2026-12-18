@@ -930,3 +930,7 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .backup-list { list-style: none; margin: 6px 0 0; padding: 0; }
 .backup-list li { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .backup-body code { font-size: 12px; word-break: break-all; }
+
+/* Logo MCN rond dans le header ; avatar = icône (pas d'initiales) */
+.topbar .brand-mark, .auth-side .brand-mark { width: 48px; height: 48px; border-radius: 50%; padding: 0; background: transparent; object-fit: contain; }
+.avatar svg { width: 20px; height: 20px; }

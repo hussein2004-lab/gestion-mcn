@@ -45,7 +45,7 @@ export async function renderDashboard(main) {
 
   mount(main, 
     h('div', { class: 'page-head' },
-      h('div', {}, h('h1', {}, `${hello}, ${state.me.name.split(' ')[0]}`), h('div', { class: 'sub' }, fdateLong(d.today))),
+      h('div', {}, h('h1', {}, hello), h('div', { class: 'sub' }, fdateLong(d.today))),
       strip.length || blocks.length ? reportButtons(() => dashboardReport(d), '') : null),
     h('div', { class: 'dash' },
       strip.length ? h('div', { class: 'span-12 stats' }, strip) : null,

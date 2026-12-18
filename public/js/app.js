@@ -133,10 +133,9 @@ let mainEl, navEl;
 function renderShell() {
   navEl = h('nav', { class: 'nav', 'aria-label': 'Navigation principale' });
   mainEl = h('main', { class: 'main', id: 'main', tabindex: '-1' });
-  const initials = state.me.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   const chip = h('button', { class: 'user-chip', type: 'button', 'aria-label': 'Mon compte' },
-    h('span', { class: 'avatar', 'aria-hidden': 'true' }, initials),
-    h('span', { class: 'who' }, h('b', {}, state.me.name), h('small', {}, state.me.is_owner ? 'Gérant' : 'Sous-admin')),
+    h('span', { class: 'avatar', 'aria-hidden': 'true' }, icon('user')),
+    h('span', { class: 'who' }, h('b', {}, state.me.is_owner ? 'Gérant' : 'Sous-admin')),
     icon('down'));
   chip.querySelector('svg:last-child').style.cssText = 'width:16px;height:16px;color:var(--muted)';
   chip.addEventListener('click', () => popMenu(chip, [
