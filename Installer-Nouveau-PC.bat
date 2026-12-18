@@ -33,8 +33,13 @@ function New-Shortcut($path, $target, $arguments, $style) {
   $s.Save()
 }
 
+# Journal de l'installation sur le Bureau : à envoyer en cas de problème
+$Log = Join-Path $Desk 'Gestion-installation-journal.txt'
+try { Start-Transcript -Path $Log -Force | Out-Null } catch {}
+
 try {
   Write-Host 'INSTALLATION DE GESTION SUR CE PC' -ForegroundColor Green
+  Write-Host "Windows : $([Environment]::OSVersion.VersionString) | Utilisateur : $env:USERNAME | $(Get-Date)"
 
   # 1. Git
   Write-Step 'Git'
@@ -117,4 +122,8 @@ try {
 } catch {
   Write-Host ''
   Write-Host "ERREUR : $($_.Exception.Message)" -ForegroundColor Red
+  Write-Host ''
+  Write-Host "Envoyez le fichier « Gestion-installation-journal.txt » (sur le Bureau) pour que le problème soit corrigé." -ForegroundColor Yellow
+} finally {
+  try { Stop-Transcript | Out-Null } catch {}
 }
