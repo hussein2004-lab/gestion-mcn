@@ -1,0 +1,21 @@
+{
+  "name": "gestion-quincaillerie",
+  "version": "1.0.0",
+  "description": "Gestion de quincaillerie : clients, compte siège, cahier de jour",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "express": "^4.22.3",
+    "nodemailer": "^10.6.7"
+  },
+  "private": true
+}

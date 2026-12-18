@@ -1,0 +1,409 @@
+import { mount,
+  h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, fdateLong, addDays, icon, iconBtn, attempt, canWrite,
+  confirmDialog, bubble, amountInput, parseAmount, toast, localToday, modal, segmented,
+} from '../core.js';
+import { filterBar, periodLabel, norm } from '../filters.js';
+import { filtersText, fileName } from '../print.js';
+
+const CATS = [['generale', 'Dépenses générales'], ['journalier', 'Journalier'], ['dechargement', 'Déchargement'], ['gazoil', 'Gazoil']];
+const catLabel = Object.fromEntries(CATS);
+const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
+const WEEK = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+
+const shiftMonth = (ym, n) => {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+export async function renderCahier(main, date) {
+  date = date || localToday();
+  const ym = date.slice(0, 7);
+  const [d, month] = await Promise.all([GET(`/cahier/${date}`), GET(`/cahier-mois/${ym}`)]);
+  const write = canWrite('cahier');
+  const reload = () => renderCahier(main, date);
+  const go = (iso) => { location.hash = `#/cahier/${iso}`; };
+  const t = d.totals;
+
+  const dayInput = h('input', { type: 'date', class: 'input', value: date, 'aria-label': 'Jour affiché' });
+  dayInput.addEventListener('change', () => dayInput.value && go(dayInput.value));
+
+  const head = h('div', { class: 'page-head' },
+    h('div', {}, h('h1', {}, 'Cahier de jour'), h('div', { class: 'sub', style: { textTransform: 'capitalize' } }, fdateLong(date))),
+    h('div', { class: 'day-nav' },
+      iconBtn('chevL', 'Jour précédent', () => go(addDays(date, -1))),
+      dayInput,
+      iconBtn('chevR', 'Jour suivant', () => go(addDays(date, 1))),
+      date !== localToday() ? h('button', { class: 'btn btn-sm', onclick: () => go(localToday()) }, 'Aujourd’hui') : null,
+      h('a', { class: 'btn btn-sm', href: '#/cahier/recherche' }, icon('search'), 'Rechercher / filtrer')));
+
+  // ---------- Résultat du jour, tout en haut ----------
+  const entrees = t.factures + t.versements;
+  const sorties = t.depenses + t.salaires + t.banque;
+  const result = h('section', { class: 'day-result', 'aria-label': 'Fond de caisse du jour' },
+    h('div', { class: 'dr-main' },
+      h('div', { class: 'dr-label' }, 'Fond de caisse du jour'),
+      h('div', { class: `dr-value ${t.fond < 0 ? 'neg' : ''}` }, fcfa(t.fond))),
+    h('div', { class: 'dr-parts' },
+      h('div', {}, h('span', {}, 'Fond précédent'), h('b', { class: 'num' }, fcfa(t.precedent))),
+      h('div', { class: 'in' }, h('span', {}, 'Entrées'), h('b', { class: 'num' }, `+ ${fcfa(entrees)}`)),
+      h('div', { class: 'out' }, h('span', {}, 'Sorties'), h('b', { class: 'num' }, `− ${fcfa(sorties)}`))));
+
+  const sec = (op, title, total, hint, ...content) => h('section', { class: 'slip-sec' },
+    h('div', { class: `slip-op ${op === '+' ? 'plus' : op === '−' ? 'minus' : ''}`, 'aria-hidden': 'true' }, op),
+    h('div', { class: 'slip-body' },
+      h('div', { class: 'slip-title' }, h('h2', {}, title), total !== null ? h('div', { class: 'total' }, fcfa(total)) : null),
+      hint ? h('div', { class: 'slip-hint' }, hint) : null, ...content));
+  const group = (cls, title, sub, ...secs) => h('div', { class: `slip-group ${cls}` },
+    h('div', { class: 'slip-group-head' }, h('h2', {}, title), h('span', { class: 'num' }, sub)), ...secs);
+  const empty = (txt) => h('div', { class: 'muted xs' }, txt);
+
+  // ---------- Fond de caisse précédent ----------
+  let fondSec;
+  if (d.previous_date) {
+    fondSec = sec('', 'Fond de caisse précédent', t.precedent,
+      h('span', {}, 'Reporté automatiquement du ', h('a', { href: `#/cahier/${d.previous_date}` }, fdate(d.previous_date)), '.'));
+  } else {
+    const fondInput = amountInput({ value: t.precedent ? fmt(t.precedent) : '', 'aria-label': 'Fond de caisse de départ', disabled: !write });
+    const saveFond = async () => {
+      const n = parseAmount(fondInput.value || '0');
+      if (Number.isNaN(n) || n < 0) return toast('Montant invalide', 'error');
+      if (n === t.precedent) return;
+      if (await attempt(() => PUT('/fond-initial', { amount: n }), 'Fond de caisse de départ enregistré')) reload();
+    };
+    fondInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveFond(); } });
+    fondSec = sec('', 'Fond de caisse de départ', null,
+      'Premier jour du cahier : saisissez l’argent déjà en caisse. Ensuite, il se reporte tout seul d’un jour à l’autre.',
+      h('div', { class: 'big-input' }, fondInput, write ? h('button', { class: 'btn btn-primary', onclick: saveFond }, 'Enregistrer') : null));
+    fondSec.classList.add('fond-first');
+  }
+
+  // ---------- Entrées ----------
+  const factInput = amountInput({ value: t.factures ? fmt(t.factures) : '', 'aria-label': 'Total des factures du jour', disabled: !write });
+  const saveFact = async () => {
+    const n = parseAmount(factInput.value || '0');
+    if (Number.isNaN(n) || n < 0) return toast('Montant invalide', 'error');
+    if (n === t.factures) return;
+    if (await attempt(() => PUT(`/cahier/${date}`, { total_factures: n }), 'Total des factures enregistré')) reload();
+  };
+  factInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveFact(); } });
+  factInput.addEventListener('change', saveFact);
+  factInput.addEventListener('focus', () => factInput.select());
+
+  const versLines = d.versements.map((v) => {
+    const who = h('a', { class: 'who', href: `#/clients/${v.client_id}` }, v.client);
+    bubble(who, () => h('div', {},
+      h('div', { class: 'b-title' }, v.client), h('div', { class: 'b-sub' }, `${v.is_small ? 'Petit client, ' : ''}${v.city}, saisi à ${v.created_at.slice(11, 16)}`)));
+    return h('div', { class: 'slip-line' }, h('span', { class: 'tag versement' }, 'Versement'), h('span', {}, who, h('span', { class: 'muted' }, ` ${v.designation}`)), h('span'), h('span', { class: 'amount' }, fcfa(v.amount)));
+  });
+
+  // ---------- Sorties ----------
+  const expLines = d.expenses.map((x) => h('div', { class: 'slip-line' },
+    h('span', { class: `tag cat-${x.category}` }, catLabel[x.category]), h('span', {}, x.designation || h('span', { class: 'muted' }, 'Sans désignation')),
+    write ? h('span', { class: 'row-actions' },
+      iconBtn('edit', 'Modifier la dépense', () => editExpense(x, reload)),
+      iconBtn('trash', 'Supprimer la dépense', async () => {
+        if (await confirmDialog('Supprimer la dépense', `Supprimer ${catLabel[x.category].toLowerCase()} de ${fcfa(x.amount)} ?`))
+          await attempt(() => DEL(`/expenses/${x.id}`), 'Dépense supprimée') && reload();
+      })) : h('span'),
+    h('span', { class: 'amount' }, fcfa(x.amount))));
+  const catSums = CATS.map(([k, l]) => [k, l, d.expenses.filter((x) => x.category === k).reduce((a, x) => a + x.amount, 0)]).filter(([, , v]) => v);
+
+  const salLines = d.salaries.map((s) => h('div', { class: `slip-line ${s.red ? 'red' : ''}` },
+    h('span', { class: 'tag', style: s.red ? { background: 'var(--debt-soft)', color: 'var(--debt)' } : null }, 'Salaire'),
+    h('span', { class: 'strong' }, s.designation),
+    write ? h('span', { class: 'row-actions' },
+      iconBtn('flag', s.red ? 'Retirer le rouge' : 'Mettre en rouge', () => attempt(() => PATCH(`/salaries/${s.id}`, { red: !s.red })).then(reload)),
+      iconBtn('trash', 'Supprimer le retrait', async () => {
+        if (await confirmDialog('Supprimer le retrait', `Supprimer le retrait de ${s.designation} (${fcfa(s.amount)}) ?`))
+          await attempt(() => DEL(`/salaries/${s.id}`), 'Retrait supprimé') && reload();
+      })) : h('span'),
+    h('span', { class: 'amount' }, fcfa(s.amount))));
+
+  const report = async (b, cancel, days = 1) => {
+    const r = await attempt(() => POST(`/cahier/banque/${b.id}/report`, { cancel, days }));
+    if (!r) return;
+    toast(cancel || r.cahier_date === b.date ? `Versement remis au ${fdate(b.date)}` : `Versement déplacé au ${fdate(r.cahier_date)}`);
+    reload();
+  };
+  const verb = (b) => (b.cahier_date > b.date ? 'Reporté' : 'Avancé');
+  const bankLabel = (b) => h('span', {}, b.designation || h('span', { class: 'muted' }, 'Versement siège'), b.bank ? h('span', { class: 'muted' }, ` · ${b.bank}`) : null);
+  const bankLines = d.bank.map((b) => {
+    const moved = b.cahier_date && b.cahier_date !== b.date;
+    return h('div', { class: 'slip-line' },
+      h('span', { class: 'tag' }, b.payment_type),
+      h('span', {}, bankLabel(b), moved ? h('span', { class: 'tag moved-tag' }, `${verb(b)} du ${fdate(b.date)}`) : null),
+      write ? h('span', { class: 'row-actions' },
+        moved ? iconBtn('undo', `Remettre au ${fdate(b.date)} (date du compte siège)`, () => report(b, true)) : null,
+        iconBtn('prev', 'Mettre au jour précédent', () => report(b, false, -1)),
+        iconBtn('next', 'Reporter au jour suivant', () => report(b, false, 1))) : h('span'),
+      h('span', { class: 'amount' }, fcfa(b.amount)));
+  });
+  d.bank_moved.forEach((b) => bankLines.push(h('div', { class: 'slip-line moved-out' },
+    h('span', { class: 'tag' }, b.payment_type),
+    h('span', {}, bankLabel(b), ' ', h('a', { class: 'tag moved-tag', href: `#/cahier/${b.cahier_date}` }, `${verb(b)} au ${fdate(b.cahier_date)}`)),
+    write ? h('span', { class: 'row-actions' }, iconBtn('undo', 'Annuler le report', () => report(b, true))) : h('span'),
+    h('span', { class: 'amount' }, fcfa(b.amount)))));
+
+  const note = h('textarea', { class: 'input', rows: 3, placeholder: 'Remarques sur la journée…', disabled: !write }, d.book.note || '');
+  note.addEventListener('change', () => attempt(() => PUT(`/cahier/${date}`, { note: note.value }), 'Note enregistrée'));
+
+  const day = h('div', { class: 'cahier-day' },
+    result,
+    h('div', { class: 'slip' },
+      fondSec,
+      group('g-in', 'Entrées', `+ ${fcfa(entrees)}`,
+        sec('+', 'Total des factures du jour', t.factures, 'Saisi à la main. Appuyez sur Entrée pour enregistrer.',
+          h('div', { class: 'big-input' }, factInput, write ? h('button', { class: 'btn', onclick: saveFact }, 'Enregistrer') : null)),
+        sec('+', 'Versements clients', t.versements, 'Repris automatiquement des fiches clients.',
+          h('div', { class: 'slip-lines' }, versLines.length ? versLines : empty('Aucun versement client ce jour.')))),
+      group('g-out', 'Sorties', `− ${fcfa(sorties)}`,
+        sec('−', 'Dépenses', t.depenses, null,
+          catSums.length ? h('div', { class: 'cat-sums' }, catSums.map(([k, l, v]) => h('span', { class: `tag cat-${k}` }, `${l} : ${fmt(v)}`))) : null,
+          h('div', { class: 'slip-lines' }, expLines.length ? expLines : (write ? null : empty('Aucune dépense ce jour.'))),
+          write ? expenseForm(date, reload) : null),
+        sec('−', 'Retraits de salaires', t.salaires, write ? 'Le drapeau met un retrait en rouge.' : null,
+          h('div', { class: 'slip-lines' }, salLines.length ? salLines : (write ? null : empty('Aucun retrait ce jour.'))),
+          write ? salaryForm(date, reload) : null),
+        sec('−', 'Versements à la banque', t.banque, h('span', {}, 'Repris automatiquement du ', h('a', { href: '#/siege' }, 'compte siège'), '.', write ? ' Les flèches ← → mettent un versement au jour précédent ou suivant, sans changer sa date au compte siège.' : ''),
+          h('div', { class: 'slip-lines' }, bankLines.length ? bankLines : empty('Aucun versement à la banque ce jour.')))),
+      h('section', { class: 'slip-note' }, h('label', { class: 'field' }, h('span', {}, 'Note du jour'), note)),
+      h('div', { class: 'fond-formula' },
+        `Calcul : ${fmt(t.precedent)} + ${fmt(t.factures)} + ${fmt(t.versements)} − ${fmt(t.depenses)} − ${fmt(t.salaires)} − ${fmt(t.banque)} = ${fmt(t.fond)} F`)));
+
+  mount(main, head, h('div', { class: 'cahier-page' }, monthPanel(month, date, go), day));
+}
+
+// ---------- Panneau de gauche : le mois ----------
+function monthPanel(mo, date, go) {
+  const [y, m] = mo.month.split('-').map(Number);
+  const today = localToday();
+  const offset = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+  const cells = [...Array(offset)].map(() => h('span', { class: 'cal-pad' }));
+  mo.days.forEach((dd) => {
+    const n = Number(dd.date.slice(8));
+    const cls = ['cal-day', dd.active ? 'active' : '', dd.date === date ? 'sel' : '', dd.date === today ? 'today' : ''].filter(Boolean).join(' ');
+    const b = h('button', { type: 'button', class: cls, onclick: () => go(dd.date), 'aria-label': fdateLong(dd.date), 'aria-current': dd.date === date ? 'date' : null }, String(n));
+    if (dd.active) bubble(b, () => h('div', {}, h('div', { class: 'b-title' }, fdate(dd.date)), h('div', { class: 'b-sub' }, `Fond de caisse : ${fcfa(dd.fond)}`)));
+    cells.push(b);
+  });
+
+  const T = mo.totals;
+  const maxCat = Math.max(1, ...Object.values(mo.categories));
+  const row = (cls, label, v, sign = '') => h('div', { class: `mo-row ${cls}` }, h('span', {}, label), h('b', { class: 'num' }, `${v ? sign : ''}${fcfa(v)}`));
+
+  return h('aside', { class: 'month-panel', 'aria-label': `Récapitulatif de ${MONTHS[m - 1]} ${y}` },
+    h('div', { class: 'panel mo-card' },
+      h('div', { class: 'mo-head' },
+        iconBtn('chevL', 'Mois précédent', () => go(`${shiftMonth(mo.month, -1)}-01`)),
+        h('h2', {}, `${MONTHS[m - 1]} ${y}`),
+        iconBtn('chevR', 'Mois suivant', () => go(`${shiftMonth(mo.month, 1)}-01`))),
+      h('div', { class: 'cal' }, WEEK.map((w) => h('span', { class: 'cal-wd', 'aria-hidden': 'true' }, w)), cells),
+      h('div', { class: 'cal-legend' }, h('span', { class: 'dot' }), 'Jour avec des opérations')),
+
+    h('div', { class: 'panel mo-card' },
+      h('h3', { class: 'mo-title' }, 'Totaux du mois'),
+      row('in', 'Versements clients', T.versements, '+ '),
+      row('out', 'Versements à la banque', T.banque, '− '),
+      row('out strong-row', 'Total des dépenses', T.depenses, '− '),
+      h('div', { class: 'mo-cats' }, CATS.map(([k, l]) => {
+        const v = mo.categories[k] || 0;
+        return h('div', { class: 'mo-cat' },
+          h('div', { class: 'mo-cat-top' }, h('span', {}, l), h('b', { class: 'num' }, fcfa(v))),
+          h('div', { class: 'mo-bar' }, h('i', { class: `cat-${k}`, style: { width: `${(v / maxCat) * 100}%` } })));
+      })),
+      h('div', { class: 'mo-sep' }),
+      row('', 'Factures du mois', T.factures),
+      row('', 'Retraits de salaires', T.salaires)),
+
+    h('div', { class: 'panel mo-card mo-fond' },
+      row('', 'Fond de caisse au début du mois', mo.fond_debut),
+      row('strong-row', 'Fond de caisse à la fin du mois', mo.fond_fin)));
+}
+
+function expenseForm(date, reload) {
+  const last = localStorage.getItem('expCat') || 'generale';
+  const cat = segmented(CATS.map(([k, l]) => [k, l]), last, (v) => { localStorage.setItem('expCat', v); des.focus(); }, 'sm cat-seg');
+  const des = h('input', { class: 'input', placeholder: 'Désignation (facultatif)', 'aria-label': 'Désignation de la dépense' });
+  const amt = amountInput({ 'aria-label': 'Montant de la dépense', placeholder: 'Montant' });
+  const form = h('form', { class: 'slip-add-wrap' },
+    h('div', { class: 'slip-add-label' }, 'Nouvelle dépense :'), cat,
+    h('div', { class: 'slip-add two' }, des, amt, h('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, icon('plus'), 'Ajouter')));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const n = parseAmount(amt.value);
+    if (!n) { toast('Saisissez le montant de la dépense', 'error'); return amt.focus(); }
+    if (await attempt(() => POST('/expenses', { date, category: cat.get(), designation: des.value, amount: n }), `${catLabel[cat.get()]} ajouté(e)`)) {
+      await reload(); document.querySelector('[aria-label="Désignation de la dépense"]')?.focus();
+    }
+  });
+  return form;
+}
+
+function salaryForm(date, reload) {
+  const des = h('input', { class: 'input', placeholder: 'Nom de l’employé', 'aria-label': 'Nom de l’employé' });
+  const amt = amountInput({ 'aria-label': 'Montant du retrait', placeholder: 'Montant' });
+  const form = h('form', { class: 'slip-add two' }, des, amt, h('button', { class: 'btn btn-sm', type: 'submit' }, icon('plus'), 'Ajouter'));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const n = parseAmount(amt.value);
+    if (!des.value.trim()) { toast('Saisissez le nom de l’employé', 'error'); return des.focus(); }
+    if (!n) { toast('Saisissez le montant du retrait', 'error'); return amt.focus(); }
+    if (await attempt(() => POST('/salaries', { date, designation: des.value, amount: n }), 'Retrait ajouté')) {
+      await reload(); document.querySelector('[aria-label="Nom de l’employé"]')?.focus();
+    }
+  });
+  return form;
+}
+
+function editExpense(x, reload) {
+  const cat = h('select', { class: 'select input' }, CATS.map(([k, l]) => h('option', { value: k, selected: k === x.category }, l)));
+  const des = h('input', { class: 'input', value: x.designation });
+  const amt = amountInput({ value: fmt(x.amount) });
+  modal({
+    title: 'Modifier la dépense',
+    body: [h('label', { class: 'field' }, h('span', {}, 'Catégorie'), cat), h('label', { class: 'field' }, h('span', {}, 'Désignation'), des), h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), amt)],
+    actions: [{ label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
+      if (await attempt(() => PATCH(`/expenses/${x.id}`, { category: cat.value, designation: des.value, amount: parseAmount(amt.value) }), 'Dépense modifiée')) { close(); reload(); }
+    } }],
+  });
+}
+
+// ---------- Recherche et filtres sur une période ----------
+const RUBRIQUES = [
+  ['', 'Toutes les lignes'],
+  ['entrees', 'Toutes les entrées'],
+  ['factures', 'Factures du jour'],
+  ['versement', 'Versements clients'],
+  ['sorties', 'Toutes les sorties'],
+  ['depense', 'Toutes les dépenses'],
+  ...CATS.map(([k, l]) => [k, `Dépenses · ${l}`]),
+  ['salaire', 'Retraits de salaires'],
+  ['salaire-rouge', 'Retraits de salaires en rouge'],
+  ['salaire-normal', 'Retraits de salaires (sans les rouges)'],
+  ['banque', 'Versements à la banque'],
+];
+const rubLabel = Object.fromEntries(RUBRIQUES);
+const KIND = { factures: 'Factures', versement: 'Versement client', salaire: 'Salaire', banque: 'Banque' };
+const isIn = (l) => l.kind === 'factures' || l.kind === 'versement';
+const lineLabel = (l) => (l.kind === 'depense' ? catLabel[l.category] : l.kind === 'salaire' && l.red ? 'Salaire (rouge)' : KIND[l.kind]);
+function matchRub(l, r) {
+  if (!r) return true;
+  if (r === 'entrees') return isIn(l);
+  if (r === 'sorties') return !isIn(l);
+  if (r === 'salaire-rouge') return l.kind === 'salaire' && l.red;
+  if (r === 'salaire-normal') return l.kind === 'salaire' && !l.red;
+  if (catLabel[r]) return l.kind === 'depense' && l.category === r;
+  return l.kind === r;
+}
+const signed = (l) => (isIn(l) ? l.amount : -l.amount);
+
+export async function renderCahierSearch(main) {
+  const [y, m] = localToday().split('-');
+  const tbody = h('tbody');
+  const cards = h('div', { class: 'cahier-cards' });
+  const summary = h('div', { class: 'filter-summary' });
+  let data = { lines: [], fond_debut: 0, fond_fin: 0 };
+  let loadedFor = null;
+
+  const fb = filterBar('cahier', ['q', 'period'], () => draw(), {
+    placeholder: 'Désignation, nom de l’employé, client, montant…',
+    defaults: { from: `${y}-${m}-01`, to: localToday() },
+    selects: [{ key: 'rub', label: 'Rubrique', options: RUBRIQUES }],
+    onReport: async (st) => { await load(st); return cahierReport(data, select(st), st); },
+  });
+
+  async function load(st) {
+    const k = `${st.from}|${st.to}`;
+    if (loadedFor === k) return;
+    const p = new URLSearchParams();
+    if (st.from) p.set('from', st.from);
+    if (st.to) p.set('to', st.to);
+    data = await GET(`/cahier-lignes?${p}`);
+    loadedFor = k;
+  }
+  const textHit = (l, q) => !q || norm(l.designation).includes(q) || norm(lineLabel(l)).includes(q) || String(l.amount).includes(q);
+  const select = (st) => data.lines.filter((l) => matchRub(l, st.rub) && textHit(l, norm(st.q)));
+
+  async function draw() {
+    const st = fb.state;
+    try { await load(st); } catch (e) { toast(e.message, 'error'); return; }
+    const list = select(st);
+    const inPeriodText = data.lines.filter((l) => textHit(l, norm(st.q)));
+    const sum = (f) => inPeriodText.filter(f).reduce((a, l) => a + l.amount, 0);
+
+    // Totaux de la période, rubrique par rubrique
+    const card = (label, v, cls, rub) => h('button', { type: 'button', class: `cahier-card ${st.rub === rub ? 'on' : ''}`,
+      title: 'Afficher seulement ces lignes', onclick: () => setRub(rub) },
+      h('span', {}, label), h('b', { class: `num ${cls}` }, fcfa(v)));
+    cards.replaceChildren(
+      card('Factures du jour', sum((l) => l.kind === 'factures'), '', 'factures'),
+      card('Versements clients', sum((l) => l.kind === 'versement'), 'credit', 'versement'),
+      ...CATS.map(([k, l]) => card(l, sum((x) => x.kind === 'depense' && x.category === k), 'debt', k)),
+      card('Total des dépenses', sum((l) => l.kind === 'depense'), 'debt', 'depense'),
+      card('Retraits de salaires', sum((l) => l.kind === 'salaire'), 'debt', 'salaire'),
+      card('Dont en rouge', sum((l) => l.kind === 'salaire' && l.red), 'debt red-card', 'salaire-rouge'),
+      card('Versements à la banque', sum((l) => l.kind === 'banque'), 'debt', 'banque'),
+      h('div', { class: 'cahier-card fond' }, h('span', {}, 'Fond de caisse début → fin'),
+        h('b', { class: 'num' }, `${fmt(data.fond_debut)} → ${fcfa(data.fond_fin)}`)));
+
+    const total = list.reduce((a, l) => a + signed(l), 0);
+    tbody.replaceChildren(...(list.length ? list.map((l) => h('tr', { class: l.red ? 'sal-red' : '' },
+      h('td', { class: 'amount' }, h('a', { href: `#/cahier/${l.date}` }, fdate(l.date))),
+      h('td', {}, h('span', { class: `tag ${l.kind === 'depense' ? `cat-${l.category}` : ''}`, style: l.red ? { background: 'var(--debt-soft)', color: 'var(--debt)' } : null }, lineLabel(l))),
+      h('td', {}, l.kind === 'versement' ? h('a', { href: `#/clients/${l.client_id}` }, l.designation) : (l.designation || h('span', { class: 'muted' }, 'Sans désignation'))),
+      h('td', { class: `r amount strong ${isIn(l) ? 'credit' : 'debt'}` }, `${isIn(l) ? '+' : '−'}${fmt(l.amount)}`)))
+      : [h('tr', {}, h('td', { colspan: 4 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne'), 'Essayez une autre période ou une autre rubrique.')))]));
+    summary.hidden = false;
+    summary.replaceChildren(
+      h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''}, ${periodLabel(st)}${st.rub ? ` · ${rubLabel[st.rub]}` : ''}`),
+      h('span', {}, 'Total : ', h('b', { class: `num ${total < 0 ? 'debt' : 'credit'}` }, `${total < 0 ? '−' : '+'}${fcfa(Math.abs(total))}`)));
+  }
+  function setRub(rub) {
+    const s = fb.el.querySelector('select[aria-label="Rubrique"]');
+    const v = fb.state.rub === rub ? '' : rub;
+    s.value = v; s.dispatchEvent(new Event('change'));
+  }
+
+  mount(main,
+    h('div', { class: 'crumbs' }, h('a', { href: '#/cahier' }, 'Cahier de jour'), ' › Recherche'),
+    h('div', { class: 'page-head' },
+      h('div', {}, h('h1', {}, 'Recherche dans le cahier'),
+        h('div', { class: 'sub' }, 'Totaux et lignes du cahier sur une période : gazoil, salaires en rouge, versements… Cliquez sur un total pour n’afficher que ces lignes.')),
+      h('div', { class: 'toolbar' }, h('a', { class: 'btn', href: '#/cahier' }, 'Retour au cahier'))),
+    h('div', { class: 'panel panel-filters standalone' }, fb.el),
+    cards,
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-filters' }, summary),
+      h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'grid' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Rubrique'), h('th', {}, 'Désignation'), h('th', { class: 'r' }, 'Montant (F CFA)'))),
+        tbody))));
+  await draw();
+}
+
+function cahierReport(data, list, st) {
+  const sum = (f) => data.lines.filter(f).reduce((a, l) => a + l.amount, 0);
+  const total = list.reduce((a, l) => a + signed(l), 0);
+  const dateFile = (d) => d && fdate(d).replace(/\//g, '-');
+  const title = st.rub ? `Cahier de jour · ${rubLabel[st.rub]}` : 'Cahier de jour';
+  const summary = [['Lignes', String(list.length)], ['Total de la sélection', `${total < 0 ? '−' : '+'}${fmt(Math.abs(total))}`, total < 0 ? 'debt' : 'credit']];
+  if (!st.rub || st.rub === 'entrees' || st.rub === 'sorties') {
+    summary.push(['Factures du jour', fmt(sum((l) => l.kind === 'factures'))], ['Versements clients', fmt(sum((l) => l.kind === 'versement')), 'credit']);
+    for (const [k, l] of CATS) { const v = sum((x) => x.kind === 'depense' && x.category === k); if (v) summary.push([l, fmt(v), 'debt']); }
+    summary.push(['Salaires', fmt(sum((l) => l.kind === 'salaire')), 'debt'], ['Dont en rouge', fmt(sum((l) => l.kind === 'salaire' && l.red)), 'debt'],
+      ['Versements banque', fmt(sum((l) => l.kind === 'banque')), 'debt']);
+  }
+  if (st.from || st.to) summary.push(['Fond de caisse début', fmt(data.fond_debut)], ['Fond de caisse fin', fmt(data.fond_fin)]);
+  return {
+    title,
+    filename: fileName(st.rub ? `Cahier ${rubLabel[st.rub]}` : 'Cahier de jour', dateFile(st.from), dateFile(st.to)),
+    filters: [filtersText({ from: st.from, to: st.to, q: st.q }), st.rub ? `Rubrique : ${rubLabel[st.rub]}` : ''].filter(Boolean).join('   ·   '),
+    summary,
+    sections: [{
+      columns: [{ label: 'Date' }, { label: 'Rubrique' }, { label: 'Désignation' }, { label: 'Montant (F CFA)', align: 'r' }],
+      rows: list.map((l) => [fdate(l.date), { text: lineLabel(l), cls: l.red ? 'debt strong' : '' }, l.designation || '',
+        { text: `${isIn(l) ? '+' : '−'}${fmt(l.amount)}`, cls: isIn(l) ? 'credit' : 'debt' }]),
+      foot: list.length ? [['', '', 'Total', { text: `${total < 0 ? '−' : '+'}${fmt(Math.abs(total))}`, cls: total < 0 ? 'debt' : 'credit' }]] : [],
+    }],
+  };
+}

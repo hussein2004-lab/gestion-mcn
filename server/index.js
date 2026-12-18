@@ -1,0 +1,664 @@
+const path = require('path');
+const fs = require('fs');
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const { db, getSettings, tx } = require('./db');
+const A = require('./auth');
+const mail = require('./mail');
+
+const app = express();
+app.use(express.json({ limit: '5mb' }));
+app.use(cookieParser());
+// Le calendrier est revérifié à chaque ouverture : ses mises à jour s'affichent tout de suite
+app.use('/calendrier', (req, res, next) => { res.set('Cache-Control', 'no-cache'); next(); });
+app.use(express.static(path.join(__dirname, '..', 'public')));
+
+const api = express.Router();
+app.use('/api', api);
+
+// ---------- Utilitaires ----------
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+const dateOr = (s) => (isDate(s) ? s : today());
+const toAmount = (v) => {
+  const n = Math.round(Number(String(v ?? '').replace(/[\s ]/g, '').replace(',', '.')));
+  if (!Number.isFinite(n) || n < 0) throw httpError(400, 'Montant invalide');
+  return n;
+};
+const str = (v, max = 300) => String(v ?? '').trim().slice(0, max);
+function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
+const parseJSON = (s, d = {}) => { try { return JSON.parse(s); } catch { return d; } };
+const wrap = (fn) => (req, res, next) => { try { const r = fn(req, res, next); if (r && r.catch) r.catch(next); } catch (e) { next(e); } };
+
+function setSessionCookie(res, userId) {
+  const { token, maxAge } = A.createSession(userId);
+  res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', maxAge });
+}
+
+// ---------- Installation (premier gérant) ----------
+api.get('/setup', (req, res) => {
+  res.json({ needsSetup: db.prepare('SELECT COUNT(*) c FROM users').get().c === 0 });
+});
+api.post('/setup', wrap((req, res) => {
+  if (db.prepare('SELECT COUNT(*) c FROM users').get().c > 0) throw httpError(400, 'Le gérant existe déjà');
+  const name = str(req.body.name, 100), email = str(req.body.email, 200).toLowerCase(), pw = String(req.body.password || '');
+  if (!name || !email.includes('@')) throw httpError(400, 'Nom et e-mail valides requis');
+  if (pw.length < 6) throw httpError(400, 'Le mot de passe doit faire au moins 6 caractères');
+  const r = db.prepare('INSERT INTO users(name,email,password_hash,is_owner,perms) VALUES (?,?,?,1,?)')
+    .run(name, email, A.hash(pw), '{}');
+  setSessionCookie(res, r.lastInsertRowid);
+  res.json({ ok: true });
+}));
+
+// ---------- Connexion ----------
+api.post('/login', wrap((req, res) => {
+  const email = str(req.body.email, 200).toLowerCase();
+  const u = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  if (!u || !A.verify(String(req.body.password || ''), u.password_hash)) throw httpError(401, 'E-mail ou mot de passe incorrect');
+  if (!u.active) throw httpError(403, 'Ce compte est désactivé. Contactez le gérant.');
+  db.prepare("UPDATE users SET last_login = datetime('now','localtime') WHERE id = ?").run(u.id);
+  setSessionCookie(res, u.id);
+  res.json({ user: A.publicUser(u) });
+}));
+
+api.use(A.authenticate);
+
+api.post('/logout', (req, res) => {
+  db.prepare('DELETE FROM sessions WHERE token = ?').run(req.cookies.sid);
+  res.clearCookie('sid');
+  res.json({ ok: true });
+});
+
+api.get('/me', (req, res) => res.json({ user: A.publicUser(req.user), settings: getSettings(), today: today() }));
+
+api.post('/me/password', wrap((req, res) => {
+  const { current, next: nw } = req.body;
+  if (!req.user.must_change_password && !A.verify(String(current || ''), req.user.password_hash)) throw httpError(400, 'Mot de passe actuel incorrect');
+  if (String(nw || '').length < 6) throw httpError(400, 'Le nouveau mot de passe doit faire au moins 6 caractères');
+  db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(A.hash(String(nw)), req.user.id);
+  res.json({ ok: true });
+}));
+
+// ---------- Utilisateurs (sous-admins) ----------
+const canManage = (req, target) => {
+  if (target.is_owner) return false;
+  if (target.id === req.user.id) return false;
+  return req.user.is_owner || req.perms.users;
+};
+
+api.get('/users', A.can('users'), (req, res) => {
+  const rows = db.prepare('SELECT * FROM users ORDER BY is_owner DESC, name').all();
+  res.json({ users: rows.map(A.publicUser), smtp: mail.isConfigured() });
+});
+
+api.post('/users', A.can('users'), wrap(async (req, res) => {
+  const name = str(req.body.name, 100), email = str(req.body.email, 200).toLowerCase();
+  if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw httpError(400, 'Nom et e-mail valides requis');
+  if (db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) throw httpError(400, 'Cet e-mail est déjà utilisé');
+  const password = A.generatePassword();
+  const mustChange = req.body.must_change_password !== false;
+  const perms = A.capPerms(req.body.perms, req.user);
+  const r = db.prepare('INSERT INTO users(name,email,password_hash,must_change_password,perms,created_by) VALUES (?,?,?,?,?,?)')
+    .run(name, email, A.hash(password), mustChange ? 1 : 0, JSON.stringify(perms), req.user.id);
+  const m = await mail.sendMail(mail.credentialsMail({ name, email, password, mustChange }));
+  res.json({ user: A.publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(r.lastInsertRowid)), mail: m, password });
+}));
+
+api.patch('/users/:id', A.can('users'), wrap((req, res) => {
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.params.id);
+  if (!u) throw httpError(404, 'Utilisateur introuvable');
+  if (!canManage(req, u)) throw httpError(403, 'Vous ne pouvez pas modifier ce compte');
+  const b = req.body;
+  if (b.name !== undefined) db.prepare('UPDATE users SET name=? WHERE id=?').run(str(b.name, 100) || u.name, u.id);
+  if (b.active !== undefined) {
+    db.prepare('UPDATE users SET active=? WHERE id=?').run(b.active ? 1 : 0, u.id);
+    if (!b.active) db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
+  }
+  if (b.must_change_password !== undefined) db.prepare('UPDATE users SET must_change_password=? WHERE id=?').run(b.must_change_password ? 1 : 0, u.id);
+  if (b.perms !== undefined) db.prepare('UPDATE users SET perms=? WHERE id=?').run(JSON.stringify(A.capPerms(b.perms, req.user)), u.id);
+  res.json({ user: A.publicUser(db.prepare('SELECT * FROM users WHERE id=?').get(u.id)) });
+}));
+
+api.post('/users/:id/reset-password', A.can('users'), wrap(async (req, res) => {
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.params.id);
+  if (!u) throw httpError(404, 'Utilisateur introuvable');
+  if (!canManage(req, u)) throw httpError(403, 'Vous ne pouvez pas modifier ce compte');
+  const password = A.generatePassword();
+  const mustChange = req.body.must_change_password !== false;
+  db.prepare('UPDATE users SET password_hash=?, must_change_password=? WHERE id=?').run(A.hash(password), mustChange ? 1 : 0, u.id);
+  db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
+  const m = await mail.sendMail(mail.credentialsMail({ name: u.name, email: u.email, password, mustChange }));
+  res.json({ mail: m, password });
+}));
+
+api.delete('/users/:id', A.can('users'), wrap((req, res) => {
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.params.id);
+  if (!u) throw httpError(404, 'Utilisateur introuvable');
+  if (!canManage(req, u)) throw httpError(403, 'Vous ne pouvez pas supprimer ce compte');
+  db.prepare('DELETE FROM users WHERE id=?').run(u.id);
+  res.json({ ok: true });
+}));
+
+// ---------- Paramètres (nomenclatures) ----------
+api.get('/settings', (req, res) => res.json(getSettings()));
+api.put('/settings', A.can('settings'), wrap((req, res) => {
+  const allowed = ['prefix_facture', 'prefix_retour', 'label_versement', 'fond_initial'];
+  const up = db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+  for (const k of allowed) {
+    if (req.body[k] === undefined) continue;
+    const v = k === 'fond_initial' ? String(Math.round(Number(String(req.body[k]).replace(/\s/g, '')) || 0)) : str(req.body[k], 80);
+    if (!v && k !== 'fond_initial') throw httpError(400, 'Valeur vide');
+    up.run(k, v);
+  }
+  res.json(getSettings());
+}));
+
+// Nomenclatures spéciales (factures, retours, versements) : [{ id, type, code, name, color }]
+api.put('/settings/special-kinds', A.can('settings'), wrap((req, res) => {
+  const list = Array.isArray(req.body.kinds) ? req.body.kinds.slice(0, 60) : null;
+  if (!list) throw httpError(400, 'Liste invalide');
+  const seen = new Set();
+  const out = list.map((k) => {
+    const type = ['facture', 'retour', 'versement'].includes(k.type) ? k.type : null;
+    const code = str(k.code, 30).toUpperCase();
+    const name = str(k.name, 50);
+    if (!type) throw httpError(400, 'Type de nomenclature invalide');
+    if (!code) throw httpError(400, 'Chaque nomenclature spéciale doit avoir un code');
+    if (seen.has(type + code)) throw httpError(400, `Le code ${code} est en double`);
+    seen.add(type + code);
+    const id = /^k[a-z0-9]{4,20}$/.test(k.id || '') ? k.id : 'k' + Math.random().toString(36).slice(2, 10);
+    const color = /^#[0-9a-f]{6}$/i.test(k.color || '') ? k.color : '#7C5CD6';
+    return { id, type, code, name: name || code, color };
+  });
+  db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('special_kinds', JSON.stringify(out));
+  res.json(getSettings());
+}));
+
+// ---------- Villes & clients ----------
+const balanceSql = `COALESCE((SELECT SUM(amount*sign) FROM transactions t WHERE t.client_id = c.id),0)`;
+
+api.get('/clients/overview', A.can('clients', 'read'), (req, res) => {
+  const cities = db.prepare('SELECT * FROM cities ORDER BY position, name').all();
+  const clients = db.prepare(`SELECT c.*, ${balanceSql} AS balance FROM clients c ORDER BY c.name COLLATE NOCASE`).all();
+  // Opérations de tous les clients : la page filtre les tableaux par période / type sans autre requête
+  const allTx = db.prepare(`SELECT t.id, t.client_id, t.date, t.type, t.designation, t.amount, t.sign, t.kind FROM transactions t
+                            ORDER BY t.date, t.id`).all();
+  const txBy = {};
+  for (const t of allTx) (txBy[t.client_id] ||= []).push(t);
+  const out = cities.map((ci) => ({
+    ...ci,
+    clients: clients.filter((c) => c.city_id === ci.id && !c.is_small).map((c) => ({ ...c, entries: txBy[c.id] || [] })),
+    small: clients.filter((c) => c.city_id === ci.id && c.is_small).map((c) => ({ ...c, entries: txBy[c.id] || [] })),
+  }));
+  res.json({ cities: out });
+});
+
+api.post('/cities', A.can('clients', 'write'), wrap((req, res) => {
+  const name = str(req.body.name, 60);
+  if (!name) throw httpError(400, 'Nom de ville requis');
+  if (db.prepare('SELECT 1 FROM cities WHERE name=?').get(name)) throw httpError(400, 'Cette ville existe déjà');
+  const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 p FROM cities').get().p;
+  const r = db.prepare('INSERT INTO cities(name,position) VALUES (?,?)').run(name, pos);
+  res.json({ id: Number(r.lastInsertRowid) });
+}));
+api.patch('/cities/:id', A.can('clients', 'write'), wrap((req, res) => {
+  if (req.body.name !== undefined) {
+    const name = str(req.body.name, 60);
+    if (!name) throw httpError(400, 'Nom de ville requis');
+    db.prepare('UPDATE cities SET name=? WHERE id=?').run(name, req.params.id);
+  }
+  if (req.body.position !== undefined) db.prepare('UPDATE cities SET position=? WHERE id=?').run(Number(req.body.position) || 0, req.params.id);
+  res.json({ ok: true });
+}));
+api.delete('/cities/:id', A.can('clients', 'write'), wrap((req, res) => {
+  const n = db.prepare('SELECT COUNT(*) c FROM clients WHERE city_id=?').get(req.params.id).c;
+  if (n) throw httpError(400, `Impossible : ${n} client(s) sont rattachés à cette ville. Déplacez-les ou supprimez-les d'abord.`);
+  db.prepare('DELETE FROM cities WHERE id=?').run(req.params.id);
+  res.json({ ok: true });
+}));
+
+function cleanEmail(v) {
+  const e = str(v, 120);
+  if (!e) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw httpError(400, 'Adresse e-mail invalide');
+  return e;
+}
+api.post('/clients', A.can('clients', 'write'), wrap((req, res) => {
+  const name = str(req.body.name, 100);
+  if (!name) throw httpError(400, 'Nom du client requis');
+  if (!db.prepare('SELECT 1 FROM cities WHERE id=?').get(req.body.city_id)) throw httpError(400, 'Ville inconnue');
+  const r = db.prepare('INSERT INTO clients(city_id,name,is_small,phone,email,ncc,notes) VALUES (?,?,?,?,?,?,?)')
+    .run(req.body.city_id, name, req.body.is_small ? 1 : 0, str(req.body.phone, 40) || null,
+      cleanEmail(req.body.email), str(req.body.ncc, 40) || null, str(req.body.notes, 2000) || null);
+  res.json({ id: Number(r.lastInsertRowid) });
+}));
+
+api.get('/clients/search', A.can('clients', 'read'), (req, res) => {
+  const q = `%${str(req.query.q, 60)}%`;
+  res.json(db.prepare(`SELECT c.id, c.name, c.is_small, ci.name AS city, ${balanceSql} AS balance FROM clients c
+                       JOIN cities ci ON ci.id=c.city_id WHERE c.name LIKE ? ORDER BY c.name LIMIT 12`).all(q));
+});
+
+// Recherche d'opérations, tous clients confondus (filtres : période, type, ville, texte)
+api.get('/transactions', A.can('clients', 'read'), (req, res) => {
+  const where = [], args = [];
+  const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+  if (isDate(req.query.from)) { where.push('t.date >= ?'); args.push(req.query.from); }
+  if (isDate(req.query.to)) { where.push('t.date <= ?'); args.push(req.query.to); }
+  if (['facture', 'retour', 'versement', 'autre'].includes(req.query.type)) { where.push('t.type = ?'); args.push(req.query.type); }
+  if (Number(req.query.city_id)) { where.push('c.city_id = ?'); args.push(Number(req.query.city_id)); }
+  if (req.query.kind === 'std') where.push('t.kind IS NULL');
+  else if (req.query.kind === 'special') where.push('t.kind IS NOT NULL');
+  else if (req.query.kind) { where.push('t.kind = ?'); args.push(str(req.query.kind, 40)); }
+  const q = str(req.query.q, 80);
+  if (q) {
+    const digits = q.replace(/[\s  ]/g, '');
+    where.push('(c.name LIKE ? OR c.phone LIKE ? OR c.ncc LIKE ? OR t.designation LIKE ? OR CAST(t.amount AS TEXT) = ?)');
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, digits);
+  }
+  const LIMIT = 2000;
+  const rows = db.prepare(`SELECT t.id, t.client_id, t.date, t.type, t.designation, t.amount, t.sign, t.kind,
+                                  c.name AS client, c.is_small, ci.name AS city
+                           FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id
+                           ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+                           ORDER BY t.date DESC, t.id DESC LIMIT ${LIMIT + 1}`).all(...args);
+  const totals = db.prepare(`SELECT t.type, SUM(t.amount*t.sign) s, COUNT(*) n
+                             FROM transactions t JOIN clients c ON c.id=t.client_id
+                             ${where.length ? 'WHERE ' + where.join(' AND ') : ''} GROUP BY t.type`).all(...args);
+  res.json({ rows: rows.slice(0, LIMIT), truncated: rows.length > LIMIT, totals });
+});
+
+api.get('/clients/:id', A.can('clients', 'read'), wrap((req, res) => {
+  const c = db.prepare(`SELECT c.*, ci.name AS city FROM clients c JOIN cities ci ON ci.id=c.city_id WHERE c.id=?`).get(req.params.id);
+  if (!c) throw httpError(404, 'Client introuvable');
+  const txs = db.prepare(`SELECT t.*, u.name AS author FROM transactions t LEFT JOIN users u ON u.id=t.created_by
+                          WHERE t.client_id=? ORDER BY t.date, t.id`).all(c.id);
+  let run = 0;
+  const rows = txs.map((t) => { run += t.amount * t.sign; return { ...t, notes: parseJSON(t.notes), balance: run }; });
+  res.json({ client: { ...c, balance: run }, transactions: rows });
+}));
+
+api.patch('/clients/:id', A.can('clients', 'write'), wrap((req, res) => {
+  const c = db.prepare('SELECT * FROM clients WHERE id=?').get(req.params.id);
+  if (!c) throw httpError(404, 'Client introuvable');
+  const b = req.body;
+  db.prepare('UPDATE clients SET name=?, city_id=?, is_small=?, phone=?, email=?, ncc=?, notes=? WHERE id=?').run(
+    b.name !== undefined ? (str(b.name, 100) || c.name) : c.name,
+    b.city_id !== undefined ? b.city_id : c.city_id,
+    b.is_small !== undefined ? (b.is_small ? 1 : 0) : c.is_small,
+    b.phone !== undefined ? (str(b.phone, 40) || null) : c.phone,
+    b.email !== undefined ? cleanEmail(b.email) : c.email,
+    b.ncc !== undefined ? (str(b.ncc, 40) || null) : c.ncc,
+    b.notes !== undefined ? (str(b.notes, 2000) || null) : c.notes,
+    c.id);
+  res.json({ ok: true });
+}));
+api.delete('/clients/:id', A.can('clients', 'write'), wrap((req, res) => {
+  db.prepare('DELETE FROM clients WHERE id=?').run(req.params.id);
+  res.json({ ok: true });
+}));
+
+// ---------- Opérations clients ----------
+function txFromBody(b, s) {
+  const type = ['facture', 'retour', 'versement', 'autre'].includes(b.type) ? b.type : null;
+  if (!type) throw httpError(400, "Type d'opération invalide");
+  let designation = str(b.designation, 120);
+  if (!designation) {
+    if (type === 'versement') designation = s.label_versement;
+    else if (type === 'facture' && b.number) designation = s.prefix_facture + str(b.number, 30);
+    else if (type === 'retour' && b.number) designation = s.prefix_retour + str(b.number, 30);
+    else throw httpError(400, 'Désignation requise');
+  }
+  const sign = type === 'facture' ? 1 : type === 'autre' ? (Number(b.sign) === -1 ? -1 : 1) : -1;
+  // Nomenclature spéciale : doit exister et correspondre au type
+  const k = b.kind ? parseJSON(s.special_kinds, []).find((x) => x.id === b.kind && x.type === type) : null;
+  return { type, designation, sign, amount: toAmount(b.amount), date: dateOr(b.date), kind: k ? k.id : null };
+}
+
+api.post('/clients/:id/transactions', A.can('clients', 'write'), wrap((req, res) => {
+  if (!db.prepare('SELECT 1 FROM clients WHERE id=?').get(req.params.id)) throw httpError(404, 'Client introuvable');
+  const t = txFromBody(req.body, getSettings());
+  const r = db.prepare('INSERT INTO transactions(client_id,date,type,designation,amount,sign,kind,created_by) VALUES (?,?,?,?,?,?,?,?)')
+    .run(req.params.id, t.date, t.type, t.designation, t.amount, t.sign, t.kind, req.user.id);
+  res.json({ id: Number(r.lastInsertRowid) });
+}));
+
+api.patch('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
+  const old = db.prepare('SELECT * FROM transactions WHERE id=?').get(req.params.id);
+  if (!old) throw httpError(404, 'Opération introuvable');
+  if (req.body.notes !== undefined) {
+    const notes = {};
+    for (const k of ['date', 'designation', 'amount']) { const v = str(req.body.notes[k], 500); if (v) notes[k] = v; }
+    db.prepare('UPDATE transactions SET notes=? WHERE id=?').run(JSON.stringify(notes), old.id);
+  }
+  if (req.body.type !== undefined) {
+    const t = txFromBody({ ...old, ...req.body, sign: req.body.sign ?? old.sign }, getSettings());
+    db.prepare('UPDATE transactions SET date=?, type=?, designation=?, amount=?, sign=?, kind=? WHERE id=?')
+      .run(t.date, t.type, t.designation, t.amount, t.sign, t.kind, old.id);
+  }
+  res.json({ ok: true });
+}));
+api.delete('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
+  db.prepare('DELETE FROM transactions WHERE id=?').run(req.params.id);
+  res.json({ ok: true });
+}));
+
+// ---------- Compte siège ----------
+api.get('/siege/options', A.can('siege', 'read'), (req, res) => {
+  res.json({
+    payment_types: db.prepare('SELECT * FROM payment_types ORDER BY builtin DESC, name').all(),
+    banks: db.prepare('SELECT * FROM banks ORDER BY name').all(),
+  });
+});
+api.delete('/siege/payment-types/:id', A.can('siege', 'write'), wrap((req, res) => {
+  db.prepare('DELETE FROM payment_types WHERE id=? AND builtin=0').run(req.params.id);
+  res.json({ ok: true });
+}));
+api.delete('/siege/banks/:id', A.can('siege', 'write'), wrap((req, res) => {
+  db.prepare('DELETE FROM banks WHERE id=?').run(req.params.id);
+  res.json({ ok: true });
+}));
+
+api.get('/siege', A.can('siege', 'read'), (req, res) => {
+  const from = isDate(req.query.from) ? req.query.from : '0000-01-01';
+  const to = isDate(req.query.to) ? req.query.to : '9999-12-31';
+  const rows = db.prepare(`SELECT s.*, u.name AS author FROM siege_entries s LEFT JOIN users u ON u.id=s.created_by
+                           WHERE s.date BETWEEN ? AND ? ORDER BY s.date, s.id`).all(from, to)
+    .map((r) => ({ ...r, highlights: parseJSON(r.highlights), notes: parseJSON(r.notes) }));
+  res.json({ entries: rows });
+});
+
+function siegeFromBody(b) {
+  const payment_type = str(b.payment_type, 60);
+  if (!payment_type) throw httpError(400, 'Type de paiement requis');
+  const isCheque = payment_type.toLowerCase() === 'chèque' || payment_type.toLowerCase() === 'cheque';
+  const bank = isCheque ? str(b.bank, 60) : '';
+  if (isCheque && !bank) throw httpError(400, 'Choisissez la banque du chèque');
+  const nature = b.nature === 'facture' ? 'facture' : b.nature === 'versement' ? 'versement' : null;
+  if (!nature) throw httpError(400, 'Indiquez facture ou versement');
+  // Les nouvelles valeurs « Autre » sont mémorisées de façon permanente
+  db.prepare('INSERT OR IGNORE INTO payment_types(name) VALUES (?)').run(payment_type);
+  if (bank) db.prepare('INSERT OR IGNORE INTO banks(name) VALUES (?)').run(bank);
+  const canonical = db.prepare('SELECT name FROM payment_types WHERE name=?').get(payment_type).name;
+  const bankName = bank ? db.prepare('SELECT name FROM banks WHERE name=?').get(bank).name : null;
+  return { date: dateOr(b.date), payment_type: canonical, bank: bankName, nature, designation: str(b.designation, 200), amount: toAmount(b.amount) };
+}
+
+api.post('/siege', A.can('siege', 'write'), wrap((req, res) => {
+  const e = tx(() => siegeFromBody(req.body));
+  const r = db.prepare('INSERT INTO siege_entries(date,payment_type,bank,nature,designation,amount,created_by) VALUES (?,?,?,?,?,?,?)')
+    .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, req.user.id);
+  res.json({ id: Number(r.lastInsertRowid) });
+}));
+api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
+  const old = db.prepare('SELECT * FROM siege_entries WHERE id=?').get(req.params.id);
+  if (!old) throw httpError(404, 'Ligne introuvable');
+  if (req.body.notes !== undefined) {
+    const notes = {};
+    for (const [k, v] of Object.entries(req.body.notes || {})) { const s = str(v, 500); if (s) notes[str(k, 20)] = s; }
+    db.prepare('UPDATE siege_entries SET notes=? WHERE id=?').run(JSON.stringify(notes), old.id);
+  }
+  if (req.body.amount !== undefined) {
+    const e = tx(() => siegeFromBody({ ...old, ...req.body }));
+    db.prepare('UPDATE siege_entries SET date=?,payment_type=?,bank=?,nature=?,designation=?,amount=? WHERE id=?')
+      .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, old.id);
+    if (e.date !== old.date || e.nature !== 'versement') db.prepare('UPDATE siege_entries SET cahier_date=NULL WHERE id=?').run(old.id);
+  }
+  res.json({ ok: true });
+}));
+api.delete('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
+  db.prepare('DELETE FROM siege_entries WHERE id=?').run(req.params.id);
+  res.json({ ok: true });
+}));
+// Surlignage de cellules : { cells: [{id, col}], color: '#hex' | null }
+api.post('/siege/highlight', A.can('siege', 'write'), wrap((req, res) => {
+  const color = req.body.color && /^#[0-9a-f]{6}$/i.test(req.body.color) ? req.body.color : null;
+  const cols = ['date', 'payment_type', 'bank', 'nature', 'designation', 'amount'];
+  tx(() => {
+    for (const { id, col } of req.body.cells || []) {
+      if (!cols.includes(col)) continue;
+      const row = db.prepare('SELECT highlights FROM siege_entries WHERE id=?').get(id);
+      if (!row) continue;
+      const h = parseJSON(row.highlights);
+      if (color) h[col] = color; else delete h[col];
+      db.prepare('UPDATE siege_entries SET highlights=? WHERE id=?').run(JSON.stringify(h), id);
+    }
+  });
+  res.json({ ok: true });
+}));
+
+// ---------- Cahier de jour ----------
+
+function dailyNets(upTo) {
+  // Net de chaque journée : factures + versements clients - dépenses - salaires - versements banque
+  const q = (sql) => db.prepare(sql).all(upTo);
+  const map = {};
+  const add = (rows, sign) => rows.forEach((r) => { map[r.date] = (map[r.date] || 0) + sign * r.total; });
+  add(q('SELECT date, total_factures AS total FROM daybook WHERE date <= ?'), 1);
+  add(q("SELECT date, SUM(amount) total FROM transactions WHERE type='versement' AND date <= ? GROUP BY date"), 1);
+  add(q('SELECT date, SUM(amount) total FROM expenses WHERE date <= ? GROUP BY date'), -1);
+  add(q('SELECT date, SUM(amount) total FROM salary_withdrawals WHERE date <= ? GROUP BY date'), -1);
+  add(q(`SELECT COALESCE(cahier_date, date) AS date, SUM(amount) total FROM siege_entries WHERE nature='versement' AND COALESCE(cahier_date, date) <= ? GROUP BY 1`), -1);
+  return map;
+}
+
+function cahier(date) {
+  const s = getSettings();
+  const nets = dailyNets(date);
+  let previous = Number(s.fond_initial) || 0;
+  for (const [d, v] of Object.entries(nets)) if (d < date) previous += v;
+  const prevDay = db.prepare(`SELECT MAX(date) d FROM (
+      SELECT date FROM daybook WHERE date < ?1 UNION SELECT date FROM transactions WHERE type='versement' AND date < ?1
+      UNION SELECT date FROM expenses WHERE date < ?1 UNION SELECT date FROM salary_withdrawals WHERE date < ?1
+      UNION SELECT COALESCE(cahier_date, date) FROM siege_entries WHERE nature='versement' AND COALESCE(cahier_date, date) < ?1)`).get(date).d;
+
+  const book = db.prepare('SELECT * FROM daybook WHERE date=?').get(date) || { date, total_factures: 0, note: '' };
+  const versements = db.prepare(`SELECT t.id, t.amount, t.designation, t.created_at, c.id AS client_id, c.name AS client, c.is_small, ci.name AS city
+      FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id
+      WHERE t.type='versement' AND t.date=? ORDER BY t.id`).all(date);
+  const expenses = db.prepare('SELECT * FROM expenses WHERE date=? ORDER BY id').all(date);
+  const salaries = db.prepare('SELECT * FROM salary_withdrawals WHERE date=? ORDER BY id').all(date);
+  const bank = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND COALESCE(cahier_date, date)=? ORDER BY id`).all(date);
+  // Versements de ce jour au compte siège, reportés dans le cahier à un autre jour (affichés pour info, non comptés)
+  const bankMoved = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND date=? AND cahier_date IS NOT NULL AND cahier_date<>date ORDER BY id`).all(date);
+  const sum = (a) => a.reduce((x, r) => x + r.amount, 0);
+  const totals = {
+    factures: book.total_factures, versements: sum(versements), depenses: sum(expenses),
+    salaires: sum(salaries), banque: sum(bank), precedent: previous,
+  };
+  totals.fond = totals.factures + totals.versements - totals.depenses - totals.salaires - totals.banque + totals.precedent;
+  return { date, previous_date: prevDay, book, versements, expenses, salaries, bank, bank_moved: bankMoved, totals };
+}
+
+api.get('/cahier/:date', A.can('cahier', 'read'), wrap((req, res) => {
+  if (!isDate(req.params.date)) throw httpError(400, 'Date invalide');
+  res.json(cahier(req.params.date));
+}));
+api.put('/cahier/:date', A.can('cahier', 'write'), wrap((req, res) => {
+  if (!isDate(req.params.date)) throw httpError(400, 'Date invalide');
+  const cur = db.prepare('SELECT * FROM daybook WHERE date=?').get(req.params.date);
+  const tf = req.body.total_factures !== undefined ? toAmount(req.body.total_factures) : (cur?.total_factures || 0);
+  const note = req.body.note !== undefined ? str(req.body.note, 2000) : (cur?.note || '');
+  db.prepare('INSERT INTO daybook(date,total_factures,note) VALUES (?,?,?) ON CONFLICT(date) DO UPDATE SET total_factures=excluded.total_factures, note=excluded.note')
+    .run(req.params.date, tf, note);
+  res.json(cahier(req.params.date));
+}));
+
+// Récapitulatif d'un mois : totaux, dépenses par type, et fond de caisse de chaque jour
+api.get('/cahier-mois/:ym', A.can('cahier', 'read'), wrap((req, res) => {
+  const ym = req.params.ym;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) throw httpError(400, 'Mois invalide');
+  const [y, m] = ym.split('-').map(Number);
+  const nDays = new Date(y, m, 0).getDate();
+  const first = `${ym}-01`, last = `${ym}-${String(nDays).padStart(2, '0')}`;
+  const sum = (sql) => db.prepare(sql).get(first, last).t || 0;
+  const totals = {
+    factures: sum('SELECT SUM(total_factures) t FROM daybook WHERE date BETWEEN ? AND ?'),
+    versements: sum("SELECT SUM(amount) t FROM transactions WHERE type='versement' AND date BETWEEN ? AND ?"),
+    depenses: sum('SELECT SUM(amount) t FROM expenses WHERE date BETWEEN ? AND ?'),
+    salaires: sum('SELECT SUM(amount) t FROM salary_withdrawals WHERE date BETWEEN ? AND ?'),
+    banque: sum("SELECT SUM(amount) t FROM siege_entries WHERE nature='versement' AND COALESCE(cahier_date, date) BETWEEN ? AND ?"),
+  };
+  const categories = Object.fromEntries(EXP_CATS.map((c) => [c, 0]));
+  db.prepare('SELECT category, SUM(amount) t FROM expenses WHERE date BETWEEN ? AND ? GROUP BY category').all(first, last)
+    .forEach((r) => { categories[r.category] = r.t; });
+  // Fond de caisse cumulé, jour par jour
+  const nets = dailyNets(last);
+  let fond = Number(getSettings().fond_initial) || 0;
+  for (const [d, v] of Object.entries(nets)) if (d < first) fond += v;
+  const fond_debut = fond;
+  const days = [];
+  for (let i = 1; i <= nDays; i++) {
+    const d = `${ym}-${String(i).padStart(2, '0')}`;
+    const active = d in nets;
+    if (active) fond += nets[d];
+    days.push({ date: d, active, fond });
+  }
+  res.json({ month: ym, totals, categories, fond_debut, fond_fin: fond, days });
+}));
+
+// Toutes les lignes du cahier sur une période (pour la recherche et les filtres)
+api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
+  const from = isDate(req.query.from) ? req.query.from : '0000-01-01';
+  const to = isDate(req.query.to) ? req.query.to : '9999-12-31';
+  const lines = [];
+  db.prepare('SELECT date, total_factures FROM daybook WHERE total_factures > 0 AND date BETWEEN ? AND ?').all(from, to)
+    .forEach((r) => lines.push({ date: r.date, kind: 'factures', designation: 'Total des factures du jour', amount: r.total_factures }));
+  db.prepare(`SELECT t.id, t.date, t.amount, t.designation, c.id AS client_id, c.name AS client FROM transactions t
+              JOIN clients c ON c.id=t.client_id WHERE t.type='versement' AND t.date BETWEEN ? AND ?`).all(from, to)
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'versement', designation: `${r.client} · ${r.designation}`, client_id: r.client_id, amount: r.amount }));
+  db.prepare('SELECT id, date, category, designation, amount FROM expenses WHERE date BETWEEN ? AND ?').all(from, to)
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'depense', category: r.category, designation: r.designation, amount: r.amount }));
+  db.prepare('SELECT id, date, designation, amount, red FROM salary_withdrawals WHERE date BETWEEN ? AND ?').all(from, to)
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', designation: r.designation, amount: r.amount, red: Boolean(r.red) }));
+  db.prepare(`SELECT id, COALESCE(cahier_date, date) AS date, payment_type, bank, designation, amount FROM siege_entries WHERE nature='versement' AND COALESCE(cahier_date, date) BETWEEN ? AND ?`).all(from, to)
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'banque', designation: [r.payment_type, r.bank, r.designation].filter(Boolean).join(' · '), amount: r.amount }));
+  lines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  // Fond de caisse avant et après la période
+  const s = getSettings();
+  const nets = dailyNets(to);
+  let debut = Number(s.fond_initial) || 0, fin = debut;
+  for (const [d, v] of Object.entries(nets)) { if (d < from) debut += v; fin += v; }
+  res.json({ lines, fond_debut: debut, fond_fin: fin });
+}));
+
+// Déplacer un versement à la banque au jour suivant ({ days: 1 }) ou précédent ({ days: -1 }) du cahier,
+// sans toucher sa date au compte siège. { cancel: true } le remet à sa date d'origine.
+api.post('/cahier/banque/:id/report', A.can('cahier', 'write'), wrap((req, res) => {
+  const e = db.prepare("SELECT * FROM siege_entries WHERE id=? AND nature='versement'").get(req.params.id);
+  if (!e) throw httpError(404, 'Versement introuvable');
+  let target = null;
+  if (!req.body.cancel) {
+    const step = Number(req.body.days) === -1 ? -1 : 1;
+    const d = new Date((e.cahier_date || e.date) + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + step);
+    target = d.toISOString().slice(0, 10);
+    if (target === e.date) target = null; // revenu à sa date du compte siège
+  }
+  db.prepare('UPDATE siege_entries SET cahier_date=? WHERE id=?').run(target, e.id);
+  res.json({ ok: true, cahier_date: target || e.date });
+}));
+
+// Fond de caisse de départ, saisi depuis le cahier le premier jour
+api.put('/fond-initial', A.can('cahier', 'write'), wrap((req, res) => {
+  const v = toAmount(req.body.amount);
+  db.prepare("INSERT INTO settings(key,value) VALUES ('fond_initial',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(v));
+  res.json({ ok: true });
+}));
+
+const EXP_CATS = ['generale', 'journalier', 'dechargement', 'gazoil'];
+api.post('/expenses', A.can('cahier', 'write'), wrap((req, res) => {
+  if (!EXP_CATS.includes(req.body.category)) throw httpError(400, 'Catégorie de dépense invalide');
+  db.prepare('INSERT INTO expenses(date,category,designation,amount,created_by) VALUES (?,?,?,?,?)')
+    .run(dateOr(req.body.date), req.body.category, str(req.body.designation, 200), toAmount(req.body.amount), req.user.id);
+  res.json({ ok: true });
+}));
+api.patch('/expenses/:id', A.can('cahier', 'write'), wrap((req, res) => {
+  const o = db.prepare('SELECT * FROM expenses WHERE id=?').get(req.params.id);
+  if (!o) throw httpError(404, 'Dépense introuvable');
+  const b = { ...o, ...req.body };
+  if (!EXP_CATS.includes(b.category)) throw httpError(400, 'Catégorie de dépense invalide');
+  db.prepare('UPDATE expenses SET category=?, designation=?, amount=? WHERE id=?').run(b.category, str(b.designation, 200), toAmount(b.amount), o.id);
+  res.json({ ok: true });
+}));
+api.delete('/expenses/:id', A.can('cahier', 'write'), (req, res) => {
+  db.prepare('DELETE FROM expenses WHERE id=?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+api.post('/salaries', A.can('cahier', 'write'), wrap((req, res) => {
+  const d = str(req.body.designation, 200);
+  if (!d) throw httpError(400, 'Indiquez le nom de la personne');
+  db.prepare('INSERT INTO salary_withdrawals(date,designation,amount,red,created_by) VALUES (?,?,?,?,?)')
+    .run(dateOr(req.body.date), d, toAmount(req.body.amount), req.body.red ? 1 : 0, req.user.id);
+  res.json({ ok: true });
+}));
+api.patch('/salaries/:id', A.can('cahier', 'write'), wrap((req, res) => {
+  const o = db.prepare('SELECT * FROM salary_withdrawals WHERE id=?').get(req.params.id);
+  if (!o) throw httpError(404, 'Retrait introuvable');
+  const b = { ...o, ...req.body };
+  db.prepare('UPDATE salary_withdrawals SET designation=?, amount=?, red=? WHERE id=?')
+    .run(str(b.designation, 200) || o.designation, toAmount(b.amount), b.red ? 1 : 0, o.id);
+  res.json({ ok: true });
+}));
+api.delete('/salaries/:id', A.can('cahier', 'write'), (req, res) => {
+  db.prepare('DELETE FROM salary_withdrawals WHERE id=?').run(req.params.id);
+  res.json({ ok: true });
+});
+
+// ---------- Tableau de bord ----------
+api.get('/dashboard', (req, res) => {
+  const d = today();
+  const out = { today: d, perms: req.perms };
+  if (req.perms.clients !== 'none') {
+    const bal = db.prepare(`SELECT c.id, c.name, c.is_small, ci.name AS city, ${balanceSql} AS balance FROM clients c JOIN cities ci ON ci.id=c.city_id`).all();
+    out.clients = {
+      count: bal.length,
+      dette: bal.filter((c) => c.balance > 0).reduce((a, c) => a + c.balance, 0),
+      avoir: bal.filter((c) => c.balance < 0).reduce((a, c) => a + c.balance, 0),
+      top: bal.filter((c) => c.balance > 0).sort((a, b) => b.balance - a.balance).slice(0, 6),
+      recent: db.prepare(`SELECT t.date, t.type, t.designation, t.amount, t.sign, t.kind, c.id AS client_id, c.name AS client
+                          FROM transactions t JOIN clients c ON c.id=t.client_id ORDER BY t.id DESC LIMIT 8`).all(),
+    };
+  }
+  if (req.perms.cahier !== 'none') out.cahier = cahier(d).totals;
+  if (req.perms.siege !== 'none') {
+    const m = d.slice(0, 7);
+    out.siege = db.prepare(`SELECT
+        COALESCE(SUM(CASE WHEN nature='facture' THEN amount END),0) factures,
+        COALESCE(SUM(CASE WHEN nature='versement' THEN amount END),0) versements
+        FROM siege_entries WHERE substr(date,1,7)=?`).get(m);
+  }
+  res.json(out);
+});
+
+// ---------- Calendrier (ancien planning MCN) ----------
+api.use('/calendrier', A.can('calendrier', 'read'), require('./calendrier'));
+
+// ---------- Sauvegardes (gérant uniquement) ----------
+const backup = require('./backup');
+const ownerOnly = (req, res, next) => (req.user && req.user.is_owner ? next() : res.status(403).json({ error: 'Réservé au gérant' }));
+api.get('/backup', ownerOnly, (req, res) => res.json(backup.getStatus()));
+api.post('/backup', ownerOnly, (req, res) => {
+  const st = backup.runBackup(true);
+  if (st.error) return res.status(500).json({ error: `Sauvegarde impossible : ${st.error}` });
+  res.json(st);
+});
+api.get('/backup/download', ownerOnly, wrap((req, res) => {
+  const file = backup.freshCopy();
+  res.download(file, `gestion-sauvegarde-${today()}.db`, () => fs.rmSync(file, { force: true }));
+}));
+backup.start();
+
+// ---------- Erreurs ----------
+api.use((req, res) => res.status(404).json({ error: 'Route inconnue' }));
+app.use((err, req, res, next) => {
+  if (!err.status) console.error(err);
+  res.status(err.status || 500).json({ error: err.status ? err.message : 'Erreur interne du serveur' });
+});
+
+const PORT = Number(process.env.PORT || 3000);
+app.listen(PORT, () => console.log(`Gestion quincaillerie : http://localhost:${PORT}`));

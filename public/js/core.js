@@ -1,0 +1,303 @@
+// Utilitaires partagés : DOM, API, formats, fenêtres, bulles, notifications
+export const state = { me: null, settings: {}, today: '' };
+
+// ---------- DOM ----------
+export function h(tag, attrs = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (v === true) el.setAttribute(k, '');
+    else el.setAttribute(k, v);
+  }
+  append(el, children);
+  return el;
+}
+function append(el, children) {
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+}
+export const $ = (s, root = document) => root.querySelector(s);
+
+// Icônes (traits simples, 24×24)
+const ICONS = {
+  home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
+  users: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M21 19v-1a4 4 0 0 0-3-3.9M15.5 3.2a3.5 3.5 0 0 1 0 6.6',
+  bank: 'M3 10h18M5 10v8m4.7-8v8m4.6-8v8M19 10v8M3 21h18M12 3l9 5H3z',
+  book: 'M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5zM4 21.5A2.5 2.5 0 0 0 6.5 24M8 7h8M8 11h6',
+  shield: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z',
+  sliders: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
+  plus: 'M12 5v14M5 12h14',
+  trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+  note: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  chevL: 'M15 18l-6-6 6-6', chevR: 'M9 18l6-6-6-6',
+  ext: 'M14 3h7v7M10 14L21 3M19 14v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6',
+  flag: 'M4 22V4m0 0h13l-2 4 2 4H4',
+  logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+  wrench: 'M14.7 6.3a4 4 0 0 0 5 5L22 14l-8 8-2.3-2.3a4 4 0 0 0-5-5L4 12l8-8 2.7 2.3z',
+  key: 'M15 7a4 4 0 1 1-3.9 5H3v3h3v3h3v-3h2.1A4 4 0 0 1 15 7z',
+  download: 'M12 3v12M7 10l5 5 5-5M4 21h16',
+  printer: 'M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z',
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3',
+  user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8',
+  store: 'M3 9l1.5-5h15L21 9M3 9h18M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M5 12v8h14v-8M10 20v-5h4v5',
+  pin: 'M12 21s-7-6.2-7-12a7 7 0 1 1 14 0c0 5.8-7 12-7 12zM12 11.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5',
+  coins: 'M12 7c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3zM4 4v5c0 1.7 3.6 3 8 3s8-1.3 8-3V4M4 9v5c0 1.7 3.6 3 8 3s8-1.3 8-3V9M4 14v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5',
+  scale: 'M12 3v18M7 21h10M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0zM12 3l-1 2h2z',
+  cash: 'M2 6h20v12H2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M6 9v.01M18 15v.01',
+  down: 'M6 9l6 6 6-6',
+  next: 'M5 12h14m-6-6 6 6-6 6',
+  prev: 'M19 12H5m6-6-6 6 6 6',
+  calendar: 'M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+  undo: 'M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
+};
+export function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
+  s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+  s.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', ICONS[name] || '');
+  s.append(p);
+  return s;
+}
+export const iconBtn = (name, label, onClick, cls = '') =>
+  h('button', { type: 'button', class: `btn-icon ${cls}`, 'aria-label': label, title: label, onclick: onClick }, icon(name));
+
+// ---------- Formats ----------
+const nf = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
+export const fmt = (n) => nf.format(Math.round(Number(n) || 0)).replace(/[\u202f\u00a0]/g, '\u00a0');
+export const fcfa = (n) => `${fmt(n)} F`;
+export const parseAmount = (s) => {
+  const n = Number(String(s ?? '').replace(/[\s  ]/g, '').replace(',', '.'));
+  return Number.isFinite(n) ? Math.round(n) : NaN;
+};
+const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+export const fdate = (iso) => { if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
+export const fdateLong = (iso) => {
+  const d = new Date(iso + 'T12:00:00');
+  return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+};
+export const addDays = (iso, n) => {
+  const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+export const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+// Champ montant : espaces de milliers à la volée
+export function amountInput(attrs = {}) {
+  const el = h('input', { class: 'input amount-input', inputmode: 'numeric', autocomplete: 'off', placeholder: '0', ...attrs });
+  el.addEventListener('input', () => {
+    const pos = el.value.length - el.selectionStart;
+    const n = parseAmount(el.value);
+    if (el.value.trim() === '' || Number.isNaN(n)) return;
+    el.value = fmt(n);
+    const p = Math.max(0, el.value.length - pos);
+    el.setSelectionRange(p, p);
+  });
+  return el;
+}
+// Champ date : aujourd'hui par défaut, modifiable, avec ‹ › pour passer au jour précédent / suivant en un clic.
+// Renvoie un bloc qui se lit et s'écrit comme le champ lui-même (.value).
+export function dateInput(value, attrs = {}) {
+  const input = h('input', { type: 'date', class: 'input', value: value || localToday(), required: true, 'aria-label': 'Date', ...attrs });
+  const step = (n) => (e) => {
+    e.preventDefault(); // pas d'effet « clic sur le libellé »
+    input.value = addDays(input.value || localToday(), n);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  // <span role=button> et non <button> : dans un <label>, un bouton recevrait le clic du libellé
+  const arrow = (n, name, label) => {
+    const b = h('span', { class: 'date-step-btn', role: 'button', tabindex: '0', title: label, 'aria-label': label, onclick: step(n) }, icon(name));
+    b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') step(n)(e); });
+    return b;
+  };
+  const wrap = h('div', { class: 'date-step' }, arrow(-1, 'prev', 'Jour précédent'), input, arrow(1, 'next', 'Jour suivant'));
+  Object.defineProperty(wrap, 'value', { get: () => input.value, set: (v) => { input.value = v; } });
+  wrap.input = input;
+  wrap.focus = () => input.focus();
+  return wrap;
+}
+
+// ---------- API ----------
+export async function api(method, url, body) {
+  const res = await fetch('/api' + url, {
+    method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
+    credentials: 'same-origin',
+  });
+  let data = {};
+  try { data = await res.json(); } catch { /* corps vide */ }
+  if (!res.ok) {
+    const err = new Error(data.error || `Erreur ${res.status}`);
+    err.status = res.status; err.code = data.code;
+    if (res.status === 401 && state.me) window.dispatchEvent(new CustomEvent('auth:lost'));
+    if (data.code === 'MUST_CHANGE_PASSWORD' && state.me) window.dispatchEvent(new CustomEvent('auth:mustchange'));
+    throw err;
+  }
+  return data;
+}
+export const GET = (u) => api('GET', u);
+export const POST = (u, b = {}) => api('POST', u, b);
+export const PATCH = (u, b = {}) => api('PATCH', u, b);
+export const PUT = (u, b = {}) => api('PUT', u, b);
+export const DEL = (u) => api('DELETE', u);
+
+// Exécute une action et affiche l'erreur éventuelle
+export async function attempt(fn, okMsg) {
+  try { const r = await fn(); if (okMsg) toast(okMsg); return r; } catch (e) { toast(e.message, 'error'); return undefined; }
+}
+
+// ---------- Droits ----------
+export const canRead = (m) => ['read', 'write'].includes(state.me?.perms?.[m]);
+export const canWrite = (m) => state.me?.perms?.[m] === 'write';
+
+// ---------- Notifications ----------
+export function toast(msg, kind = 'ok') {
+  const t = h('div', { class: `toast ${kind === 'error' ? 'error' : ''}`, role: kind === 'error' ? 'alert' : 'status' }, msg);
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), kind === 'error' ? 6000 : 3200);
+}
+
+// ---------- Fenêtres ----------
+export function modal({ title, body, actions = [], wide = false, onClose }) {
+  const prev = document.activeElement;
+  const close = () => { back.remove(); document.removeEventListener('keydown', onKey); prev?.focus?.(); onClose?.(); };
+  const foot = h('div', { class: 'modal-foot' }, actions.map((a) =>
+    h('button', { type: a.submit ? 'submit' : 'button', class: `btn ${a.class || ''}`, onclick: a.submit ? null : () => a.onClick ? a.onClick(close) : close() }, a.label)));
+  const form = h('form', { class: `modal ${wide ? 'wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    h('div', { class: 'modal-head' }, h('h2', {}, title)), h('div', { class: 'modal-body' }, body), foot);
+  const submitAction = actions.find((a) => a.submit);
+  form.addEventListener('submit', (e) => { e.preventDefault(); submitAction?.onClick?.(close); });
+  const back = h('div', { class: 'modal-back', onmousedown: (e) => { if (e.target === back) close(); } }, form);
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  document.body.append(back);
+  setTimeout(() => (form.querySelector('[autofocus]') || form.querySelector('input,select,textarea,button'))?.focus(), 30);
+  return { close, el: form };
+}
+export function confirmDialog(title, text, confirmLabel = 'Supprimer', danger = true) {
+  return new Promise((resolve) => {
+    let done = false;
+    modal({
+      title, body: h('p', { style: { margin: 0 } }, text),
+      onClose: () => { if (!done) resolve(false); },
+      actions: [
+        { label: 'Annuler' },
+        { label: confirmLabel, class: danger ? 'btn-danger' : 'btn-primary', submit: true, onClick: (close) => { done = true; close(); resolve(true); } },
+      ],
+    });
+  });
+}
+export function promptDialog(title, label, value = '', confirmLabel = 'Enregistrer', multiline = false) {
+  return new Promise((resolve) => {
+    let done = false;
+    const input = multiline
+      ? h('textarea', { class: 'input', autofocus: true, rows: 4 }, value)
+      : h('input', { class: 'input', value, autofocus: true });
+    modal({
+      title, body: h('label', { class: 'field' }, h('span', {}, label), input),
+      onClose: () => { if (!done) resolve(null); },
+      actions: [{ label: 'Annuler' }, { label: confirmLabel, class: 'btn-primary', submit: true, onClick: (close) => { done = true; close(); resolve(input.value.trim()); } }],
+    });
+  });
+}
+
+// Petit menu contextuel
+export function popMenu(anchor, items) {
+  document.querySelectorAll('.menu').forEach((m) => m.remove());
+  const menu = h('div', { class: 'menu', role: 'menu' }, items.filter(Boolean).map((it) =>
+    h('button', { type: 'button', role: 'menuitem', class: it.danger ? 'danger' : '', onclick: () => { menu.remove(); it.onClick(); } }, it.label)));
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  menu.style.top = `${Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)}px`;
+  menu.style.left = `${Math.max(8, Math.min(r.right - w, innerWidth - w - 8))}px`;
+  menu.querySelector('button')?.focus();
+  const off = (e) => { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } };
+  setTimeout(() => document.addEventListener('mousedown', off), 0);
+  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { menu.remove(); anchor.focus(); } });
+}
+
+// ---------- Bulles au survol ----------
+let bubbleEl = null, hideTimer = null;
+function hideBubble() { bubbleEl?.remove(); bubbleEl = null; }
+export function bubble(target, content) {
+  const show = () => {
+    clearTimeout(hideTimer);
+    hideBubble();
+    const c = typeof content === 'function' ? content() : content;
+    if (!c) return;
+    bubbleEl = h('div', { class: 'bubble', role: 'tooltip' }, c);
+    bubbleEl.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+    bubbleEl.addEventListener('mouseleave', () => { hideTimer = setTimeout(hideBubble, 150); });
+    document.body.append(bubbleEl);
+    const r = target.getBoundingClientRect();
+    const b = bubbleEl.getBoundingClientRect();
+    let top = r.top - b.height - 8;
+    if (top < 8) top = r.bottom + 8;
+    bubbleEl.style.top = `${top}px`;
+    bubbleEl.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - b.width / 2, innerWidth - b.width - 8))}px`;
+  };
+  target.addEventListener('mouseenter', show);
+  target.addEventListener('focus', show);
+  target.addEventListener('mouseleave', () => { hideTimer = setTimeout(hideBubble, 200); });
+  target.addEventListener('blur', () => { hideTimer = setTimeout(hideBubble, 200); });
+  return target;
+}
+window.addEventListener('hashchange', hideBubble);
+window.addEventListener('scroll', hideBubble, true);
+
+// Choix segmenté
+export function segmented(options, value, onChange, cls = '') {
+  const wrap = h('div', { class: `seg ${cls}`, role: 'group' });
+  let current = value;
+  const btns = options.map(([v, label]) => {
+    const b = h('button', { type: 'button', 'aria-pressed': String(v === current), onclick: () => set(v, true) }, label);
+    b.dataset.v = v;
+    return b;
+  });
+  function set(v, fire) {
+    current = v;
+    btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === String(v))));
+    if (fire) onChange?.(v);
+  }
+  wrap.append(...btns);
+  wrap.get = () => current;
+  wrap.set = (v) => set(v, false);
+  return wrap;
+}
+
+export const typeLabel = { facture: 'Facture', retour: 'Retour', versement: 'Versement', autre: 'Autre' };
+
+// Nomenclatures spéciales définies dans Paramètres : [{ id, type, code, name, color }]
+export function specialKinds(type) {
+  let list = [];
+  try { list = JSON.parse(state.settings.special_kinds || '[]'); } catch { /* valeur vide */ }
+  return type ? list.filter((k) => k.type === type) : list;
+}
+export const kindOf = (t) => (t?.kind ? specialKinds().find((k) => k.id === t.kind) || null : null);
+// Libellé et étiquette d'une opération : nom de la nomenclature spéciale, sinon le type
+export const opLabel = (t) => kindOf(t)?.name || typeLabel[t.type];
+export function opTag(t) {
+  const k = kindOf(t);
+  if (!k) return h('span', { class: `tag ${t.type}` }, typeLabel[t.type]);
+  return h('span', { class: 'tag kind-tag', title: `${typeLabel[t.type]} spéciale : ${k.name}`,
+    style: { background: `${k.color}22`, color: `color-mix(in srgb, ${k.color} 75%, #000)`, boxShadow: `inset 0 0 0 1px ${k.color}88` } }, k.name);
+}
+
+// Remplace le contenu d'un élément en ignorant les valeurs vides (null, false…)
+export function mount(el, ...children) {
+  el.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+}

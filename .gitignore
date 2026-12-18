@@ -1,0 +1,13 @@
+node_modules/
+data/
+config.json
+sauvegardes/
+
+# Données clients et fichiers locaux
+CLIENT.xlsx
+*.xlsx
+.claude/
+*.db
+*.db-shm
+*.db-wal
+vapid.json

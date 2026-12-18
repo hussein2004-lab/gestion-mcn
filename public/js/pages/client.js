@@ -1,0 +1,339 @@
+import { mount,
+  h, GET, POST, PATCH, DEL, fcfa, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
+  bubble, segmented, popMenu, amountInput, dateInput, parseAmount, toast, typeLabel, state, fmt, specialKinds, opTag, opLabel,
+} from '../core.js';
+import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
+import { filterBar, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel } from '../filters.js';
+
+const COLS = { date: 'Date', designation: 'Désignation', amount: 'Montant' };
+
+export async function renderClient(main, id) {
+  const [{ client, transactions }, { cities }] = await Promise.all([GET(`/clients/${id}`), GET('/clients/overview')]);
+  const write = canWrite('clients');
+  const reload = () => renderClient(main, id);
+  const b = client.balance;
+
+  const balanceBox = h('div', { class: `balance-box ${b < 0 ? 'credit-box' : b === 0 ? 'zero-box' : ''}` },
+    h('div', { class: 'label' }, b < 0 ? 'Client en avoir' : b === 0 ? 'Compte soldé' : 'Le client doit'),
+    h('div', { class: `value ${b < 0 ? 'credit' : b > 0 ? 'debt' : ''}` }, fcfa(Math.abs(b))));
+
+  const del = async () => {
+    if (await confirmDialog('Supprimer le client', `Supprimer ${client.name} et ses ${transactions.length} opération(s) ? Cette action est définitive.`)) {
+      if (await attempt(() => DEL(`/clients/${id}`), 'Client supprimé')) location.hash = '#/clients';
+    }
+  };
+  const back = client.is_small ? `#/clients/petits/${client.city_id}` : '#/clients';
+  const head = h('div', { class: 'client-head' },
+    h('div', { style: { minWidth: 0 } },
+      h('div', { class: 'crumbs' }, h('a', { href: '#/clients' }, 'Clients'), ' › ',
+        client.is_small ? h('a', { href: back }, `Petits clients · ${client.city}`) : client.city),
+      h('div', { class: 'client-title' },
+        h('h1', {}, client.name),
+        write ? iconBtn('more', `Options de ${client.name}`, (e) => popMenu(e.currentTarget, [
+          { label: 'Modifier la fiche', onClick: () => editClient(client, cities, reload) },
+          { label: 'Supprimer le client', danger: true, onClick: del },
+        ])) : null),
+      h('div', { class: 'client-meta' },
+        h('span', {}, icon('store'), client.city),
+        client.phone ? h('a', { href: `tel:${client.phone.replace(/\s+/g, '')}` }, client.phone) : null,
+        client.email ? h('a', { href: `mailto:${client.email}` }, client.email) : null,
+        client.ncc ? h('span', {}, `N°CC ${client.ncc}`) : null,
+        h('span', {}, `${transactions.length} opération${transactions.length > 1 ? 's' : ''}`),
+        client.is_small ? h('span', { class: 'tag' }, 'Petit client') : null)),
+    balanceBox);
+
+  const notes = client.notes ? h('div', { class: 'client-note' }, icon('note'), h('span', {}, client.notes)) : null;
+
+  // Totaux par type, calculés sur les opérations affichées
+  const sumType = (list, t) => list.filter((x) => x.type === t).reduce((a, x) => a + x.amount * (t === 'autre' ? x.sign : 1), 0);
+  const tot = (type, label, v, sign) => h('div', { class: `tot tot-${type}` }, h('span', { class: `tag ${type}` }, label),
+    h('b', { class: 'num' }, `${sign}${fcfa(Math.abs(v))}`));
+  const totals = h('div', { class: 'client-totals' });
+  const tbody = h('tbody');
+  const summary = h('div', { class: 'filter-summary' });
+
+  const fb = filterBar(`client-${id}`, ['q', 'type', 'period'], () => draw(),
+    { placeholder: 'N° de facture, désignation ou montant…', selects: kindSelect(), onReport: (st) => printStatement(client, transactions, filterList(st), st) });
+  const filterList = (st) => transactions.filter((t) => inPeriod(t.date, st) && matchType(t, st) && matchKind(t, st) && matchTx(t, st));
+
+  function draw() {
+    const st = fb.state;
+    const list = filterList(st);
+    const autre = sumType(list, 'autre');
+    totals.replaceChildren(...(list.length ? [
+      tot('facture', 'Factures', sumType(list, 'facture'), '+'),
+      tot('retour', 'Retours', sumType(list, 'retour'), '−'),
+      tot('versement', 'Versements', sumType(list, 'versement'), '−'),
+      autre ? tot('autre', 'Autre', autre, autre < 0 ? '−' : '+') : null] : []).filter(Boolean));
+    tbody.replaceChildren(...(list.length
+      ? list.slice().reverse().map((t) => txRow(t, write, reload))
+      : [h('tr', {}, h('td', { colspan: 5 }, h('div', { class: 'empty' },
+          transactions.length ? [h('strong', {}, 'Aucune opération ne correspond'), 'Modifiez ou effacez les filtres.']
+            : [h('strong', {}, 'Aucune opération'), write ? 'Saisissez la première facture ou le premier versement ci-dessus.' : ''])))]));
+    // Résumé : nombre d'opérations, solde avant et après la période
+    if (isActive(st)) {
+      const before = st.from ? transactions.filter((t) => t.date < st.from).reduce((a, t) => a + t.amount * t.sign, 0) : null;
+      const until = st.to ? transactions.filter((t) => t.date <= st.to).reduce((a, t) => a + t.amount * t.sign, 0) : null;
+      const bal = (v) => h('b', { class: `num ${v > 0 ? 'debt' : v < 0 ? 'credit' : ''}` }, v < 0 ? `avoir ${fcfa(-v)}` : fcfa(v));
+      summary.hidden = false;
+      summary.replaceChildren(...[
+        h('span', {}, h('b', {}, String(list.length)), ` opération${list.length > 1 ? 's' : ''} sur ${transactions.length}, ${periodLabel(st)}`),
+        hasPeriod(st) && before !== null ? h('span', {}, `Solde au début (${fdate(st.from)}) : `, bal(before)) : null,
+        hasPeriod(st) && until !== null ? h('span', {}, `Solde à la fin (${fdate(st.to)}) : `, bal(until)) : null].filter(Boolean));
+    } else summary.hidden = true;
+  }
+
+  const table = h('table', { class: 'grid client-ops' },
+    h('thead', {}, h('tr', {},
+      h('th', {}, 'Date'), h('th', {}, 'Désignation'),
+      h('th', { class: 'r' }, 'Montant (F CFA)'), h('th', { class: 'r' }, 'Solde'),
+      write ? h('th', {}, h('span', { class: 'sr-only' }, 'Actions')) : null)),
+    tbody);
+
+  mount(main, head, notes,
+    write ? h('section', { class: 'entry-wrap' }, h('h2', { class: 'section-title' }, 'Nouvelle opération'), entryBar(id, reload)) : null,
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-head' }, h('h2', {}, 'Historique'), totals),
+      transactions.length ? h('div', { class: 'panel-filters' }, fb.el, summary) : null,
+      table),
+    write && transactions.length ? h('p', { class: 'xs muted' }, 'Cliquez sur une ligne pour la corriger. Clic droit sur une cellule pour y ajouter une note (coin jaune).') : null);
+  draw();
+}
+
+// Relevé de compte imprimable (ou PDF) des opérations affichées
+function printStatement(client, all, list, st) {
+  const sum = (t) => list.filter((x) => x.type === t).reduce((a, x) => a + x.amount * (t === 'autre' ? x.sign : 1), 0);
+  const net = list.reduce((a, t) => a + t.amount * t.sign, 0);
+  const balAt = (pred) => all.filter(pred).reduce((a, t) => a + t.amount * t.sign, 0);
+  const summary = [
+    ['Factures', `+${fmt(sum('facture'))}`],
+    ['Retours', `−${fmt(sum('retour'))}`, 'credit'],
+    ['Versements', `−${fmt(sum('versement'))}`, 'credit'],
+  ];
+  if (sum('autre')) summary.push(['Autre', `${sum('autre') < 0 ? '−' : '+'}${fmt(Math.abs(sum('autre')))}`]);
+  if (st.from) { const b = balAt((t) => t.date < st.from); summary.push([`Solde au ${fdate(st.from)} (début)`, balanceText(b), balanceCls(b)]); }
+  if (st.to) { const b = balAt((t) => t.date <= st.to); summary.push([`Solde au ${fdate(st.to)} (fin)`, balanceText(b), balanceCls(b)]); }
+  summary.push(['Solde actuel', balanceText(client.balance), balanceCls(client.balance)]);
+  return ({
+    title: `Relevé de compte · ${client.name}`,
+    filename: fileName('Releve', client.name, st.from && fdate(st.from).replace(/\//g, '-'), st.to && fdate(st.to).replace(/\//g, '-')),
+    info: [['Ville', client.city], ['Téléphone', client.phone], ['E-mail', client.email], ['N°CC', client.ncc]],
+    filters: filtersText(st, { typeNames: typeLabel }),
+    summary,
+    sections: [{
+      columns: [{ label: 'Date' }, { label: 'Type' }, { label: 'Désignation' }, { label: 'Montant (F CFA)', align: 'r' }, { label: 'Solde', align: 'r' }],
+      rows: list.map((t) => [fdate(t.date), opLabel(t), t.designation,
+        { text: (t.sign < 0 ? '−' : '+') + fmt(t.amount), cls: t.sign < 0 ? 'credit' : '' },
+        { text: balanceText(t.balance), cls: t.balance < 0 ? 'credit' : '' }]),
+      foot: list.length ? [[`${list.length} opération${list.length > 1 ? 's' : ''}`, '', 'Total de la sélection',
+        { text: (net < 0 ? '−' : '+') + fmt(Math.abs(net)), cls: net < 0 ? 'credit' : 'debt' }, '']] : [],
+    }],
+  });
+}
+
+function amountClass(t) { return t.sign < 0 ? 'credit' : ''; }
+
+function txRow(t, write, reload) {
+  const cell = (col, content, cls = '') => {
+    const note = t.notes?.[col];
+    const td = h('td', { class: `${cls} ${note ? 'has-note' : ''}` }, content);
+    if (note) { td.tabIndex = 0; bubble(td, () => h('div', {}, h('div', { class: 'b-sub' }, `Note sur ${COLS[col].toLowerCase()}`), note)); }
+    if (write) td.addEventListener('contextmenu', (e) => { e.preventDefault(); notesDialog(t, reload, col); });
+    return td;
+  };
+  const remove = async () => {
+    if (await confirmDialog('Supprimer l’opération', `Supprimer « ${t.designation} » de ${fcfa(t.amount)} du ${fdate(t.date)} ?`))
+      await attempt(() => DEL(`/transactions/${t.id}`), 'Opération supprimée') && reload();
+  };
+  const tr = h('tr', { class: write ? 'clickable' : '' },
+    cell('date', fdate(t.date), 'amount op-date'),
+    cell('designation', [opTag(t), ' ', h('span', { class: 'strong' }, t.designation)], 'op-desig'),
+    cell('amount', (t.sign < 0 ? '−' : '+') + fmt(t.amount), `r amount strong op-amount ${amountClass(t)}`),
+    h('td', { class: `r amount op-bal ${t.balance < 0 ? 'credit' : 'muted'}` }, t.balance < 0 ? null : h('span', { class: 'op-bal-k' }, 'Solde '), t.balance < 0 ? `Avoir ${fmt(-t.balance)}` : fmt(t.balance)),
+    write ? h('td', { class: 'r op-act' }, h('div', { class: 'row-actions' },
+      iconBtn('more', `Options de ${t.designation}`, (e) => { e.stopPropagation(); popMenu(e.currentTarget, [
+        { label: 'Corriger l’opération', onClick: () => editTx(t, reload, remove) },
+        { label: 'Notes de la ligne', onClick: () => notesDialog(t, reload) },
+        { label: 'Supprimer', danger: true, onClick: remove },
+      ]); }))) : null);
+  if (write) tr.addEventListener('click', (e) => { if (!e.target.closest('button, a')) editTx(t, reload, remove); });
+  return tr;
+}
+
+// ---------- Saisie d'une opération ----------
+// Construit les champs partagés par la barre de saisie, la fenêtre de modification et la saisie de la page Clients.
+// Facture / retour / versement : choix entre la nomenclature standard et une nomenclature spéciale (Paramètres).
+export function txFields(init = {}, { optionalNumber = false } = {}) {
+  const s = state.settings;
+  const stdPrefix = { facture: s.prefix_facture, retour: s.prefix_retour };
+  let free = false;
+  const date = dateInput(init.date);
+  const amount = amountInput({ value: init.amount ? fmt(init.amount) : '', placeholder: 'Montant', 'aria-label': 'Montant en francs CFA' });
+  const number = h('input', { class: 'input', inputmode: 'numeric', placeholder: optionalNumber ? 'Numéro (facultatif)' : 'Numéro', 'aria-label': 'Numéro de facture' });
+  const addon = h('span', { class: 'addon' });
+  const numberGroup = h('div', { class: 'input-group' }, addon, number);
+  const designation = h('input', { class: 'input', placeholder: 'Désignation', 'aria-label': 'Désignation' });
+  const freeToggle = h('button', { type: 'button', class: 'btn-link xs' });
+  const kindSel = h('select', { class: 'select input kind-select', 'aria-label': 'Nomenclature' });
+  let sign = init.sign ?? 1;
+  const signSeg = segmented([['1', '+ dette'], ['-1', '− dette']], String(sign), (v) => { sign = Number(v); }, 'sm');
+  const type = segmented([['facture', 'Facture'], ['retour', 'Retour'], ['versement', 'Versement'], ['autre', 'Autre']], init.type || 'facture', () => sync(true));
+  const desigWrap = h('div', { class: 'field wide' });
+  let autoDesig = ''; // désignation remplie automatiquement (versement)
+
+  const kindsFor = (t) => (t === 'autre' ? [] : specialKinds(t));
+  const currentKind = () => kindsFor(type.get()).find((k) => k.id === kindSel.value) || null;
+  const prefix = () => currentKind()?.code || stdPrefix[type.get()] || '';
+
+  function fillKinds(keep) {
+    const t = type.get();
+    const list = kindsFor(t);
+    const std = t === 'versement' ? s.label_versement : stdPrefix[t];
+    kindSel.replaceChildren(h('option', { value: '' }, `${std} (standard)`),
+      ...list.map((k) => h('option', { value: k.id }, `${k.code} · ${k.name}`)));
+    kindSel.value = list.some((k) => k.id === keep) ? keep : '';
+    kindSel.hidden = !list.length;
+  }
+  function applyVersementLabel() {
+    if (type.get() !== 'versement') return;
+    const want = currentKind()?.code || s.label_versement;
+    if (!designation.value || designation.value === autoDesig) { designation.value = want; autoDesig = want; }
+  }
+  kindSel.addEventListener('change', () => { sync(); applyVersementLabel(); });
+
+  function sync(changed) {
+    const t = type.get();
+    if (changed) fillKinds(kindSel.value);
+    const isInv = t === 'facture' || t === 'retour';
+    const usePrefix = isInv && !free;
+    addon.textContent = prefix();
+    freeToggle.textContent = free ? 'Utiliser le numéro' : 'Saisie libre';
+    freeToggle.hidden = !isInv;
+    if (changed && t === 'versement') { designation.value = ''; autoDesig = ''; applyVersementLabel(); }
+    else if (changed && designation.value === autoDesig) { designation.value = ''; autoDesig = ''; }
+    signSeg.hidden = t !== 'autre';
+    const k = currentKind();
+    desigWrap.classList.toggle('is-special', Boolean(k));
+    desigWrap.style.setProperty('--kind', k?.color || 'transparent');
+    desigWrap.replaceChildren(
+      h('span', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px' } }, t === 'facture' ? 'N° de facture' : t === 'retour' ? 'N° de facture retour' : 'Désignation', freeToggle),
+      h('div', { style: { display: 'flex', gap: '6px' } }, kindSel, usePrefix ? numberGroup : designation, signSeg));
+  }
+  freeToggle.addEventListener('click', () => { free = !free; sync(); (free ? designation : number).focus(); });
+
+  // Préremplissage en modification
+  fillKinds(init.kind);
+  const generic = [typeLabel[init.type], kindsFor(init.type).find((k) => k.id === init.kind)?.name];
+  if (init.designation && optionalNumber && generic.includes(init.designation)) { /* montant sans numéro */ } else if (init.designation) {
+    const p = kindsFor(init.type).find((k) => k.id === init.kind)?.code || stdPrefix[init.type];
+    if (p && init.designation.startsWith(p) && ['facture', 'retour'].includes(init.type)) number.value = init.designation.slice(p.length);
+    else { free = ['facture', 'retour'].includes(init.type); designation.value = init.designation; }
+  }
+  sync(false);
+  if (!init.designation) applyVersementLabel();
+
+  return {
+    date, amount, type, desigWrap, number, designation,
+    focusFirst: () => (type.get() === 'facture' || type.get() === 'retour') && !free ? number.focus() : (type.get() === 'versement' ? amount.focus() : designation.focus()),
+    values() {
+      const t = type.get();
+      const usePrefix = (t === 'facture' || t === 'retour') && !free;
+      const n = parseAmount(amount.value);
+      if (!n || n < 0) throw new Error('Saisissez un montant');
+      let des = usePrefix ? (number.value.trim() ? prefix() + number.value.trim() : '') : designation.value.trim();
+      if (!des && optionalNumber) des = currentKind()?.name || typeLabel[t];
+      if (!des) throw new Error(usePrefix ? 'Saisissez le numéro de facture' : 'Saisissez une désignation');
+      return { date: date.value, type: t, designation: des, amount: n, sign, kind: currentKind()?.id || null };
+    },
+    reset() { number.value = ''; amount.value = ''; if (type.get() !== 'versement') designation.value = ''; },
+  };
+}
+
+function entryBar(clientId, reload) {
+  const f = txFields();
+  const submitBtn = h('button', { class: 'btn btn-accent', type: 'submit', style: { height: '38px' } }, icon('plus'), 'Ajouter');
+  const form = h('form', { class: 'entry', 'aria-label': 'Nouvelle opération' },
+    h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
+    h('div', { class: 'field wide' }, h('span', {}, 'Type'), f.type),
+    f.desigWrap,
+    h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount),
+    submitBtn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    let v;
+    try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
+    submitBtn.disabled = true;
+    const ok = await attempt(() => POST(`/clients/${clientId}/transactions`, v), `${typeLabel[v.type]} ${v.designation} enregistré(e)`);
+    submitBtn.disabled = false;
+    if (ok) {
+      sessionStorage.setItem('lastEntry', JSON.stringify({ type: v.type, date: v.date }));
+      await reload();
+    }
+  });
+  // Conserver le type et la date de la dernière saisie
+  const last = JSON.parse(sessionStorage.getItem('lastEntry') || 'null');
+  if (last) { f.type.set(last.type); f.date.value = last.date; f.type.querySelector(`[data-v="${last.type}"]`)?.click(); }
+  setTimeout(() => f.focusFirst(), 0);
+  return form;
+}
+
+function editTx(t, reload, remove) {
+  const f = txFields(t);
+  modal({
+    title: 'Corriger l’opération', wide: true,
+    body: [
+      h('div', { class: 'field' }, h('span', {}, 'Type'), f.type), f.desigWrap,
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
+        h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
+        h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
+    ],
+    actions: [
+      remove ? { label: 'Supprimer', class: 'btn-danger push-left', onClick: (close) => { close(); remove(); } } : null,
+      { label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
+      let v; try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
+      if (await attempt(() => PATCH(`/transactions/${t.id}`, v), 'Opération modifiée')) { close(); reload(); }
+    } }].filter(Boolean),
+  });
+}
+
+function notesDialog(t, reload, focusCol) {
+  const fields = {};
+  const body = Object.entries(COLS).map(([k, label]) => {
+    fields[k] = h('textarea', { class: 'input', rows: 2, placeholder: 'Aucune note', autofocus: k === focusCol }, t.notes?.[k] || '');
+    return h('label', { class: 'field' }, h('span', {}, `Note sur la colonne ${label.toLowerCase()}`), fields[k]);
+  });
+  modal({
+    title: `Notes : ${t.designation}`, body,
+    actions: [{ label: 'Annuler' }, { label: 'Enregistrer les notes', class: 'btn-primary', submit: true, onClick: async (close) => {
+      const notes = Object.fromEntries(Object.entries(fields).map(([k, el]) => [k, el.value]));
+      if (await attempt(() => PATCH(`/transactions/${t.id}`, { notes }), 'Notes enregistrées')) { close(); reload(); }
+    } }],
+  });
+}
+
+export function editClient(c, cities, reload) {
+  const name = h('input', { class: 'input', value: c.name, required: true, autofocus: true });
+  const city = h('select', { class: 'select input' }, cities.map((ci) => h('option', { value: ci.id, selected: ci.id === c.city_id }, ci.name)));
+  const phone = h('input', { class: 'input', value: c.phone || '', inputmode: 'tel', placeholder: 'Ex. 07 00 00 00 00' });
+  const email = h('input', { class: 'input', value: c.email || '', type: 'email', placeholder: 'nom@exemple.com' });
+  const ncc = h('input', { class: 'input', value: c.ncc || '', placeholder: 'Numéro de compte contribuable' });
+  const small = h('input', { type: 'checkbox', checked: Boolean(c.is_small) });
+  const notes = h('textarea', { class: 'input', rows: 3 }, c.notes || '');
+  modal({
+    title: 'Modifier la fiche client',
+    body: [
+      h('label', { class: 'field' }, h('span', {}, 'Nom'), name),
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
+        h('label', { class: 'field' }, h('span', {}, 'Ville'), city),
+        h('label', { class: 'field' }, h('span', {}, 'Téléphone'), phone)),
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
+        h('label', { class: 'field' }, h('span', {}, 'E-mail'), email),
+        h('label', { class: 'field' }, h('span', {}, 'N°CC'), ncc)),
+      h('label', { class: 'check' }, small, 'Petit client (sur une seule ligne, dans la page Petits clients de la ville)'),
+      h('label', { class: 'field' }, h('span', {}, 'Note sur le client'), notes),
+    ],
+    actions: [{ label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
+      if (await attempt(() => PATCH(`/clients/${c.id}`, { name: name.value, city_id: Number(city.value), phone: phone.value, email: email.value, ncc: ncc.value, is_small: small.checked, notes: notes.value }), 'Fiche enregistrée')) { close(); reload(); }
+    } }],
+  });
+}

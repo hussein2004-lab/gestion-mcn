@@ -1,0 +1,11 @@
+{
+  "appUrl": "http://localhost:3000",
+  "smtp": {
+    "host": "smtp.gmail.com",
+    "port": 587,
+    "secure": false,
+    "user": "adresse@gmail.com",
+    "pass": "mot-de-passe-d-application",
+    "from": "Quincaillerie <adresse@gmail.com>"
+  }
+}

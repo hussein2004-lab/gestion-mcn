@@ -1,0 +1,171 @@
+// Base de données SQLite (module natif de Node, aucune compilation nécessaire)
+const path = require('path');
+const fs = require('fs');
+const { DatabaseSync } = require('node:sqlite');
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const db = new DatabaseSync(path.join(DATA_DIR, 'quincaillerie.db'));
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  is_owner INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  perms TEXT NOT NULL DEFAULT '{}',
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  last_login TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cities (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS clients (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  city_id INTEGER NOT NULL REFERENCES cities(id) ON DELETE RESTRICT,
+  name TEXT NOT NULL,
+  is_small INTEGER NOT NULL DEFAULT 0,
+  phone TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+-- Opérations clients : facture (+), retour (-), versement (-), autre (+ ou -)
+CREATE TABLE IF NOT EXISTS transactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('facture','retour','versement','autre')),
+  designation TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount >= 0),
+  sign INTEGER NOT NULL CHECK (sign IN (1,-1)),
+  notes TEXT NOT NULL DEFAULT '{}',
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_tx_client ON transactions(client_id);
+CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date);
+
+-- Compte siège
+CREATE TABLE IF NOT EXISTS payment_types (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  builtin INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS banks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+CREATE TABLE IF NOT EXISTS siege_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL,
+  payment_type TEXT NOT NULL,
+  bank TEXT,
+  nature TEXT NOT NULL CHECK (nature IN ('facture','versement')),
+  designation TEXT NOT NULL DEFAULT '',
+  amount INTEGER NOT NULL CHECK (amount >= 0),
+  highlights TEXT NOT NULL DEFAULT '{}',
+  notes TEXT NOT NULL DEFAULT '{}',
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_siege_date ON siege_entries(date);
+
+-- Cahier de jour
+CREATE TABLE IF NOT EXISTS daybook (
+  date TEXT PRIMARY KEY,
+  total_factures INTEGER NOT NULL DEFAULT 0,
+  note TEXT
+);
+CREATE TABLE IF NOT EXISTS expenses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('generale','journalier','dechargement','gazoil')),
+  designation TEXT NOT NULL DEFAULT '',
+  amount INTEGER NOT NULL CHECK (amount >= 0),
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_exp_date ON expenses(date);
+CREATE TABLE IF NOT EXISTS salary_withdrawals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  date TEXT NOT NULL,
+  designation TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount >= 0),
+  red INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_sal_date ON salary_withdrawals(date);
+`);
+
+// Valeurs par défaut
+const defaults = {
+  prefix_facture: 'FACS',
+  prefix_retour: 'FRCC',
+  label_versement: 'Versement',
+  fond_initial: '0',
+  special_kinds: '[]',
+};
+const insSetting = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)');
+for (const [k, v] of Object.entries(defaults)) insSetting.run(k, v);
+
+const insPT = db.prepare('INSERT OR IGNORE INTO payment_types(name,builtin) VALUES (?,1)');
+['Espèce', 'Chèque'].forEach((n) => insPT.run(n));
+if (db.prepare('SELECT COUNT(*) c FROM banks').get().c === 0) {
+  const insBank = db.prepare('INSERT OR IGNORE INTO banks(name) VALUES (?)');
+  ['BACI', 'SGCI', 'SIB', 'NSIA', 'Ecobank', 'BOA', 'BICICI', 'UBA'].forEach((n) => insBank.run(n));
+}
+
+// Migrations : colonnes ajoutées après la création de la base
+const clientCols = db.prepare('PRAGMA table_info(clients)').all().map((c) => c.name);
+if (!clientCols.includes('email')) db.exec('ALTER TABLE clients ADD COLUMN email TEXT');
+if (!clientCols.includes('ncc')) db.exec('ALTER TABLE clients ADD COLUMN ncc TEXT');
+// Nomenclature spéciale d'une opération (identifiant pris dans le paramètre special_kinds)
+const txCols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name);
+if (!txCols.includes('kind')) db.exec('ALTER TABLE transactions ADD COLUMN kind TEXT');
+// Versement à la banque reporté dans le cahier à un autre jour (la date du compte siège ne change pas)
+const siegeCols = db.prepare('PRAGMA table_info(siege_entries)').all().map((c) => c.name);
+if (!siegeCols.includes('cahier_date')) db.exec('ALTER TABLE siege_entries ADD COLUMN cahier_date TEXT');
+
+function getSettings() {
+  const out = {};
+  for (const r of db.prepare('SELECT key,value FROM settings').all()) out[r.key] = r.value;
+  return out;
+}
+
+// Transaction utilitaire
+function tx(fn) {
+  db.exec('BEGIN');
+  try {
+    const r = fn();
+    db.exec('COMMIT');
+    return r;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+module.exports = { db, getSettings, tx, DATA_DIR };

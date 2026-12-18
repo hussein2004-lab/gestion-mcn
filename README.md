@@ -1,0 +1,51 @@
+# Gestion quincaillerie
+
+Application web : clients par ville, compte siège, cahier de jour et sous-admins.
+
+## Lancer
+
+```
+npm install
+npm start
+```
+
+Puis ouvrir http://localhost:3000. À la première ouverture, l'application demande de créer le compte du gérant.
+
+Sur le PC de la boutique, plus simple : double-cliquer sur **Demarrer-Gestion.bat** (le serveur redémarre tout seul
+s'il s'arrête). Pour que Gestion se lance à chaque ouverture de Windows, lancer une fois **Installer-demarrage-auto.bat**
+(pour annuler : Win+R, `shell:startup`, supprimer le raccourci « Gestion »).
+
+## Sauvegardes
+
+Les données sont dans `data/quincaillerie.db` (SQLite). Ne copiez pas ce fichier pendant que l'application tourne :
+utilisez les sauvegardes.
+
+- **Automatique** : chaque jour, une copie vérifiée est faite dans `sauvegardes/gestion-AAAA-MM-JJ.db`
+  (30 jours gardés), avec `vapid.json`, une copie du programme (`sauvegardes/programme/`) et **RESTAURER.txt**.
+- **Paramètres > Sauvegardes** (gérant) : état de la dernière sauvegarde, « Sauvegarder maintenant »,
+  « Télécharger une sauvegarde » (à mettre sur une clé USB ou dans Google Drive).
+- **Copie hors du PC automatique** (facultatif), dans `config.json` :
+  ```json
+  { "backup": { "copyTo": ["E:\\Sauvegardes Gestion", "C:\\Users\\Nom\\Google Drive\\Gestion"] } }
+  ```
+  `"dir"` change le dossier des sauvegardes, `"keep"` le nombre de jours gardés.
+- **Restaurer** (PC formaté, nouveau PC) : suivre `sauvegardes/RESTAURER.txt`.
+
+## Envoi des mots de passe par e-mail
+
+Copiez `config.example.json` en `config.json` et renseignez votre serveur SMTP (pour Gmail : un « mot de passe d'application »).
+Sans SMTP, le mot de passe s'affiche au gérant à la création du compte et le message est gardé dans `data/outbox.log`.
+
+## Règles de calcul
+
+- **Solde client** = factures − retours − versements (± « autre »). Un solde négatif signifie que le client est en avoir.
+- **Versements clients du cahier** : tous les versements saisis dans les fiches clients à cette date.
+- **Versements à la banque** : lignes « versement » du compte siège à cette date, sauf les chèques.
+- **Fond de caisse du jour** = factures du jour + versements clients − dépenses − retraits de salaires − versements à la banque + fond de caisse précédent.
+  Le fond précédent est le fond du dernier jour saisi (ou le fond initial défini dans Paramètres).
+
+## Droits
+
+Le gérant a tous les droits. Chaque sous-admin reçoit, pour Clients, Compte siège et Cahier de jour : aucun accès, lecture ou écriture,
+plus deux options : gérer les sous-admins et modifier les nomenclatures (FACS, FRCC, libellé des versements).
+Un sous-admin ne peut jamais donner plus de droits qu'il n'en a.
