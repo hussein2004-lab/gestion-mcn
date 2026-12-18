@@ -15,6 +15,23 @@ Sur le PC de la boutique, plus simple : double-cliquer sur **Demarrer-Gestion.ba
 s'il s'arrête). Pour que Gestion se lance à chaque ouverture de Windows, lancer une fois **Installer-demarrage-auto.bat**
 (pour annuler : Win+R, `shell:startup`, supprimer le raccourci « Gestion »).
 
+## Installer sur un autre PC
+
+1. Copier **Installer-Nouveau-PC.bat** sur le nouveau PC (clé USB, e-mail...) et double-cliquer dessus.
+2. Il installe Git et Node.js si besoin, télécharge le programme depuis GitHub dans `Bureau\Gestion-Mcn`
+   (une fenêtre GitHub peut demander de se connecter), installe les composants, propose de reprendre
+   une sauvegarde (`gestion-AAAA-MM-JJ.db`), crée les raccourcis **Gestion** et **Mettre à jour Gestion**
+   sur le Bureau, puis lance l'application.
+
+Les données (`data/`), les sauvegardes et `config.json` ne sont **jamais** sur GitHub : chaque PC a les siennes.
+
+## Mettre à jour les PC après une modification
+
+1. Sur le PC où le programme a été modifié : double-cliquer sur **Publier-modifications.bat**
+   (envoie les changements sur GitHub).
+2. Sur chaque autre PC : double-cliquer sur **Mettre à jour Gestion** (ou `Mettre-a-jour.bat`).
+   Le serveur redémarre tout seul ; recharger la page (F5). Les données ne sont pas touchées.
+
 ## Sauvegardes
 
 Les données sont dans `data/quincaillerie.db` (SQLite). Ne copiez pas ce fichier pendant que l'application tourne :
