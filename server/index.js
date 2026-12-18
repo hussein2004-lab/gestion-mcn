@@ -86,7 +86,15 @@ api.post('/me/password', wrap((req, res) => {
 const canManage = (req, target) => {
   if (target.is_owner) return false;
   if (target.id === req.user.id) return false;
-  return req.user.is_owner || req.perms.users;
+  if (req.user.is_owner) return true;
+  if (!req.perms.users) return false;
+  // Un sous-admin ne gère que des comptes qui n'ont pas plus de droits que lui
+  const t = A.effectivePerms(target), LV = ['none', 'read', 'write'];
+  for (const m of Object.keys(t)) {
+    if (typeof t[m] === 'string' && LV.indexOf(t[m]) > LV.indexOf(req.perms[m])) return false;
+    if (t[m] === true && !req.perms[m]) return false;
+  }
+  return true;
 };
 
 api.get('/users', A.can('users'), (req, res) => {
@@ -564,6 +572,9 @@ api.post('/cahier/banque/:id/report', A.can('cahier', 'write'), wrap((req, res) 
 
 // Fond de caisse de départ, saisi depuis le cahier le premier jour
 api.put('/fond-initial', A.can('cahier', 'write'), wrap((req, res) => {
+  // Une fois saisi, seul un compte avec le droit « Paramètres » peut le modifier
+  if (!req.user.is_owner && !req.perms.settings && (Number(getSettings().fond_initial) || 0) !== 0)
+    throw httpError(403, 'Le fond de caisse de départ est déjà enregistré : seul le gérant peut le modifier');
   const v = toAmount(req.body.amount);
   db.prepare("INSERT INTO settings(key,value) VALUES ('fond_initial',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(v));
   res.json({ ok: true });
