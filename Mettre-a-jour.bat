@@ -32,10 +32,18 @@ try {
   }
 
   # Redémarrage : on arrête le serveur, sa fenêtre le relance tout seul avec la nouvelle version
-  $procs = Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server\index.js*' }
-  if ($procs) {
-    $procs | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+  # (seulement le serveur de CE dossier : son numéro est dans data\server.pid)
+  $proc = $null
+  $pidFile = Join-Path (Get-Location) 'data\server.pid'
+  if (Test-Path $pidFile) {
+    $id = [int](Get-Content $pidFile -Raw)
+    $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$id" | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -like '*server\index.js*' }
+  }
+  if ($proc) {
+    Stop-Process -Id $proc.ProcessId -Force
     Write-Host 'Serveur redémarré avec la nouvelle version (quelques secondes).'
+  } elseif (Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server\index.js*' }) {
+    Write-Host 'Un serveur Gestion tourne déjà : fermez la fenêtre « Gestion - serveur » puis double-cliquez sur « Gestion » pour utiliser la nouvelle version.' -ForegroundColor Yellow
   } else {
     Start-Process -FilePath (Join-Path (Get-Location) 'Demarrer-Gestion.bat') -ArgumentList '/cache' -WindowStyle Minimized
     Write-Host 'Gestion a été lancé.'

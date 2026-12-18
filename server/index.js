@@ -2,7 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const express = require('express');
 const cookieParser = require('cookie-parser');
-const { db, getSettings, tx } = require('./db');
+const { db, getSettings, tx, DATA_DIR } = require('./db');
 const A = require('./auth');
 const mail = require('./mail');
 
@@ -672,4 +672,8 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = Number(process.env.PORT || 3000);
-app.listen(PORT, () => console.log(`Gestion quincaillerie : http://localhost:${PORT}`));
+app.listen(PORT, () => {
+  console.log(`Gestion quincaillerie : http://localhost:${PORT}`);
+  // Mettre-a-jour.bat lit ce fichier pour redémarrer CE serveur (et pas une autre copie de Gestion)
+  try { fs.writeFileSync(path.join(DATA_DIR, 'server.pid'), String(process.pid)); } catch {}
+});

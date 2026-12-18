@@ -9,7 +9,9 @@ exit /b
 
 $ErrorActionPreference = 'Stop'
 $Repo = 'https://github.com/hussein2004-lab/gestion-mcn.git'
-$Dest = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Gestion-Mcn'
+# GESTION_DIR / GESTION_DESKTOP : uniquement pour tester l'installation dans un autre dossier
+$Desk = if ($env:GESTION_DESKTOP) { $env:GESTION_DESKTOP } else { [Environment]::GetFolderPath('Desktop') }
+$Dest = if ($env:GESTION_DIR) { $env:GESTION_DIR } else { Join-Path $Desk 'Gestion-Mcn' }
 
 function Write-Step($t) { Write-Host ''; Write-Host "==> $t" -ForegroundColor Cyan }
 function Update-PathEnv {
@@ -95,7 +97,7 @@ try {
 
   # 6. Raccourcis
   Write-Step 'Raccourcis sur le Bureau'
-  $desk = [Environment]::GetFolderPath('Desktop')
+  $desk = $Desk
   New-Shortcut (Join-Path $desk 'Gestion.lnk') (Join-Path $Dest 'Demarrer-Gestion.bat') '' 7
   New-Shortcut (Join-Path $desk 'Mettre à jour Gestion.lnk') (Join-Path $Dest 'Mettre-a-jour.bat') '' $null
   Write-Host 'Raccourcis « Gestion » et « Mettre à jour Gestion » créés.'
