@@ -421,7 +421,7 @@ function cityPanel(city, index, match, write, reload, filtered, pick = null, st 
           : city.small.length ? `${city.small.length} client${city.small.length > 1 ? 's' : ''}, une ligne chacun` : 'Aucun pour l’instant')),
       h('span', { class: `num strong ${totalSmall > 0 ? 'debt' : totalSmall < 0 ? 'credit' : 'muted'}` }, pick ? signed(totalSmall) : fmt(Math.abs(totalSmall)), !pick && totalSmall < 0 ? ' (avoir)' : ''),
       h('span', { class: 'small-link-go', 'aria-hidden': 'true' }, '›')),
-    h('div', { class: 'city-foot' }, h('span', {}, pick ? `Opérations ${city.name}` : `Solde ${city.name}`),
+    h('div', { class: 'city-foot' }, h('span', {}, pick ? 'Opérations' : 'Solde'),
       h('span', { class: `num ${solde > 0 ? 'debt' : solde < 0 ? 'credit' : 'muted'}` }, pick ? `${signed(solde)} F` : fcfa(Math.abs(solde)), !pick && solde < 0 ? ' (avoir)' : '')));
   return panel;
 }

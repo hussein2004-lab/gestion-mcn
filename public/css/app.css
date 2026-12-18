@@ -932,5 +932,24 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .backup-body code { font-size: 12px; word-break: break-all; }
 
 /* Logo MCN rond dans le header ; avatar = icône (pas d'initiales) */
-.topbar .brand-mark, .auth-side .brand-mark { width: 48px; height: 48px; border-radius: 50%; padding: 0; background: transparent; object-fit: contain; }
+.topbar .brand-mark, .auth-side .brand-mark {
+  width: 50px; height: 50px; border-radius: 50%; padding: 2px; background: #fff; object-fit: contain;
+  box-shadow: 0 0 0 2px rgba(255,255,255,.55), 0 4px 12px -3px rgba(0,0,0,.35);
+}
+.topbar .avatar { flex: none; width: 38px; height: 38px; border-radius: 50%; }
 .avatar svg { width: 20px; height: 20px; }
+/* Cartes de ville : nom de ville entier (l'icône décorative laisse la place) */
+.cities .city-icon { display: none; }
+.cities .city-foot > span:first-child { white-space: nowrap; }
+/* Compte siège : la ligne de saisie reste alignée que le champ Banque soit affiché ou non */
+@media (min-width: 1251px) {
+  .siege-entry { display: flex; flex-wrap: nowrap; align-items: flex-end; }
+  .siege-entry > :nth-child(1) { flex: 0 0 232px; }
+  .siege-entry > :nth-child(2) { flex: 0 0 160px; }
+  .siege-entry > :nth-child(3) { flex: 0 0 160px; }
+  .siege-entry > :nth-child(4) { flex: none; }
+  .siege-entry > :nth-child(4) .seg { flex-wrap: nowrap; width: auto; }
+  .siege-entry > :nth-child(5) { flex: 1 1 140px; min-width: 0; }
+  .siege-entry > :nth-child(6) { flex: 0 0 170px; }
+  .siege-entry > :nth-child(7) { flex: none; }
+}
