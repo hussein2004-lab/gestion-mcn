@@ -1,5 +1,5 @@
 import { mount, h, GET, PUT, POST, fmt, amountInput, parseAmount, attempt, state, toast, specialKinds, iconBtn, icon } from '../core.js';
-import { chooseDisk, announce } from '../disk.js';
+import { chooseDisk, announce, restoreBackup } from '../disk.js';
 
 export async function renderSettings(main, { refreshShell }) {
   const s = state.settings;
@@ -141,10 +141,11 @@ function backupPanel() {
           const btn = e.currentTarget;
           const r = await attempt(() => POST('/backup', {}), 'Sauvegarde faite');
           if (r) draw(announce(r)); else btn.disabled = false;
-        } }, 'Sauvegarder maintenant')),
+        } }, 'Sauvegarder maintenant'),
+        h('button', { class: 'btn', type: 'button', onclick: () => restoreBackup() }, icon('undo'), 'Restaurer une sauvegarde')),
       st.files.length ? h('details', { class: 'xs' }, h('summary', {}, 'Dernières sauvegardes'),
         h('ul', { class: 'backup-list' }, ...st.files.map((f) => h('li', {}, h('span', {}, f.name), h('span', { class: 'muted' }, size(f.size)))))) : null,
-      h('div', { class: 'xs muted' }, 'Pour tout restaurer (PC formaté, nouveau PC) : suivez le fichier RESTAURER.txt rangé dans le dossier des sauvegardes.'));
+      h('div', { class: 'xs muted' }, 'Nouveau PC ou PC formaté : lancez Installer-Nouveau-PC.bat depuis le disque de sauvegarde, il reprend la sauvegarde la plus récente.'));
   }
   GET('/backup').then(draw).catch((e) => body.replaceChildren(h('div', { class: 'debt xs' }, e.message)));
   return panel;

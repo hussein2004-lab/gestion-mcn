@@ -6,7 +6,23 @@ const { DatabaseSync } = require('node:sqlite');
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-const db = new DatabaseSync(path.join(DATA_DIR, 'quincaillerie.db'));
+// Restauration demandée dans Paramètres > Sauvegardes : la sauvegarde choisie (déjà vérifiée, et les données
+// d'avant gardées dans « avant-restauration-… ») remplace la base AVANT son ouverture.
+const DB_FILE = path.join(DATA_DIR, 'quincaillerie.db');
+const PENDING = path.join(DATA_DIR, 'restauration.db');
+if (fs.existsSync(PENDING)) {
+  const old = DB_FILE + '.ancienne';
+  try {
+    fs.rmSync(old, { force: true });
+    if (fs.existsSync(DB_FILE)) fs.renameSync(DB_FILE, old);
+    try { fs.renameSync(PENDING, DB_FILE); }
+    catch (e) { if (fs.existsSync(old)) fs.renameSync(old, DB_FILE); throw e; }
+    for (const f of [old, DB_FILE + '-wal', DB_FILE + '-shm', old + '-wal', old + '-shm']) fs.rmSync(f, { force: true });
+    console.log('Sauvegarde restaurée.');
+  } catch (e) { console.error('Restauration impossible :', e.message); }
+}
+
+const db = new DatabaseSync(DB_FILE);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
 db.exec(`

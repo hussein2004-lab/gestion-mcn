@@ -87,3 +87,75 @@ export function diskButton() {
   refresh();
   return btn;
 }
+
+// ---------- Restaurer une sauvegarde ----------
+const longDate = (iso) => {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`;
+};
+
+// Fenêtre : liste des sauvegardes (PC et disque) ; un clic, une confirmation, puis Gestion redémarre
+export function restoreBackup() {
+  const list = h('div', { class: 'disk-list restore-list' }, h('div', { class: 'xs muted' }, 'Recherche des sauvegardes…'));
+  const { close } = modal({
+    title: 'Restaurer une sauvegarde', wide: true,
+    body: h('div', { class: 'disk-pick' },
+      h('p', { class: 'xs muted', style: { margin: 0 } },
+        'Les données actuelles seront remplacées par celles de la sauvegarde choisie. ',
+        'Une copie des données actuelles est gardée avant (« Avant restauration ») : vous pourrez revenir en arrière.'),
+      list),
+    actions: [{ label: 'Fermer' }],
+  });
+  const group = (title, items) => items.length ? [h('div', { class: 'restore-group' }, title), ...items.map(item)] : [];
+  const item = (b) => h('button', { type: 'button', class: 'disk-item', onclick: () => ask(b) },
+    h('span', { class: 'disk-ico', 'aria-hidden': 'true' }, icon(b.source === 'disque' ? 'drive' : b.safety ? 'undo' : 'download')),
+    h('span', { class: 'disk-txt' },
+      h('b', {}, b.safety ? `Avant restauration · ${longDate(b.mtime)}` : longDate(b.mtime)),
+      h('small', {}, `${b.source === 'disque' ? 'Sur le disque' : 'Sur ce PC'} · ${b.name}`)),
+    h('span', { class: 'disk-on' }, 'Restaurer'));
+
+  async function load() {
+    let backups = [];
+    try { ({ backups } = await GET('/backup/restore')); } catch (e) { list.replaceChildren(h('div', { class: 'debt xs' }, e.message)); return; }
+    if (!backups.length) { list.replaceChildren(h('div', { class: 'backup-warn xs' }, 'Aucune sauvegarde trouvée.')); return; }
+    list.replaceChildren(
+      ...group('Sur ce PC', backups.filter((b) => b.source === 'pc' && !b.safety)),
+      ...group('Sur le disque de sauvegarde', backups.filter((b) => b.source === 'disque')),
+      ...group('Copies faites avant une restauration (pour annuler)', backups.filter((b) => b.safety)));
+  }
+
+  function ask(b) {
+    modal({
+      title: 'Restaurer cette sauvegarde ?',
+      body: h('div', { class: 'disk-pick' },
+        h('p', { style: { margin: 0 } }, 'Toutes les données vont revenir à leur état du ', h('b', {}, longDate(b.mtime)), '.'),
+        h('p', { class: 'xs muted', style: { margin: 0 } },
+          'Ce qui a été saisi après cette date ne sera plus affiché. Une copie des données actuelles est gardée avant : ',
+          'elle apparaîtra dans « Copies faites avant une restauration » pour revenir en arrière. ',
+          'Gestion redémarre ensuite ; il faudra peut-être vous reconnecter.')),
+      actions: [
+        { label: 'Annuler' },
+        { label: 'Restaurer', class: 'btn-danger', submit: true, onClick: async (c) => {
+          const r = await attempt(() => POST('/backup/restore', { source: b.source, name: b.name }));
+          if (!r) return;
+          c(); close();
+          waitRestart(r);
+        } },
+      ],
+    });
+  }
+  load();
+}
+
+// Pendant le redémarrage : un message, puis la page se recharge quand Gestion répond à nouveau
+async function waitRestart(r) {
+  const msg = h('p', { style: { margin: 0 } }, 'Restauration en cours, Gestion redémarre… (quelques secondes)');
+  modal({ title: 'Restauration', body: h('div', { class: 'disk-pick' }, msg,
+    h('p', { class: 'xs muted', style: { margin: 0 } }, `${r.clients} clients et ${r.cities} villes dans cette sauvegarde.`)), actions: [] });
+  await new Promise((ok) => setTimeout(ok, 2500));
+  for (let i = 0; i < 60; i++) {
+    try { const res = await fetch('/api/setup', { cache: 'no-store' }); if (res.ok) { location.hash = '#/'; location.reload(); return; } } catch {}
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+  msg.textContent = 'Gestion ne redémarre pas tout seul : fermez la fenêtre « Gestion - serveur » puis double-cliquez sur le raccourci Gestion.';
+}

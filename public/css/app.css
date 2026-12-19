@@ -1003,3 +1003,5 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .backup-disk .btn { margin-left: auto; }
 .backup-body code { word-break: break-all; }
 .backup-disk .disk-txt b { font-size: var(--fs-sm); }
+.restore-list { max-height: 55vh; overflow-y: auto; padding-right: 2px; }
+.restore-group { font-size: var(--fs-xs); font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-top: 6px; }

@@ -667,6 +667,17 @@ api.put('/backup/disk', ownerOnly, wrap(async (req, res) => {
   const st = backup.runBackup(true);
   res.json(st);
 }));
+// Restaurer une sauvegarde : liste (PC + disque), puis restauration et redémarrage du serveur.
+// Le serveur est relancé tout seul par server/lancer-serveur.bat (boucle de redémarrage).
+api.get('/backup/restore', ownerOnly, wrap(async (req, res) => { await backup.refreshDisk(); res.json({ backups: backup.listRestorable() }); }));
+api.post('/backup/restore', ownerOnly, wrap(async (req, res) => {
+  await backup.refreshDisk();
+  let r;
+  try { r = backup.prepareRestore(req.body?.source === 'disque' ? 'disque' : 'pc', String(req.body?.name || '')); }
+  catch (e) { return res.status(400).json({ error: `Restauration impossible : ${e.message}` }); }
+  res.on('finish', () => setTimeout(() => process.exit(0), 300));
+  res.json({ ok: true, ...r });
+}));
 api.get('/backup/download', ownerOnly, wrap((req, res) => {
   const file = backup.freshCopy();
   res.download(file, `gestion-sauvegarde-${today()}.db`, () => fs.rmSync(file, { force: true }));

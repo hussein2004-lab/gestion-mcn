@@ -305,6 +305,65 @@ ou dans Google Drive / OneDrive. Une sauvegarde qui reste sur le même PC
 disparaît avec lui.
 `;
 
+// ---------- Restauration ----------
+// Fichiers qu'on peut restaurer : sauvegardes du jour et copies « avant-restauration » (pour annuler)
+const RESTORABLE = /^(gestion-\d{4}-\d{2}-\d{2}|avant-restauration-\d{4}-\d{2}-\d{2}-\d{6})\.db$/;
+const SAFETY = 'avant-restauration-';
+
+function listRestorable() {
+  const out = [];
+  const add = (dir, source) => {
+    if (!dir || !fs.existsSync(dir)) return;
+    for (const name of fs.readdirSync(dir)) {
+      if (!RESTORABLE.test(name)) continue;
+      const st = fs.statSync(path.join(dir, name));
+      out.push({ source, name, size: st.size, mtime: st.mtime.toISOString(), safety: name.startsWith(SAFETY) });
+    }
+  };
+  add(backupDir(), 'pc');
+  try { add(diskTarget(), 'disque'); } catch {} // disque débranché entre-temps
+  return out.sort((a, b) => b.mtime.localeCompare(a.mtime));
+}
+
+// Ouvre la sauvegarde en lecture seule et vérifie qu'elle est complète et utilisable
+function checkBackup(file) {
+  const c = new DatabaseSync(file, { readOnly: true });
+  try {
+    const r = c.prepare('PRAGMA integrity_check').get();
+    if (Object.values(r)[0] !== 'ok') throw new Error('cette sauvegarde est abîmée');
+    const n = (sql) => c.prepare(sql).get().n;
+    const info = { clients: n('SELECT COUNT(*) n FROM clients'), cities: n('SELECT COUNT(*) n FROM cities'),
+      owners: n('SELECT COUNT(*) n FROM users WHERE is_owner = 1') };
+    if (!info.owners) throw new Error('cette sauvegarde n’a pas de compte gérant');
+    return info;
+  } catch (e) {
+    throw new Error(/no such table|not a database/i.test(e.message) ? 'ce fichier n’est pas une sauvegarde Gestion' : e.message);
+  } finally { c.close(); }
+}
+
+// Prépare la restauration : vérifie, garde une copie des données actuelles, puis dépose la sauvegarde
+// dans data/restauration.db. Elle remplace la base au redémarrage du serveur (voir db.js).
+function prepareRestore(source, name) {
+  if (!RESTORABLE.test(String(name))) throw new Error('Sauvegarde inconnue');
+  const dir = source === 'disque' ? diskTarget() : backupDir();
+  if (!dir) throw new Error('Le disque de sauvegarde n’est pas branché');
+  const file = path.join(dir, name);
+  if (!fs.existsSync(file)) throw new Error('Sauvegarde introuvable');
+  const info = checkBackup(file);
+  const now = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const safety = `${SAFETY}${day(now)}-${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}.db`;
+  snapshot(path.join(backupDir(), safety));
+  // on garde les 10 dernières copies « avant-restauration »
+  const olds = fs.readdirSync(backupDir()).filter((f) => f.startsWith(SAFETY) && f.endsWith('.db')).sort();
+  for (const f of olds.slice(0, Math.max(0, olds.length - 10))) fs.rmSync(path.join(backupDir(), f), { force: true });
+  const pending = path.join(DATA_DIR, 'restauration.db');
+  fs.copyFileSync(file, pending + '.tmp');
+  checkBackup(pending + '.tmp'); // la copie aussi doit être bonne
+  fs.renameSync(pending + '.tmp', pending);
+  return { ...info, name, safety };
+}
+
 const LISEZ_MOI = `PROGRAMME GESTION
 =================
 
@@ -318,4 +377,4 @@ SANS INTERNET / SANS GITHUB
   Suivre RESTAURER.txt dans le dossier « Sauvegardes ».
 `;
 
-module.exports = { start, runBackup, getStatus, freshCopy, listDisks, refreshDisk, setDisk };
+module.exports = { start, runBackup, getStatus, freshCopy, listDisks, refreshDisk, setDisk, listRestorable, prepareRestore };
