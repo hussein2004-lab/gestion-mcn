@@ -21,6 +21,16 @@ if ($From -and (Split-Path $From -Leaf) -eq 'Application') {
 }
 $Dest = if ($env:GESTION_DIR) { $env:GESTION_DIR } else { Join-Path $Desk 'Gestion-Mcn' }
 
+# Question O/N : on vide d'abord les touches tapées en avance, et on redemande tant que la réponse n'est pas claire
+function Read-YesNo($q) {
+  while ($true) {
+    try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch {}
+    $r = (Read-Host "$q (O/N)").Trim()
+    if ($r -match '^[oOyY]') { return $true }
+    if ($r -match '^[nN]') { return $false }
+    Write-Host 'Répondez O (oui) ou N (non), puis Entrée.' -ForegroundColor Yellow
+  }
+}
 function Write-Step($t) { Write-Host ''; Write-Host "==> $t" -ForegroundColor Cyan }
 function Update-PathEnv {
   $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -97,12 +107,15 @@ try {
     $near = if ($BackupFrom) { Get-ChildItem -LiteralPath $BackupFrom -Filter 'gestion-*.db' -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1 }
     if ($near) {
       Write-Host "Sauvegarde trouvée à côté de l'installateur : $($near.Name)" -ForegroundColor Green
-      $r = (Read-Host 'Reprendre ces données ? (O = oui / N = données vides / ou glissez un autre fichier)').Trim().Trim('"')
-      $bk = if ($r -eq '' -or $r -match '^[oOyY]$') { $near.FullName } elseif ($r -match '^[nN]$') { '' } else { $r }
+      $bk = if (Read-YesNo 'Reprendre ces données ? (N = commencer avec des données vides)') { $near.FullName } else { '' }
     } else {
       Write-Host 'Pour reprendre les données d''un autre PC, glissez ici un fichier de sauvegarde'
       Write-Host '(gestion-AAAA-MM-JJ.db, dans le dossier « sauvegardes » ou téléchargé depuis Paramètres > Sauvegardes).'
-      $bk = (Read-Host 'Fichier de sauvegarde (ou Entrée pour commencer avec des données vides)').Trim().Trim('"')
+        while ($true) {
+        $bk = (Read-Host 'Fichier de sauvegarde (ou Entrée pour commencer avec des données vides)').Trim().Trim('"')
+        if (-not $bk -or (Test-Path -LiteralPath $bk -PathType Leaf)) { break }
+        Write-Host "Fichier introuvable : $bk. Glissez le fichier dans cette fenêtre, ou Entrée pour des données vides." -ForegroundColor Yellow
+      }
     }
     if ($bk) {
       if (-not (Test-Path -LiteralPath $bk)) { throw "Fichier introuvable : $bk" }
@@ -119,8 +132,7 @@ try {
   # 5b. Copie automatique des sauvegardes sur le disque d'où l'installateur est lancé
   if ($From -and -not $From.StartsWith($env:SystemDrive, 'OrdinalIgnoreCase')) {
     $cfg = Join-Path $Dest 'config.json'
-    $r = Read-Host "Sauvegarder automatiquement les données dans $BackupFrom ? (O/N)"
-    if ($r -match '^[oOyY]') {
+    if (Read-YesNo "Sauvegarder automatiquement les données dans $BackupFrom ?") {
       $c = if (Test-Path $cfg) { Get-Content $cfg -Raw -Encoding UTF8 | ConvertFrom-Json } else { New-Object PSObject }
       if (-not $c.backup) { $c | Add-Member -NotePropertyName backup -NotePropertyValue (New-Object PSObject) -Force }
       $c.backup | Add-Member -NotePropertyName copyTo -NotePropertyValue @($BackupFrom) -Force
@@ -137,8 +149,7 @@ try {
   New-Shortcut (Join-Path $desk 'Mettre à jour Gestion.lnk') (Join-Path $Dest 'Mettre-a-jour.bat') '' $null
   Write-Host 'Raccourcis « Gestion » et « Mettre à jour Gestion » créés.'
 
-  $auto = Read-Host 'Lancer Gestion automatiquement à chaque démarrage de Windows ? (O/N)'
-  if ($auto -match '^[oOyY]') {
+  if (Read-YesNo 'Lancer Gestion automatiquement à chaque démarrage de Windows ?') {
     New-Shortcut (Join-Path ([Environment]::GetFolderPath('Startup')) 'Gestion.lnk') (Join-Path $Dest 'Demarrer-Gestion.bat') '/cache' 7
     Write-Host 'Démarrage automatique activé.'
   }
