@@ -106,8 +106,9 @@ try {
     # Lancé depuis le disque de sauvegarde : on propose la sauvegarde la plus récente qui est à côté
     $near = if ($BackupFrom) { Get-ChildItem -LiteralPath $BackupFrom -Filter 'gestion-*.db' -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1 }
     if ($near) {
-      Write-Host "Sauvegarde trouvée à côté de l'installateur : $($near.Name)" -ForegroundColor Green
-      $bk = if (Read-YesNo 'Reprendre ces données ? (N = commencer avec des données vides)') { $near.FullName } else { '' }
+      # Reprise automatique, sans question : c'est la sauvegarde la plus récente du disque
+      Write-Host "Sauvegarde trouvée sur le disque : $($near.Name). Reprise automatique des données." -ForegroundColor Green
+      $bk = $near.FullName
     } else {
       Write-Host 'Pour reprendre les données d''un autre PC, glissez ici un fichier de sauvegarde'
       Write-Host '(gestion-AAAA-MM-JJ.db, dans le dossier « sauvegardes » ou téléchargé depuis Paramètres > Sauvegardes).'
@@ -132,7 +133,8 @@ try {
   # 5b. Copie automatique des sauvegardes sur le disque d'où l'installateur est lancé
   if ($From -and -not $From.StartsWith($env:SystemDrive, 'OrdinalIgnoreCase')) {
     $cfg = Join-Path $Dest 'config.json'
-    if (Read-YesNo "Sauvegarder automatiquement les données dans $BackupFrom ?") {
+    # Activée d'office, sans question : le disque d'installation reste le disque de sauvegarde
+    if ($true) {
       $c = if (Test-Path $cfg) { Get-Content $cfg -Raw -Encoding UTF8 | ConvertFrom-Json } else { New-Object PSObject }
       if (-not $c.backup) { $c | Add-Member -NotePropertyName backup -NotePropertyValue (New-Object PSObject) -Force }
       $c.backup | Add-Member -NotePropertyName copyTo -NotePropertyValue @($BackupFrom) -Force
