@@ -56,6 +56,20 @@ function copyProgram(dir, dest = path.join(dir, 'programme')) {
     fs.rmSync(path.join(dest, item), { recursive: true, force: true });
     if (fs.existsSync(src)) fs.cpSync(src, path.join(dest, item), { recursive: true });
   }
+  fixBatLines(dest);
+}
+
+// Un .bat doit avoir des fins de ligne Windows (CRLF), sinon cmd le lit de travers
+function fixBatLines(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const f = path.join(dir, e.name);
+    if (e.isDirectory()) fixBatLines(f);
+    else if (/\.bat$/i.test(e.name)) {
+      const txt = fs.readFileSync(f, 'utf8');
+      const crlf = txt.replace(/\r?\n/g, '\r\n');
+      if (crlf !== txt) fs.writeFileSync(f, crlf, 'utf8');
+    }
+  }
 }
 
 function writeExtras(dir, withInstaller = true) {
@@ -64,7 +78,7 @@ function writeExtras(dir, withInstaller = true) {
   fs.writeFileSync(path.join(dir, 'RESTAURER.txt'), RESTAURER, 'utf8');
   // L'installateur à côté des sauvegardes : il les retrouve tout seul sur un nouveau PC
   const inst = path.join(ROOT, 'Installer-Nouveau-PC.bat');
-  if (withInstaller && fs.existsSync(inst)) fs.copyFileSync(inst, path.join(dir, 'Installer-Nouveau-PC.bat'));
+  if (withInstaller && fs.existsSync(inst)) fs.writeFileSync(path.join(dir, 'Installer-Nouveau-PC.bat'), fs.readFileSync(inst, 'utf8').replace(/\r?\n/g, '\r\n'), 'utf8');
 }
 
 // Date de la dernière modification des données (la base et son journal -wal)
