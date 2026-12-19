@@ -213,10 +213,15 @@ tr:hover .row-actions, tr:focus-within .row-actions { opacity: 1; }
 /* ---------- Page clients : villes côte à côte, chacune avec sa teinte ---------- */
 .cities { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px; align-items: start; }
 .city { display: flex; flex-direction: column; overflow: hidden; --tint: var(--primary); --tint-soft: var(--primary-soft); }
-.city.t1 { --tint: #C77A0A; --tint-soft: #FFF4E0; }
-.city.t2 { --tint: #1E8A4C; --tint-soft: #E8F6EE; }
-.city.t3 { --tint: #3B64C8; --tint-soft: #EAF0FC; }
-.city.t4 { --tint: #8A4FC2; --tint-soft: #F3ECFB; }
+/* Une teinte douce par ville, fixée par son numéro : elle ne change pas si la ville est déplacée */
+.city.t0 { --tint: #0E8A9A; --tint-soft: #E3F4F6; } /* bleu canard */
+.city.t1 { --tint: #C77A0A; --tint-soft: #FFF4E0; } /* ambre */
+.city.t2 { --tint: #1E8A4C; --tint-soft: #E8F6EE; } /* vert */
+.city.t3 { --tint: #3B64C8; --tint-soft: #EAF0FC; } /* bleu */
+.city.t4 { --tint: #8A4FC2; --tint-soft: #F3ECFB; } /* violet */
+.city.t5 { --tint: #C2456B; --tint-soft: #FCEDF2; } /* rose */
+.city.t6 { --tint: #5E7F2A; --tint-soft: #F1F6E6; } /* olive */
+.city.t7 { --tint: #A0573A; --tint-soft: #F9EEE8; } /* terre cuite */
 .city { border-color: color-mix(in srgb, var(--tint) 22%, var(--line)); }
 .city-head { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 14px; background: var(--tint-soft); }
 .city-icon { width: 34px; height: 34px; border-radius: 10px; background: var(--surface); color: var(--tint); display: grid; place-items: center; flex: none; }

@@ -47,6 +47,14 @@ utilisez les sauvegardes.
   { "backup": { "copyTo": ["E:\\Sauvegardes Gestion", "C:\\Users\\Nom\\Google Drive\\Gestion"] } }
   ```
   `"dir"` change le dossier des sauvegardes, `"keep"` le nombre de jours gardés.
+- **Disque dur externe** : toutes les 10 minutes, si les données ont changé, la sauvegarde du jour est refaite
+  et recopiée sur le disque (un disque débranché est rattrapé dès qu'il revient). Avec `"appTo"`, le programme
+  et l'installateur vont dans un dossier à part :
+  ```json
+  { "backup": { "copyTo": ["D:\\Gestion MCN\\Sauvegardes"], "appTo": "D:\\Gestion MCN\\Application" } }
+  ```
+  Sur un nouveau PC : brancher le disque et lancer `Application\Installer-Nouveau-PC.bat` ; il reprend tout seul
+  la sauvegarde la plus récente et propose de continuer à sauvegarder sur ce disque.
 - **Restaurer** (PC formaté, nouveau PC) : suivre `sauvegardes/RESTAURER.txt`.
 
 ## Envoi des mots de passe par e-mail

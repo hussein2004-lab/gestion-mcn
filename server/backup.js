@@ -2,8 +2,11 @@
 // . Chaque jour, une copie propre et vérifiée de la base est faite dans « sauvegardes/ » (30 jours gardés).
 // . La copie se fait avec VACUUM INTO : sûre même pendant que l'application tourne (le fichier -wal est inclus).
 // . On y range aussi la clé des notifications, une copie du programme et RESTAURER.txt (marche à suivre).
+// . Toutes les 10 minutes : si des données ont changé, la sauvegarde du jour est refaite, puis recopiée
+//   dans les dossiers « copyTo » (disque dur externe…). Un disque débranché est rattrapé dès son retour.
 // . Option config.json : { "backup": { "dir": "...", "keep": 30, "copyTo": ["D:\\\\Sauvegardes Gestion"] } }
 //   copyTo = dossiers où recopier chaque sauvegarde (clé USB, Google Drive, OneDrive…).
+//   appTo  = dossier à part pour la copie du programme et l'installateur (sinon : « programme » dans chaque copyTo).
 const fs = require('fs');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
@@ -17,6 +20,7 @@ function config() {
 }
 const backupDir = () => path.resolve(ROOT, config().dir || 'sauvegardes');
 const keep = () => Math.max(3, Number(config().keep) || 30);
+const appDir = () => (typeof config().appTo === 'string' && config().appTo.trim() ? config().appTo.trim() : '');
 const copyDirs = () => (Array.isArray(config().copyTo) ? config().copyTo.filter((d) => typeof d === 'string' && d.trim()) : []);
 const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
@@ -43,19 +47,71 @@ function prune(dir) {
 }
 
 // Copie du programme (sans node_modules ni données) : de quoi tout réinstaller
-function copyProgram(dir) {
-  const dest = path.join(dir, 'programme');
-  fs.rmSync(dest, { recursive: true, force: true });
-  for (const item of ['server', 'public', 'package.json', 'package-lock.json', 'README.md', 'config.example.json', 'config.json', 'Demarrer-Gestion.bat', 'Installer-demarrage-auto.bat']) {
+// On ne remplace que les éléments du programme : rien d'autre n'est effacé dans le dossier de destination
+const PROGRAM_ITEMS = ['server', 'public', 'package.json', 'package-lock.json', 'README.md', 'config.example.json', 'config.json', 'Demarrer-Gestion.bat', 'Installer-demarrage-auto.bat', 'Installer-Nouveau-PC.bat', 'Mettre-a-jour.bat'];
+function copyProgram(dir, dest = path.join(dir, 'programme')) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const item of PROGRAM_ITEMS) {
     const src = path.join(ROOT, item);
+    fs.rmSync(path.join(dest, item), { recursive: true, force: true });
     if (fs.existsSync(src)) fs.cpSync(src, path.join(dest, item), { recursive: true });
   }
 }
 
-function writeExtras(dir) {
+function writeExtras(dir, withInstaller = true) {
   const vapid = path.join(DATA_DIR, 'vapid.json');
   if (fs.existsSync(vapid)) fs.copyFileSync(vapid, path.join(dir, 'vapid.json'));
   fs.writeFileSync(path.join(dir, 'RESTAURER.txt'), RESTAURER, 'utf8');
+  // L'installateur à côté des sauvegardes : il les retrouve tout seul sur un nouveau PC
+  const inst = path.join(ROOT, 'Installer-Nouveau-PC.bat');
+  if (withInstaller && fs.existsSync(inst)) fs.copyFileSync(inst, path.join(dir, 'Installer-Nouveau-PC.bat'));
+}
+
+// Date de la dernière modification des données (la base et son journal -wal)
+function dataChangedAt() {
+  let t = 0;
+  for (const f of ['quincaillerie.db', 'quincaillerie.db-wal']) {
+    try { t = Math.max(t, fs.statSync(path.join(DATA_DIR, f)).mtimeMs); } catch {}
+  }
+  return t;
+}
+
+// Recopie dans un dossier copyTo les sauvegardes qui y manquent ou n'y sont pas à jour
+function copyTo(dir, target, fresh) {
+  fs.mkdirSync(target, { recursive: true });
+  let changed = fresh;
+  for (const name of listBackups(dir)) {
+    const src = path.join(dir, name);
+    const dest = path.join(target, name);
+    const s = fs.statSync(src);
+    let d = null;
+    try { d = fs.statSync(dest); } catch {}
+    if (!d || d.size !== s.size || d.mtimeMs < s.mtimeMs) {
+      fs.copyFileSync(src, dest + '.tmp');
+      fs.renameSync(dest + '.tmp', dest);
+      fs.utimesSync(dest, s.atime, s.mtime);
+      changed = true;
+    }
+  }
+  if (appDir()) {
+    // Le programme est dans son propre dossier : ici, seulement les données
+    if (changed || !fs.existsSync(path.join(target, 'RESTAURER.txt'))) writeExtras(target, false);
+  } else if (changed || !fs.existsSync(path.join(target, 'programme'))) { writeExtras(target); copyProgram(target); }
+  prune(target);
+}
+
+// Copie du programme dans son dossier à part (appTo), avec l'installateur
+function copyApp(fresh) {
+  const dest = appDir();
+  if (!dest) return null;
+  try {
+    if (fresh || !fs.existsSync(path.join(dest, 'package.json'))) {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      copyProgram(null, dest);
+      fs.writeFileSync(path.join(dest, 'LISEZ-MOI.txt'), LISEZ_MOI, 'utf8');
+    }
+    return { dir: dest, ok: true };
+  } catch (e) { return { dir: dest, ok: false, error: e.code === 'ENOENT' ? 'disque introuvable (débranché ?)' : e.message }; }
 }
 
 // Fait la sauvegarde du jour (ou une nouvelle si force). Renvoie l'état.
@@ -65,24 +121,22 @@ function runBackup(force = false) {
     fs.mkdirSync(dir, { recursive: true });
     const name = `${PREFIX}${day()}.db`;
     const file = path.join(dir, name);
-    if (force || !fs.existsSync(file)) {
+    const exists = fs.existsSync(file);
+    const fresh = force || !exists || dataChangedAt() > fs.statSync(file).mtimeMs;
+    if (fresh) {
       snapshot(file);
       writeExtras(dir);
       copyProgram(dir);
       prune(dir);
-      // Copies hors du PC
-      status.copies = copyDirs().map((target) => {
-        try {
-          fs.mkdirSync(target, { recursive: true });
-          fs.copyFileSync(file, path.join(target, name));
-          writeExtras(target);
-          copyProgram(target);
-          prune(target);
-          return { dir: target, ok: true };
-        } catch (e) { return { dir: target, ok: false, error: e.message }; }
-      });
       console.log(`Sauvegarde faite : ${file}`);
     }
+    // Copies hors du PC (disque dur externe…) : rattrapées dès que le disque est rebranché
+    status.copies = copyDirs().map((target) => {
+      try { copyTo(dir, target, fresh); return { dir: target, ok: true }; }
+      catch (e) { return { dir: target, ok: false, error: e.code === 'ENOENT' ? 'disque introuvable (débranché ?)' : e.message }; }
+    });
+    const app = copyApp(fresh);
+    if (app) status.copies.push(app);
     const st = fs.statSync(file);
     Object.assign(status, { last: st.mtime.toISOString(), lastFile: name, error: null });
   } catch (e) {
@@ -106,10 +160,10 @@ function freshCopy() {
   return file;
 }
 
-// Au démarrage puis toutes les heures : sauvegarde du jour si elle n'existe pas encore
+// Au démarrage puis toutes les 10 minutes : sauvegarde refaite si les données ont changé
 function start() {
   setTimeout(() => runBackup(false), 5000).unref();
-  setInterval(() => runBackup(false), 60 * 60 * 1000).unref();
+  setInterval(() => runBackup(false), 10 * 60 * 1000).unref();
 }
 
 const RESTAURER = `RESTAURER GESTION APRÈS UN PROBLÈME (PC formaté, nouveau PC, panne)
@@ -120,13 +174,19 @@ Dans ce dossier de sauvegardes :
                              cahier de jour, calendrier, utilisateurs et mots de passe).
                              Une par jour ; la plus récente est celle avec la date la plus grande.
   - vapid.json             : clé des notifications du calendrier.
-  - programme\\             : copie du programme Gestion.
+  - programme\\             : copie du programme Gestion
+                             (ou dans le dossier « Application » à côté de ce dossier).
 
-ÉTAPES
-------
+LE PLUS SIMPLE (nouveau PC avec internet)
+-----------------------------------------
+Brancher ce disque sur le nouveau PC et double-cliquer sur Installer-Nouveau-PC.bat
+(dans ce dossier, ou dans le dossier « Application » à côté). Il installe tout et reprend tout seul la sauvegarde la plus récente.
+
+À LA MAIN (sans GitHub)
+-----------------------
 1. Installer Node.js version 22 ou plus récente : https://nodejs.org  (bouton « LTS »).
 
-2. Copier le dossier « programme » où vous voulez, par exemple sur le Bureau,
+2. Copier le dossier « programme » (ou « Application ») où vous voulez, par exemple sur le Bureau,
    et le renommer « Gestion-Mcn ».
 
 3. Dans ce dossier Gestion-Mcn, créer un dossier « data ».
@@ -151,6 +211,19 @@ Tout revient comme au jour de la sauvegarde, avec les mêmes comptes et mots de 
 CONSEIL : gardez aussi une copie de ce dossier de sauvegardes sur une clé USB
 ou dans Google Drive / OneDrive. Une sauvegarde qui reste sur le même PC
 disparaît avec lui.
+`;
+
+const LISEZ_MOI = `PROGRAMME GESTION
+=================
+
+Ce dossier contient le programme. Les données sont dans le dossier « Sauvegardes » à côté.
+
+INSTALLER SUR UN NOUVEAU PC (avec internet)
+  Double-cliquer sur Installer-Nouveau-PC.bat (dans ce dossier).
+  Il installe tout et reprend tout seul la sauvegarde la plus récente du dossier « Sauvegardes ».
+
+SANS INTERNET / SANS GITHUB
+  Suivre RESTAURER.txt dans le dossier « Sauvegardes ».
 `;
 
 module.exports = { start, runBackup, getStatus, freshCopy };

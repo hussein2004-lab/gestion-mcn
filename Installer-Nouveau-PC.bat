@@ -2,6 +2,7 @@
 @echo off
 REM Installe Gestion sur un nouveau PC : Git, Node.js, le programme depuis GitHub, les raccourcis.
 REM Il suffit de copier CE SEUL FICHIER sur le nouveau PC (cle USB, e-mail...) et de double-cliquer dessus.
+set "GESTION_FROM=%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "iex (Get-Content -LiteralPath '%~f0' -Raw -Encoding UTF8)"
 pause
 exit /b
@@ -11,6 +12,13 @@ $ErrorActionPreference = 'Stop'
 $Repo = 'https://github.com/hussein2004-lab/gestion-mcn.git'
 # GESTION_DIR / GESTION_DESKTOP : uniquement pour tester l'installation dans un autre dossier
 $Desk = if ($env:GESTION_DESKTOP) { $env:GESTION_DESKTOP } else { [Environment]::GetFolderPath('Desktop') }
+$From = if ($env:GESTION_FROM) { $env:GESTION_FROM.TrimEnd('\') } else { '' }
+# Disque de sauvegarde rangé en « Application » + « Sauvegardes » : les données sont dans le dossier voisin
+$BackupFrom = $From
+if ($From -and (Split-Path $From -Leaf) -eq 'Application') {
+  $sib = Join-Path (Split-Path $From) 'Sauvegardes'
+  if (Test-Path -LiteralPath $sib) { $BackupFrom = $sib }
+}
 $Dest = if ($env:GESTION_DIR) { $env:GESTION_DIR } else { Join-Path $Desk 'Gestion-Mcn' }
 
 function Write-Step($t) { Write-Host ''; Write-Host "==> $t" -ForegroundColor Cyan }
@@ -85,9 +93,17 @@ try {
   $dataDb = Join-Path $Dest 'data\quincaillerie.db'
   if (Test-Path $dataDb) { Write-Host 'Des données existent déjà sur ce PC : on les garde.' }
   else {
-    Write-Host 'Pour reprendre les données d''un autre PC, glissez ici un fichier de sauvegarde'
-    Write-Host '(gestion-AAAA-MM-JJ.db, dans le dossier « sauvegardes » ou téléchargé depuis Paramètres > Sauvegardes).'
-    $bk = (Read-Host 'Fichier de sauvegarde (ou Entrée pour commencer avec des données vides)').Trim().Trim('"')
+    # Lancé depuis le disque de sauvegarde : on propose la sauvegarde la plus récente qui est à côté
+    $near = if ($BackupFrom) { Get-ChildItem -LiteralPath $BackupFrom -Filter 'gestion-*.db' -File -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1 }
+    if ($near) {
+      Write-Host "Sauvegarde trouvée à côté de l'installateur : $($near.Name)" -ForegroundColor Green
+      $r = (Read-Host 'Reprendre ces données ? (O = oui / N = données vides / ou glissez un autre fichier)').Trim().Trim('"')
+      $bk = if ($r -eq '' -or $r -match '^[oOyY]$') { $near.FullName } elseif ($r -match '^[nN]$') { '' } else { $r }
+    } else {
+      Write-Host 'Pour reprendre les données d''un autre PC, glissez ici un fichier de sauvegarde'
+      Write-Host '(gestion-AAAA-MM-JJ.db, dans le dossier « sauvegardes » ou téléchargé depuis Paramètres > Sauvegardes).'
+      $bk = (Read-Host 'Fichier de sauvegarde (ou Entrée pour commencer avec des données vides)').Trim().Trim('"')
+    }
     if ($bk) {
       if (-not (Test-Path -LiteralPath $bk)) { throw "Fichier introuvable : $bk" }
       New-Item -ItemType Directory -Force (Join-Path $Dest 'data') | Out-Null
@@ -97,6 +113,20 @@ try {
       Write-Host 'Sauvegarde restaurée : mêmes comptes et mêmes mots de passe.' -ForegroundColor Green
     } else {
       Write-Host 'Données vides : à la première ouverture, Gestion demandera de créer le compte du gérant.'
+    }
+  }
+
+  # 5b. Copie automatique des sauvegardes sur le disque d'où l'installateur est lancé
+  if ($From -and -not $From.StartsWith($env:SystemDrive, 'OrdinalIgnoreCase')) {
+    $cfg = Join-Path $Dest 'config.json'
+    $r = Read-Host "Sauvegarder automatiquement les données dans $BackupFrom ? (O/N)"
+    if ($r -match '^[oOyY]') {
+      $c = if (Test-Path $cfg) { Get-Content $cfg -Raw -Encoding UTF8 | ConvertFrom-Json } else { New-Object PSObject }
+      if (-not $c.backup) { $c | Add-Member -NotePropertyName backup -NotePropertyValue (New-Object PSObject) -Force }
+      $c.backup | Add-Member -NotePropertyName copyTo -NotePropertyValue @($BackupFrom) -Force
+      if ($BackupFrom -ne $From) { $c.backup | Add-Member -NotePropertyName appTo -NotePropertyValue $From -Force }
+      [IO.File]::WriteAllText($cfg, ($c | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+      Write-Host 'Sauvegarde sur le disque activée (refaite toutes les 10 minutes si les données changent).' -ForegroundColor Green
     }
   }
 

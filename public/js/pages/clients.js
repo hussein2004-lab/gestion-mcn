@@ -391,7 +391,7 @@ function cityPanel(city, index, match, write, reload, filtered, pick = null, st 
 
   const n = pick ? clients.length + smallMatch.length : city.clients.length + city.small.length;
   const solde = (pick ? clients : city.clients).reduce((a, c) => a + val(c), 0) + totalSmall;
-  const panel = h('section', { class: `panel city t${index % 5}`, 'aria-label': city.name });
+  const panel = h('section', { class: `panel city t${city.id % 8}`, 'aria-label': city.name });
   const fold = foldBtn(`city-${city.id}`, panel, filtered); // une recherche montre toujours ses résultats
   mount(panel,
     h('div', { class: 'city-head' }, fold,
