@@ -92,11 +92,11 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
 /* Bouton « disque de sauvegarde » (gérant) : en bas à gauche de l'écran, les notifications sont à droite */
 .disk-btn {
   position: fixed; left: 18px; bottom: 18px; z-index: 40; box-shadow: 0 4px 14px rgba(31,42,55,.12);
-  display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; border-radius: 999px;
-  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font: inherit; font-size: var(--fs-xs); font-weight: 700;
+  display: inline-flex; align-items: center; gap: 9px; height: 46px; padding: 0 20px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font: inherit; font-size: var(--fs-sm); font-weight: 700;
   cursor: pointer; white-space: nowrap;
 }
-.disk-btn svg { width: 16px; height: 16px; flex: none; }
+.disk-btn svg { width: 20px; height: 20px; flex: none; }
 .disk-btn:hover { filter: brightness(.97); }
 .disk-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .disk-btn.ok { background: #E6F5EC; border-color: #BFE3CD; color: #166A3A; }
@@ -995,5 +995,11 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .disk-txt small { color: var(--muted); font-size: var(--fs-xs); }
 .disk-on { display: inline-flex; align-items: center; gap: 4px; color: var(--primary-hover); font-size: var(--fs-xs); font-weight: 700; }
 .disk-on svg { width: 14px; height: 14px; }
-.backup-disk { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+/* Panneau Sauvegardes : deux colonnes de large dès que l'écran le permet */
+.backup-panel { min-width: 0; }
+@media (min-width: 1100px) { .backup-panel { grid-column: span 2; } }
+.backup-disk { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.backup-disk .disk-txt { min-width: 220px; }
+.backup-disk .btn { margin-left: auto; }
+.backup-body code { word-break: break-all; }
 .backup-disk .disk-txt b { font-size: var(--fs-sm); }
