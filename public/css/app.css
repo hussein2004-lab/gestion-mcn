@@ -1153,3 +1153,34 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
   .home-logo, .home-hello, .home-ask, .home-door, .home-halo, .home-orbit { opacity: 1 !important; transform: none !important; }
   .home-ring-draw { stroke-dashoffset: 0; }
 }
+
+/* ==========================================================
+   Saisie (bleu canard) et filtres (ardoise) : deux zones bien distinctes
+   ========================================================== */
+.zone-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.zone-head h2 { font-size: 1.05rem; font-weight: 800; letter-spacing: -.01em; margin: 0; }
+.zone-head p { margin: 2px 0 0; font-size: var(--fs-sm); color: var(--muted); }
+.zone-ico { flex: none; width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: #fff; }
+.zone-ico svg { width: 19px; height: 19px; }
+
+/* Zone de saisie : fond teinté bleu canard, liseré à gauche, formulaire blanc à l'intérieur */
+.entry-wrap {
+  position: relative; padding: 16px 18px 18px 22px; margin-bottom: 36px;
+  background: linear-gradient(180deg, #E9F6F7, #F3FAFB);
+  border: 1.5px solid #B9E1E6; border-radius: var(--r-lg);
+  box-shadow: 0 10px 24px -18px rgba(14, 138, 154, .55);
+}
+.entry-wrap::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 5px; border-radius: 0 5px 5px 0; background: var(--primary); }
+.entry-wrap .zone-ico { background: var(--primary); box-shadow: 0 6px 14px -6px rgba(14, 138, 154, .8); }
+.entry-wrap .zone-head h2 { color: #0B6572; }
+.entry-wrap .entry { margin-bottom: 0; border-color: #CFE9EC; box-shadow: none; }
+.quick-entry-wrap { margin-bottom: 36px; }
+
+/* Zone de filtres : gris ardoise, liseré ardoise */
+.filter-zone { position: relative; background: #F3F5F9 !important; padding: 14px 16px 14px 22px; }
+.filter-zone::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 5px; border-radius: 0 5px 5px 0; background: var(--head-bg); }
+.filter-zone .zone-head { margin-bottom: 2px; }
+.filter-zone .zone-ico { width: 32px; height: 32px; border-radius: 10px; background: var(--head-bg); }
+.filter-zone .zone-ico svg { width: 17px; height: 17px; }
+.filter-zone .zone-head h2 { font-size: .95rem; color: #2F4A6E; }
+.panel-filters.standalone.filter-zone { border: 1.5px solid #D5DDE8; border-radius: var(--r-lg); }

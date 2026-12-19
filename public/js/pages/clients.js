@@ -2,7 +2,7 @@ import { mount,
   h, GET, POST, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, promptDialog,
   popMenu, bubble, segmented, amountInput, dateInput, parseAmount, toast, typeLabel, state, kindOf, opTag, opLabel,
 } from '../core.js';
-import { filterBar, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
+import { filterBar, entryHead, filterHead, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
 import { editClient, txFields } from './client.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 
@@ -98,7 +98,7 @@ export async function renderClients(main) {
       h('div', {}, h('h1', {}, 'Clients'), h('div', { class: 'sub' }, 'Dettes et avoirs des clients, ville par ville.')),
       h('div', { class: 'toolbar' }, write ? h('button', { class: 'btn btn-primary', onclick: addCity }, icon('plus'), 'Ajouter une ville') : null)),
     write && cities.length ? quickEntry(cities, reload) : null,
-    cities.length ? h('div', { class: 'panel panel-filters standalone' }, fb.el) : null,
+    cities.length ? h('div', { class: 'panel panel-filters standalone filter-zone' }, filterHead(), fb.el) : null,
     statsEl, opsEl, grid, grandEl);
   draw();
 }
@@ -133,8 +133,7 @@ function quickEntry(cities, reload) {
     await reload();
   });
   return h('section', { class: 'entry-wrap quick-entry-wrap' },
-    h('h2', { class: 'section-title' }, 'Nouvelle opération'),
-    h('p', { class: 'xs muted', style: { margin: '-4px 0 8px' } }, 'Tapez le nom du client ou ouvrez la liste. L’opération s’ajoute directement à sa fiche (ou à sa ligne s’il s’agit d’un petit client).'),
+    entryHead('Tapez le nom du client ou ouvrez la liste. L’opération s’ajoute directement à sa fiche (ou à sa ligne s’il s’agit d’un petit client).'),
     form);
 }
 
@@ -489,7 +488,7 @@ export async function renderSmallClients(main, cityId) {
         h('div', { class: 'label' }, total < 0 ? 'Avoir total' : 'Solde des petits clients'),
         h('div', { class: `value ${total > 0 ? 'debt' : total < 0 ? 'credit' : ''}` }, fcfa(Math.abs(total))))),
     h('section', { class: 'panel small-page' },
-      city.small.length ? h('div', { class: 'panel-filters' }, fb.el, summary) : null,
+      city.small.length ? h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher un petit client'), fb.el, summary) : null,
       h('table', { class: 'grid stack-sm' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Client'), h('th', {}, 'Montants'), h('th', { class: 'r' }, 'Solde'), write ? h('th', { class: 'r' }, 'Actions') : null)),
         tbody),

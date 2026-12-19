@@ -3,7 +3,7 @@ import { mount,
   bubble, segmented, popMenu, amountInput, dateInput, parseAmount, toast, typeLabel, state, fmt, specialKinds, opTag, opLabel,
 } from '../core.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
-import { filterBar, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel } from '../filters.js';
+import { filterBar, entryHead, filterHead, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel } from '../filters.js';
 
 const COLS = { date: 'Date', designation: 'Désignation', amount: 'Montant' };
 
@@ -91,10 +91,10 @@ export async function renderClient(main, id) {
     tbody);
 
   mount(main, head, notes,
-    write ? h('section', { class: 'entry-wrap' }, h('h2', { class: 'section-title' }, 'Nouvelle opération'), entryBar(id, reload)) : null,
+    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, versement ou autre opération pour ce client.'), entryBar(id, reload)) : null,
     h('section', { class: 'panel' },
       h('div', { class: 'panel-head' }, h('h2', {}, 'Historique'), totals),
-      transactions.length ? h('div', { class: 'panel-filters' }, fb.el, summary) : null,
+      transactions.length ? h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher dans l’historique'), fb.el, summary) : null,
       table),
     write && transactions.length ? h('p', { class: 'xs muted' }, 'Cliquez sur une ligne pour la corriger. Clic droit sur une cellule pour y ajouter une note (coin jaune).') : null);
   draw();

@@ -4,6 +4,13 @@ import { h, icon, localToday, addDays, fdate, toast, specialKinds } from './core
 import { printReport } from './print.js';
 import { downloadPdf } from './pdf.js';
 
+// En-têtes qui distinguent la zone de saisie (bleu canard) de la zone de filtres (ardoise)
+export const entryHead = (hint) => h('div', { class: 'zone-head' },
+  h('span', { class: 'zone-ico' }, icon('plus')),
+  h('div', {}, h('h2', {}, 'Nouvelle opération'), hint ? h('p', {}, hint) : null));
+export const filterHead = (title = 'Rechercher et filtrer') => h('div', { class: 'zone-head' },
+  h('span', { class: 'zone-ico' }, icon('search')), h('div', {}, h('h2', {}, title)));
+
 const memory = {};
 const EMPTY = { q: '', from: '', to: '', type: '', status: '', city: '' };
 
