@@ -1,4 +1,5 @@
 import { mount, h, GET, PUT, POST, fmt, amountInput, parseAmount, attempt, state, toast, specialKinds, iconBtn, icon } from '../core.js';
+import { chooseDisk, announce } from '../disk.js';
 
 export async function renderSettings(main, { refreshShell }) {
   const s = state.settings;
@@ -107,22 +108,39 @@ function backupPanel() {
 
   function draw(st) {
     const ok = st.last && !st.error;
-    const copies = st.copyTo.length
-      ? h('div', { class: 'xs' }, 'Copie aussi dans : ', st.copyTo.join(', '),
+    const d = st.disk;
+    // Disque de sauvegarde choisi (ou bouton pour en choisir un)
+    const diskBox = h('div', { class: 'backup-disk' },
+      h('span', { class: 'disk-ico', 'aria-hidden': 'true' }, icon('drive')),
+      h('span', { class: 'disk-txt' },
+        h('b', {}, d ? `Disque : ${d.label}` : 'Aucun disque de sauvegarde'),
+        h('small', { class: d && d.connected && !d.error ? (d.synced ? 'credit' : '') : d ? 'debt' : '' },
+          !d ? 'Choisissez le disque dur où copier les sauvegardes.'
+            : !d.connected ? 'Débranché : les sauvegardes y seront copiées dès qu’il sera branché.'
+            : d.error ? `Problème : ${d.error}`
+            : d.synced ? `Branché en ${d.letter} · tout est sauvegardé, vous pouvez le débrancher.`
+            : `Branché en ${d.letter} · des changements restent à copier.`)),
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: async () => { const r = await chooseDisk(d); if (r) draw(r); } },
+        d ? 'Changer de disque' : 'Choisir le disque de sauvegarde'));
+    const others = st.copyTo.filter((x) => !(d && d.letter && x.toUpperCase().startsWith(d.letter)));
+    const copies = others.length || d
+      ? h('div', { class: 'xs' }, others.length ? ['Copie aussi dans : ', others.join(', ')] : null,
           ...st.copies.filter((c) => !c.ok).map((c) => h('div', { class: 'debt' }, `Échec vers ${c.dir} : ${c.error}`)))
       : h('div', { class: 'backup-warn xs' }, 'Les sauvegardes restent sur ce PC. Téléchargez-en une de temps en temps sur une clé USB ou dans Google Drive : si le PC est perdu, elle sera ailleurs.');
     body.replaceChildren(
       h('div', { class: `backup-state ${ok ? 'ok' : 'bad'}` },
         h('b', {}, ok ? `Dernière sauvegarde : ${when(st.last)}` : st.error ? `Problème : ${st.error}` : 'Aucune sauvegarde pour l’instant'),
-        h('span', { class: 'xs muted' }, `Automatique chaque jour · ${st.count} gardée${st.count > 1 ? 's' : ''} (${st.keep} jours maximum)`)),
-      h('div', { class: 'xs muted' }, 'Dossier : ', h('code', {}, st.dir)),
+        h('span', { class: 'xs muted' }, `Automatique toutes les 10 minutes si les données changent · ${st.count} gardée${st.count > 1 ? 's' : ''} (${st.keep} jours maximum)`)),
+      diskBox,
+      h('div', { class: 'xs muted' }, 'Dossier sur ce PC : ', h('code', {}, st.dir)),
       copies,
       h('div', { class: 'backup-actions' },
         h('a', { class: 'btn btn-primary', href: '/api/backup/download', download: '' }, icon('download'), 'Télécharger une sauvegarde'),
         h('button', { class: 'btn', type: 'button', onclick: async (e) => {
           e.currentTarget.disabled = true;
+          const btn = e.currentTarget;
           const r = await attempt(() => POST('/backup', {}), 'Sauvegarde faite');
-          if (r) draw(r); else e.currentTarget.disabled = false;
+          if (r) draw(announce(r)); else btn.disabled = false;
         } }, 'Sauvegarder maintenant')),
       st.files.length ? h('details', { class: 'xs' }, h('summary', {}, 'Dernières sauvegardes'),
         h('ul', { class: 'backup-list' }, ...st.files.map((f) => h('li', {}, h('span', {}, f.name), h('span', { class: 'muted' }, size(f.size)))))) : null,

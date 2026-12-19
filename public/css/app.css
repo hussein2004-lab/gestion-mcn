@@ -88,6 +88,23 @@ h1, h2, h3 { margin: 0; line-height: 1.15; }
   display: flex; align-items: center; gap: 10px; border: 0; background: none; cursor: pointer; padding: 4px 6px 4px 4px; border-radius: 999px;
 }
 .user-chip:hover { background: var(--steel); }
+
+/* Bouton « disque de sauvegarde » (gérant) : en bas à gauche de l'écran, les notifications sont à droite */
+.disk-btn {
+  position: fixed; left: 18px; bottom: 18px; z-index: 40; box-shadow: 0 4px 14px rgba(31,42,55,.12);
+  display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font: inherit; font-size: var(--fs-xs); font-weight: 700;
+  cursor: pointer; white-space: nowrap;
+}
+.disk-btn svg { width: 16px; height: 16px; flex: none; }
+.disk-btn:hover { filter: brightness(.97); }
+.disk-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.disk-btn.ok { background: #E6F5EC; border-color: #BFE3CD; color: #166A3A; }
+.disk-btn.todo { background: #FFF4E0; border-color: #F5D9A6; color: #7A4F00; }
+.disk-btn.bad { background: #FDECEC; border-color: #F5C2C2; color: #B3261E; }
+.disk-btn.off { color: var(--muted); }
+.disk-btn.busy { color: var(--muted); cursor: progress; }
+.disk-btn[hidden] { display: none; }
 .avatar {
   width: 36px; height: 36px; border-radius: 50%; background: var(--primary-soft); color: var(--primary-hover);
   display: grid; place-items: center; font-weight: 800; font-size: var(--fs-sm);
@@ -958,3 +975,25 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
   .siege-entry > :nth-child(6) { flex: 0 0 170px; }
   .siege-entry > :nth-child(7) { flex: none; }
 }
+
+@media (max-width: 560px) { .disk-btn { left: 12px; bottom: 12px; } }
+
+/* Fenêtre « Choisir le disque de sauvegarde » */
+.disk-pick { display: grid; gap: 12px; }
+.disk-list { display: grid; gap: 8px; }
+.disk-item {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 10px 12px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--surface); font: inherit; color: var(--ink); cursor: pointer;
+}
+.disk-item:hover { border-color: var(--primary); background: var(--primary-soft); }
+.disk-item:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.disk-item.on { border-color: var(--primary); }
+.disk-item:disabled { opacity: .6; cursor: progress; }
+.disk-ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--primary-soft); color: var(--primary); flex: none; }
+.disk-ico svg { width: 18px; height: 18px; }
+.disk-txt { flex: 1; min-width: 0; display: grid; }
+.disk-txt small { color: var(--muted); font-size: var(--fs-xs); }
+.disk-on { display: inline-flex; align-items: center; gap: 4px; color: var(--primary-hover); font-size: var(--fs-xs); font-weight: 700; }
+.disk-on svg { width: 14px; height: 14px; }
+.backup-disk { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.backup-disk .disk-txt b { font-size: var(--fs-sm); }

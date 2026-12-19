@@ -6,25 +6,81 @@
 //   dans les dossiers « copyTo » (disque dur externe…). Un disque débranché est rattrapé dès son retour.
 // . Option config.json : { "backup": { "dir": "...", "keep": 30, "copyTo": ["D:\\\\Sauvegardes Gestion"] } }
 //   copyTo = dossiers où recopier chaque sauvegarde (clé USB, Google Drive, OneDrive…).
+//   disk   = { serial, label } : disque choisi dans Paramètres ; retrouvé par son n° de série même si sa lettre change,
+//            sauvegardes dans « X:\\Gestion MCN\\Sauvegardes », programme dans « X:\\Gestion MCN\\Application ».
 //   appTo  = dossier à part pour la copie du programme et l'installateur (sinon : « programme » dans chaque copyTo).
 const fs = require('fs');
 const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
+const { execFile } = require('child_process');
 const { db, DATA_DIR } = require('./db');
 
 const ROOT = path.join(__dirname, '..');
 const PREFIX = 'gestion-';
 
-function config() {
-  try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8')).backup || {}; } catch { return {}; }
+const CONFIG = path.join(ROOT, 'config.json');
+const readConfig = () => { try { return JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch { return {}; } };
+const config = () => readConfig().backup || {};
+
+// ---------- Disque de sauvegarde (Windows) ----------
+const DISK_FOLDER = 'Gestion MCN';
+// Disques branchés, sauf celui de Windows : lettre, nom, n° de série, taille, place libre
+function listDisks() {
+  if (process.platform !== 'win32') return Promise.resolve([]);
+  const ps = "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2 or DriveType=3' | " +
+    'Select-Object DeviceID,VolumeName,VolumeSerialNumber,Size,FreeSpace,DriveType | ConvertTo-Json -Compress';
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 15000, windowsHide: true }, (err, out) => {
+      if (err) return resolve([]);
+      let list = [];
+      try { list = [].concat(JSON.parse(out || '[]') || []); } catch {}
+      const sys = (process.env.SystemDrive || 'C:').toUpperCase();
+      resolve(list.filter((d) => d && d.DeviceID && d.VolumeSerialNumber && d.DeviceID.toUpperCase() !== sys)
+        .map((d) => ({ letter: d.DeviceID.toUpperCase(), label: d.VolumeName || '', serial: d.VolumeSerialNumber,
+          size: Number(d.Size) || 0, free: Number(d.FreeSpace) || 0, removable: d.DriveType === 2 })));
+    });
+  });
+}
+// Lettre actuelle du disque choisi (null s'il est débranché), gardée 20 secondes
+const disk = { letter: null, checkedAt: 0 };
+async function refreshDisk(force = false) {
+  const want = config().disk;
+  if (!want?.serial) { disk.letter = null; return null; }
+  if (!force && Date.now() - disk.checkedAt < 20000) return disk.letter;
+  const found = (await listDisks()).find((d) => d.serial === want.serial);
+  Object.assign(disk, { letter: found ? found.letter : null, checkedAt: Date.now() });
+  return disk.letter;
+}
+const diskTarget = () => (config().disk?.serial && disk.letter ? path.join(`${disk.letter}\\`, DISK_FOLDER, 'Sauvegardes') : '');
+const diskApp = () => (config().disk?.serial && disk.letter ? path.join(`${disk.letter}\\`, DISK_FOLDER, 'Application') : '');
+
+// Enregistre le disque choisi (ou aucun) dans config.json, sans toucher au reste du fichier
+async function setDisk(serial) {
+  const cfg = readConfig();
+  const b = (cfg.backup ||= {});
+  if (!serial) delete b.disk;
+  else {
+    const d = (await listDisks()).find((x) => x.serial === serial);
+    if (!d) throw new Error('Disque introuvable : est-il bien branché ?');
+    b.disk = { serial: d.serial, label: d.label || d.letter };
+    // Les anciens chemins écrits à la main vers « Gestion MCN » sont remplacés par le disque choisi
+    if (Array.isArray(b.copyTo)) b.copyTo = b.copyTo.filter((x) => !/\\Gestion MCN\\Sauvegardes\\?$/i.test(x));
+    if (typeof b.appTo === 'string' && /\\Gestion MCN\\Application\\?$/i.test(b.appTo)) delete b.appTo;
+  }
+  const tmp = CONFIG + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), 'utf8');
+  fs.renameSync(tmp, CONFIG);
+  disk.checkedAt = 0;
+  await refreshDisk(true);
 }
 const backupDir = () => path.resolve(ROOT, config().dir || 'sauvegardes');
 const keep = () => Math.max(3, Number(config().keep) || 30);
-const appDir = () => (typeof config().appTo === 'string' && config().appTo.trim() ? config().appTo.trim() : '');
-const copyDirs = () => (Array.isArray(config().copyTo) ? config().copyTo.filter((d) => typeof d === 'string' && d.trim()) : []);
+const appDir = () => (typeof config().appTo === 'string' && config().appTo.trim() ? config().appTo.trim() : diskApp());
+const copyDirs = () => [...(Array.isArray(config().copyTo) ? config().copyTo.filter((d) => typeof d === 'string' && d.trim()) : []),
+  ...(diskTarget() ? [diskTarget()] : [])];
 const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-const status = { last: null, lastFile: null, error: null, copies: [] };
+const status = { last: null, lastFile: null, error: null, copies: [], diskOkAt: 0 };
 
 // Copie propre de la base dans « file », puis vérification. Lève une erreur si la copie est abîmée.
 function snapshot(file) {
@@ -151,6 +207,8 @@ function runBackup(force = false) {
     });
     const app = copyApp(fresh);
     if (app) status.copies.push(app);
+    const dt = diskTarget();
+    if (dt) status.diskOkAt = status.copies.every((c) => c.ok) ? Date.now() : 0;
     const st = fs.statSync(file);
     Object.assign(status, { last: st.mtime.toISOString(), lastFile: name, error: null });
   } catch (e) {
@@ -163,7 +221,18 @@ function runBackup(force = false) {
 function getStatus() {
   const dir = backupDir();
   const files = listBackups(dir);
-  return { ...status, dir, count: files.length, keep: keep(), copyTo: copyDirs(),
+  // État du disque choisi : « sauvegardé » = branché, dernière copie réussie et aucune donnée modifiée depuis
+  const want = config().disk;
+  let diskState = null;
+  if (want?.serial) {
+    const file = status.lastFile ? path.join(dir, status.lastFile) : '';
+    const snap = file && fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0;
+    const pending = dataChangedAt() > snap;
+    const synced = Boolean(disk.letter && status.diskOkAt && status.diskOkAt >= snap && !pending);
+    diskState = { serial: want.serial, label: want.label, letter: disk.letter, connected: Boolean(disk.letter), synced, pending,
+      error: disk.letter ? (status.copies.find((c) => !c.ok)?.error || null) : null };
+  }
+  return { ...status, disk: diskState, dir, count: files.length, keep: keep(), copyTo: copyDirs(),
     files: files.slice(-10).reverse().map((f) => ({ name: f, size: fs.statSync(path.join(dir, f)).size })) };
 }
 
@@ -174,10 +243,19 @@ function freshCopy() {
   return file;
 }
 
-// Au démarrage puis toutes les 10 minutes : sauvegarde refaite si les données ont changé
+// Au démarrage puis toutes les 10 minutes : sauvegarde refaite si les données ont changé.
+// Le disque choisi est recherché toutes les minutes : il est rempli dès qu'il est branché.
+let lastLetter = null;
 function start() {
-  setTimeout(() => runBackup(false), 5000).unref();
-  setInterval(() => runBackup(false), 10 * 60 * 1000).unref();
+  const tick = async (force) => { await refreshDisk(true); lastLetter = disk.letter; runBackup(force); };
+  setTimeout(() => tick(false), 5000).unref();
+  setInterval(() => tick(false), 10 * 60 * 1000).unref();
+  setInterval(async () => {
+    if (!config().disk?.serial) return;
+    await refreshDisk(true);
+    if (disk.letter && disk.letter !== lastLetter) runBackup(false); // disque tout juste branché
+    lastLetter = disk.letter;
+  }, 60 * 1000).unref();
 }
 
 const RESTAURER = `RESTAURER GESTION APRÈS UN PROBLÈME (PC formaté, nouveau PC, panne)
@@ -240,4 +318,4 @@ SANS INTERNET / SANS GITHUB
   Suivre RESTAURER.txt dans le dossier « Sauvegardes ».
 `;
 
-module.exports = { start, runBackup, getStatus, freshCopy };
+module.exports = { start, runBackup, getStatus, freshCopy, listDisks, refreshDisk, setDisk };

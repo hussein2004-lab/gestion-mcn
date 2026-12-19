@@ -7,6 +7,7 @@ import { renderCahier, renderCahierSearch } from './pages/cahier.js';
 import { renderUsers } from './pages/users.js';
 import { renderSettings } from './pages/settings.js';
 import { renderCalendrier } from './pages/calendrier.js';
+import { diskButton } from './disk.js';
 
 const root = $('#app');
 
@@ -144,7 +145,8 @@ function renderShell() {
   ]));
   root.replaceChildren(h('div', { class: 'shell' },
     h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND()), navEl, chip),
-    mainEl));
+    mainEl,
+    state.me.is_owner ? diskButton() : null)); // en bas à gauche de l'écran
   buildNav();
 }
 function buildNav() {

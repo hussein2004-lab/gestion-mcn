@@ -652,12 +652,21 @@ api.use('/calendrier', A.can('calendrier', 'read'), require('./calendrier'));
 // ---------- Sauvegardes (gérant uniquement) ----------
 const backup = require('./backup');
 const ownerOnly = (req, res, next) => (req.user && req.user.is_owner ? next() : res.status(403).json({ error: 'Réservé au gérant' }));
-api.get('/backup', ownerOnly, (req, res) => res.json(backup.getStatus()));
-api.post('/backup', ownerOnly, (req, res) => {
+api.get('/backup', ownerOnly, wrap(async (req, res) => { await backup.refreshDisk(); res.json(backup.getStatus()); }));
+api.post('/backup', ownerOnly, wrap(async (req, res) => {
+  await backup.refreshDisk(true);
   const st = backup.runBackup(true);
   if (st.error) return res.status(500).json({ error: `Sauvegarde impossible : ${st.error}` });
   res.json(st);
-});
+}));
+// Disque de sauvegarde : liste des disques branchés, puis choix (serial) ou retrait (serial: null)
+api.get('/backup/disks', ownerOnly, wrap(async (req, res) => res.json({ disks: await backup.listDisks() })));
+api.put('/backup/disk', ownerOnly, wrap(async (req, res) => {
+  try { await backup.setDisk(req.body?.serial ? String(req.body.serial) : null); }
+  catch (e) { return res.status(400).json({ error: e.message }); }
+  const st = backup.runBackup(true);
+  res.json(st);
+}));
 api.get('/backup/download', ownerOnly, wrap((req, res) => {
   const file = backup.freshCopy();
   res.download(file, `gestion-sauvegarde-${today()}.db`, () => fs.rmSync(file, { force: true }));
