@@ -1005,3 +1005,151 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .backup-disk .disk-txt b { font-size: var(--fs-sm); }
 .restore-list { max-height: 55vh; overflow-y: auto; padding-right: 2px; }
 .restore-group { font-size: var(--fs-xs); font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-top: 6px; }
+
+/* ==========================================================
+   ACCUEIL : logo MCN animé + portes vers les rubriques
+   ========================================================== */
+.home {
+  --glow: 14, 138, 154;
+  position: relative; isolation: isolate; overflow: hidden;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  margin: -6px auto 0; padding: 40px 28px 46px; max-width: 1180px;
+  border-radius: 28px;
+  background:
+    radial-gradient(40% 55% at 12% 18%, rgba(96, 165, 250, .20), transparent 70%),
+    radial-gradient(42% 55% at 88% 22%, rgba(253, 140, 64, .18), transparent 70%),
+    radial-gradient(60% 60% at 50% 115%, rgba(139, 92, 246, .10), transparent 70%),
+    linear-gradient(165deg, #FFFFFF 0%, #F2F9FA 60%, #F5F9FF 100%);
+  box-shadow: var(--shadow-card);
+  border: 1px solid var(--line);
+}
+.home[data-tone="slate"]  { --glow: 61, 90, 128; }
+.home[data-tone="amber"]  { --glow: 242, 140, 40; }
+.home[data-tone="violet"] { --glow: 124, 77, 220; }
+.home[data-tone="green"]  { --glow: 30, 138, 76; }
+.home[data-tone="grey"]   { --glow: 107, 118, 133; }
+
+/* Petites bulles qui montent doucement dans le fond */
+.home-sky { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.home-sky span {
+  position: absolute; bottom: -14px; width: 7px; height: 7px; border-radius: 50%;
+  background: radial-gradient(circle, rgba(14, 138, 154, .7), rgba(242, 140, 40, .3));
+  opacity: 0; animation: homeFloat 9s ease-in-out infinite;
+}
+.home-sky span:nth-child(1) { left: 8%;  animation-delay: .3s; }
+.home-sky span:nth-child(2) { left: 24%; width: 5px; height: 5px; animation-delay: 2.4s; }
+.home-sky span:nth-child(3) { left: 41%; animation-delay: 5s; }
+.home-sky span:nth-child(4) { left: 62%; width: 5px; height: 5px; animation-delay: 1.4s; }
+.home-sky span:nth-child(5) { left: 78%; animation-delay: 3.6s; }
+.home-sky span:nth-child(6) { left: 93%; width: 4px; height: 4px; animation-delay: 6.2s; }
+
+/* L'emblème : anneau qui se dessine, logo qui éclot, halo qui tourne, ondes */
+.home-emblem { position: relative; width: 160px; height: 160px; margin-bottom: 22px; isolation: isolate; }
+.home-emblem::before, .home-emblem::after {
+  content: ''; position: absolute; inset: 0; border-radius: 50%; z-index: -2;
+  border: 2px solid rgba(var(--glow), .35);
+  animation: homeRipple 3.2s ease-out 1s infinite; opacity: 0;
+  transition: border-color .4s;
+}
+.home-emblem::after { animation-delay: 2.6s; border-color: rgba(242, 140, 40, .32); }
+.home-halo {
+  position: absolute; inset: -26px; border-radius: 50%; z-index: -1;
+  background: conic-gradient(from 0deg, rgba(242, 140, 40, 0), rgba(242, 140, 40, .42), rgba(var(--glow), .45), rgba(242, 140, 40, 0));
+  filter: blur(18px); opacity: 0;
+  animation: homeFade 1s ease .35s forwards, homeSpin 9s linear infinite;
+}
+.home-ring { position: absolute; inset: 0; transform: rotate(-90deg); overflow: visible; }
+.home-ring-track { fill: none; stroke: rgba(31, 42, 55, .08); stroke-width: 3; }
+.home-ring-draw {
+  fill: none; stroke: url(#homeGrad); stroke-width: 3.5; stroke-linecap: round;
+  stroke-dasharray: 352; stroke-dashoffset: 352;
+  animation: homeDraw 1.1s cubic-bezier(.5, 0, .2, 1) .1s forwards;
+}
+/* Trois satellites en orbite autour du logo */
+.home-orbit { position: absolute; inset: -14px; border-radius: 50%; opacity: 0; animation: homeSpin 14s linear infinite, homeFade .8s ease 1s forwards; }
+.home-orbit i { position: absolute; width: 10px; height: 10px; border-radius: 50%; top: -5px; left: calc(50% - 5px); background: #F28C28; box-shadow: 0 0 0 4px rgba(242, 140, 40, .18); }
+.home-orbit i:nth-child(2) { top: auto; bottom: 14%; left: 4%; width: 8px; height: 8px; background: #0E8A9A; box-shadow: 0 0 0 4px rgba(14, 138, 154, .16); }
+.home-orbit i:nth-child(3) { top: auto; bottom: 14%; left: auto; right: 4%; width: 7px; height: 7px; background: #7C4DDC; box-shadow: 0 0 0 4px rgba(124, 77, 220, .15); }
+.home-logo {
+  position: absolute; inset: 16px; border-radius: 50%; overflow: hidden;
+  background: #fff; padding: 4px;
+  box-shadow: 0 14px 34px rgba(var(--glow), .22), inset 0 0 0 1px rgba(255, 255, 255, .7);
+  opacity: 0; transform: scale(.5) rotate(-12deg);
+  animation: homePop .75s cubic-bezier(.34, 1.56, .64, 1) .25s forwards, homeBreath 4s ease-in-out 1.2s infinite;
+}
+.home-logo img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+
+.home-hello {
+  font-size: clamp(1.9rem, 3.4vw, 2.6rem); font-weight: 800; letter-spacing: -.02em; color: #2A4160;
+  opacity: 0; animation: homeUp .6s ease .55s forwards;
+}
+.home-ask { margin: 6px 0 30px; font-size: var(--fs-lg); color: var(--muted); opacity: 0; animation: homeUp .6s ease .7s forwards; }
+
+/* Les portes d'entrée */
+.home-doors {
+  width: 100%; max-width: 1060px; display: flex; flex-wrap: wrap; justify-content: center; gap: 18px;
+}
+.home-doors > .home-door { flex: 0 1 calc((100% - 36px) / 3); }
+@media (max-width: 1000px) { .home-doors > .home-door { flex-basis: calc((100% - 18px) / 2); } }
+@media (max-width: 640px) { .home-doors > .home-door { flex-basis: 100%; } }
+.home-door {
+  --c: 14, 138, 154;
+  position: relative; display: flex; align-items: center; gap: 16px; text-align: left;
+  padding: 20px 20px; border-radius: 20px; color: var(--ink);
+  background: rgba(255, 255, 255, .86); backdrop-filter: blur(6px);
+  border: 1px solid rgba(var(--c), .16);
+  box-shadow: 0 1px 2px rgba(31, 42, 55, .04), 0 10px 26px -16px rgba(var(--c), .45);
+  opacity: 0; transform: translateY(18px) scale(.97);
+  animation: homeUp .55s cubic-bezier(.2, .8, .2, 1) calc(.85s + var(--i) * .08s) forwards;
+  transition: transform .22s cubic-bezier(.2, .8, .2, 1), box-shadow .22s, border-color .22s;
+}
+.home-door:hover, .home-door:focus-visible {
+  text-decoration: none; transform: translateY(-4px);
+  border-color: rgba(var(--c), .45);
+  box-shadow: 0 2px 4px rgba(31, 42, 55, .04), 0 22px 40px -18px rgba(var(--c), .6);
+}
+.home-door:active { transform: translateY(-1px) scale(.99); }
+.home-door-ico {
+  flex: none; width: 58px; height: 58px; border-radius: 18px;
+  display: grid; place-items: center; color: #fff;
+  background: linear-gradient(140deg, rgba(var(--c), .78), rgb(var(--c)));
+  box-shadow: 0 10px 20px -10px rgba(var(--c), .9), inset 0 1px 0 rgba(255, 255, 255, .35);
+  transition: transform .3s cubic-bezier(.34, 1.56, .64, 1);
+}
+.home-door-ico svg { width: 28px; height: 28px; }
+.home-door:hover .home-door-ico { transform: rotate(-6deg) scale(1.06); }
+.home-door-txt { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.home-door-txt b { font-size: 1.15rem; font-weight: 800; letter-spacing: -.01em; }
+.home-door-txt small { font-size: var(--fs-sm); color: var(--muted); }
+.home-door-go {
+  flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+  color: rgb(var(--c)); background: rgba(var(--c), .10);
+  transition: transform .22s, background .22s, color .22s;
+}
+.home-door-go svg { width: 18px; height: 18px; }
+.home-door:hover .home-door-go { transform: translateX(3px); background: rgb(var(--c)); color: #fff; }
+.tone-teal   { --c: 14, 138, 154; }
+.tone-slate  { --c: 61, 90, 128; }
+.tone-amber  { --c: 226, 125, 26; }
+.tone-violet { --c: 124, 77, 220; }
+.tone-green  { --c: 30, 138, 76; }
+.tone-grey   { --c: 107, 118, 133; }
+
+@media (max-width: 640px) {
+  .home { padding: 30px 14px 34px; border-radius: 20px; }
+  .home-emblem { width: 136px; height: 136px; }
+  .home-ask { margin-bottom: 24px; }
+}
+
+@keyframes homeDraw { to { stroke-dashoffset: 0; } }
+@keyframes homePop { to { opacity: 1; transform: scale(1) rotate(0); } }
+@keyframes homeUp { to { opacity: 1; transform: none; } }
+@keyframes homeFade { to { opacity: 1; } }
+@keyframes homeSpin { to { transform: rotate(360deg); } }
+@keyframes homeRipple { 0% { transform: scale(.95); opacity: .7; } 100% { transform: scale(2.1); opacity: 0; } }
+@keyframes homeBreath { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035); } }
+@keyframes homeFloat { 0% { transform: translateY(0) scale(.5); opacity: 0; } 20% { opacity: .8; } 100% { transform: translateY(-560px) scale(1); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .home-logo, .home-hello, .home-ask, .home-door, .home-halo, .home-orbit { opacity: 1 !important; transform: none !important; }
+  .home-ring-draw { stroke-dashoffset: 0; }
+}
