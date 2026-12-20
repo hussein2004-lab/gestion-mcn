@@ -170,7 +170,8 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
   const date = dateInput(init.date);
   const amount = amountInput({ value: init.amount ? fmt(init.amount) : '', placeholder: 'Montant', 'aria-label': 'Montant en francs CFA' });
   const number = h('input', { class: 'input', inputmode: 'numeric', placeholder: optionalNumber ? 'Numéro (facultatif)' : 'Numéro', 'aria-label': 'Numéro de facture' });
-  const addon = h('span', { class: 'addon' });
+  // Préfixe modifiable : FACS par défaut, on peut le remplacer (ex. MA) ou l'effacer
+  const addon = h('input', { class: 'addon prefix-input', 'aria-label': 'Préfixe de la facture', title: 'Préfixe : modifiable ou à effacer', autocomplete: 'off', spellcheck: 'false' });
   const numberGroup = h('div', { class: 'input-group' }, addon, number);
   const designation = h('input', { class: 'input', placeholder: 'Désignation', 'aria-label': 'Désignation' });
   const freeToggle = h('button', { type: 'button', class: 'btn-link xs' });
@@ -183,7 +184,8 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
 
   const kindsFor = (t) => (t === 'autre' ? [] : specialKinds(t));
   const currentKind = () => kindsFor(type.get()).find((k) => k.id === kindSel.value) || null;
-  const prefix = () => currentKind()?.code || stdPrefix[type.get()] || '';
+  const defaultPrefix = () => currentKind()?.code || stdPrefix[type.get()] || '';
+  const prefix = () => addon.value.trim();
 
   function fillKinds(keep) {
     const t = type.get();
@@ -199,14 +201,14 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
     const want = currentKind()?.code || s.label_versement;
     if (!designation.value || designation.value === autoDesig) { designation.value = want; autoDesig = want; }
   }
-  kindSel.addEventListener('change', () => { sync(); applyVersementLabel(); });
+  kindSel.addEventListener('change', () => { addon.value = defaultPrefix(); sync(); applyVersementLabel(); });
 
   function sync(changed) {
     const t = type.get();
     if (changed) fillKinds(kindSel.value);
     const isInv = t === 'facture' || t === 'retour';
     const usePrefix = isInv && !free;
-    addon.textContent = prefix();
+    if (changed) addon.value = defaultPrefix();
     freeToggle.textContent = free ? 'Utiliser le numéro' : 'Saisie libre';
     freeToggle.hidden = !isInv;
     if (changed && t === 'versement') { designation.value = ''; autoDesig = ''; applyVersementLabel(); }
@@ -223,11 +225,15 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
 
   // Préremplissage en modification
   fillKinds(init.kind);
+  addon.value = defaultPrefix();
   const generic = [typeLabel[init.type], kindsFor(init.type).find((k) => k.id === init.kind)?.name];
   if (init.designation && optionalNumber && generic.includes(init.designation)) { /* montant sans numéro */ } else if (init.designation) {
     const p = kindsFor(init.type).find((k) => k.id === init.kind)?.code || stdPrefix[init.type];
-    if (p && init.designation.startsWith(p) && ['facture', 'retour'].includes(init.type)) number.value = init.designation.slice(p.length);
-    else { free = ['facture', 'retour'].includes(init.type); designation.value = init.designation; }
+    const m = init.designation.match(/^(\D*?)\s*(\d[\s\S]*)$/); // préfixe libre (MA, rien…) suivi du numéro
+    const isInv = ['facture', 'retour'].includes(init.type);
+    if (isInv && p && init.designation.startsWith(p)) { addon.value = p; number.value = init.designation.slice(p.length); }
+    else if (isInv && m) { addon.value = m[1]; number.value = m[2]; }
+    else { free = isInv; designation.value = init.designation; }
   }
   sync(false);
   if (!init.designation) applyVersementLabel();

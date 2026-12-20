@@ -34,7 +34,9 @@ export async function renderClients(main) {
     const shown = cities.filter((c) => !st.city || String(c.id) === st.city);
     // Période / type / nomenclature : seuls les clients ayant des opérations correspondantes restent
     const pick = periodPick(shown, st);
-    const match = (c) => matchStatus(c.balance, st) && (pick ? pick.has(c.id) : (!q || clientHit(c, q)));
+    // Un n° de facture (ou une désignation) trouve aussi le client qui a cette opération
+    const nameHits = q && shown.some((ci) => [...ci.clients, ...ci.small].some((c) => clientHit(c, q)));
+    const match = (c) => matchStatus(c.balance, st) && (pick ? pick.has(c.id) : (!q || clientHit(c, q) || docHit(c, q)));
 
     // Pendant une recherche ou un filtre d'opérations, on ne garde que les villes concernées
     const visible = q || pick ? shown.filter((c) => [...c.clients, ...c.small].some(match)) : shown;
@@ -79,7 +81,7 @@ export async function renderClients(main) {
     // Opérations correspondantes, tous clients : dès qu'une période, un type ou une recherche est saisi
     // Une recherche par nom seule ne montre que les clients ; les opérations s'affichent sur demande
     const onlySearch = q && !hasPeriod(st) && !st.type && !st.kind;
-    if (onlySearch && !showOps) opsEl.replaceChildren(h('div', { class: 'ops-ask' },
+    if (onlySearch && !showOps && nameHits) opsEl.replaceChildren(h('div', { class: 'ops-ask' },
       h('button', { class: 'btn', type: 'button', onclick: () => { showOps = true; loadOps(st); } }, icon('book'), `Voir les opérations de « ${st.q} »`)));
     else if (opsActive(st)) loadOps(st);
     else opsEl.replaceChildren();
@@ -345,6 +347,7 @@ function opsPanel({ rows, truncated, totals }, st) {
 }
 
 // Le texte cherché correspond au nom, au téléphone, à l'e-mail ou au N°CC du client
+const docHit = (c, q) => (c.entries || []).some((t) => norm(t.designation).includes(q));
 const clientHit = (c, q) => [c.name, c.phone, c.email, c.ncc].some((v) => norm(v).includes(q));
 
 function contactLine(c) {

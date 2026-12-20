@@ -2,7 +2,7 @@ import { mount,
   h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, fdateLong, addDays, icon, iconBtn, attempt, canWrite,
   confirmDialog, bubble, amountInput, parseAmount, toast, localToday, modal, segmented,
 } from '../core.js';
-import { filterBar, periodLabel, norm } from '../filters.js';
+import { filterBar, filterHead, periodLabel, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
 const CATS = [['generale', 'Dépenses générales'], ['journalier', 'Journalier'], ['dechargement', 'Déchargement'], ['gazoil', 'Gazoil']];
@@ -371,7 +371,7 @@ export async function renderCahierSearch(main) {
       h('div', {}, h('h1', {}, 'Recherche dans le cahier'),
         h('div', { class: 'sub' }, 'Totaux et lignes du cahier sur une période : gazoil, salaires en rouge, versements… Cliquez sur un total pour n’afficher que ces lignes.')),
       h('div', { class: 'toolbar' }, h('a', { class: 'btn', href: '#/cahier' }, 'Retour au cahier'))),
-    h('div', { class: 'panel panel-filters standalone' }, fb.el),
+    h('div', { class: 'panel panel-filters standalone filter-zone' }, filterHead('Rechercher dans le cahier'), fb.el),
     cards,
     h('section', { class: 'panel' },
       h('div', { class: 'panel-filters' }, summary),

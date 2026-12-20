@@ -173,6 +173,8 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; min-height: 
   border-right: 0; border-radius: var(--r-sm) 0 0 var(--r-sm); font-weight: 700; font-size: var(--fs-sm); color: var(--ink-2);
 }
 .input-group .input { border-radius: 0 var(--r-sm) var(--r-sm) 0; }
+.input-group .prefix-input { width: 74px; flex: none; text-align: center; font-family: inherit; cursor: text; }
+.input-group .prefix-input:focus { outline: 2px solid var(--focus); outline-offset: -1px; background: #fff; }
 .check { display: flex; align-items: center; gap: 9px; cursor: pointer; font-size: var(--fs-sm); }
 .check input { width: 17px; height: 17px; accent-color: var(--primary); }
 
@@ -1163,24 +1165,30 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .zone-ico { flex: none; width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: #fff; }
 .zone-ico svg { width: 19px; height: 19px; }
 
-/* Zone de saisie : fond teinté bleu canard, liseré à gauche, formulaire blanc à l'intérieur */
+/* Zone de saisie : fond bleu canard franc, liseré épais à gauche, formulaire blanc à l'intérieur */
 .entry-wrap {
-  position: relative; padding: 16px 18px 18px 22px; margin-bottom: 36px;
-  background: linear-gradient(180deg, #E9F6F7, #F3FAFB);
-  border: 1.5px solid #B9E1E6; border-radius: var(--r-lg);
-  box-shadow: 0 10px 24px -18px rgba(14, 138, 154, .55);
+  position: relative; padding: 16px 18px 18px 24px; margin-bottom: 40px;
+  background: linear-gradient(180deg, #D7EFF2, #E8F6F8);
+  border: 2px solid #8FCCD5; border-radius: var(--r-lg);
+  box-shadow: 0 12px 26px -18px rgba(14, 138, 154, .7);
 }
-.entry-wrap::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 5px; border-radius: 0 5px 5px 0; background: var(--primary); }
+.entry-wrap::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 8px; border-radius: var(--r-lg) 0 0 var(--r-lg); background: var(--primary); }
 .entry-wrap .zone-ico { background: var(--primary); box-shadow: 0 6px 14px -6px rgba(14, 138, 154, .8); }
 .entry-wrap .zone-head h2 { color: #0B6572; }
-.entry-wrap .entry { margin-bottom: 0; border-color: #CFE9EC; box-shadow: none; }
-.quick-entry-wrap { margin-bottom: 36px; }
+.entry-wrap .entry { margin-bottom: 0; border-color: #A9D8DF; box-shadow: none; }
+.quick-entry-wrap { margin-bottom: 40px; }
 
-/* Zone de filtres : gris ardoise, liseré ardoise */
-.filter-zone { position: relative; background: #F3F5F9 !important; padding: 14px 16px 14px 22px; }
-.filter-zone::before { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 5px; border-radius: 0 5px 5px 0; background: var(--head-bg); }
+/* Zone de filtres : ambre / sable, couleur bien différente de la saisie */
+.filter-zone { position: relative; background: linear-gradient(180deg, #FFF3DC, #FFF8EA) !important; padding: 14px 16px 14px 24px; border-bottom: 2px solid #F0CF8E !important; }
+.filter-zone::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 8px; background: #E09A1A; }
 .filter-zone .zone-head { margin-bottom: 2px; }
-.filter-zone .zone-ico { width: 32px; height: 32px; border-radius: 10px; background: var(--head-bg); }
+.filter-zone .zone-ico { width: 32px; height: 32px; border-radius: 10px; background: #E09A1A; box-shadow: 0 6px 14px -6px rgba(224, 154, 26, .8); }
 .filter-zone .zone-ico svg { width: 17px; height: 17px; }
-.filter-zone .zone-head h2 { font-size: .95rem; color: #2F4A6E; }
-.panel-filters.standalone.filter-zone { border: 1.5px solid #D5DDE8; border-radius: var(--r-lg); }
+.filter-zone .zone-head h2 { font-size: .95rem; color: #8A5A00; }
+.filter-zone .input, .filter-zone .select { border-color: #EBCB8B; background-color: #fff; }
+.panel-filters.standalone.filter-zone { border: 2px solid #F0CF8E; border-radius: var(--r-lg); overflow: hidden; }
+
+/* « Autre » : les boutons + dette / − dette restent compacts, la désignation garde la place */
+.entry .seg.sm { display: inline-flex; width: auto; flex: none; }
+.entry .seg.sm button { flex: none; }
+.entry .field > div > .input[aria-label="Désignation"] { flex: 1 1 auto; min-width: 140px; }

@@ -264,8 +264,8 @@ api.get('/transactions', A.can('clients', 'read'), (req, res) => {
   const q = str(req.query.q, 80);
   if (q) {
     const digits = q.replace(/[\s  ]/g, '');
-    where.push('(c.name LIKE ? OR c.phone LIKE ? OR c.ncc LIKE ? OR t.designation LIKE ? OR CAST(t.amount AS TEXT) = ?)');
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, digits);
+    where.push("(c.name LIKE ? OR c.phone LIKE ? OR c.ncc LIKE ? OR t.designation LIKE ? OR REPLACE(t.designation, ' ', '') LIKE ? OR CAST(t.amount AS TEXT) = ?)");
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${digits}%`, digits);
   }
   const LIMIT = 2000;
   const rows = db.prepare(`SELECT t.id, t.client_id, t.date, t.type, t.designation, t.amount, t.sign, t.kind,

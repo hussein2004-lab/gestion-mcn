@@ -2,7 +2,7 @@ import { mount,
   h, GET, POST, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
   segmented, amountInput, dateInput, parseAmount, toast, localToday,
 } from '../core.js';
-import { filterBar, inPeriod, isActive, periodLabel, norm } from '../filters.js';
+import { filterBar, entryHead, filterHead, inPeriod, isActive, periodLabel, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
 const COLS = [
@@ -30,7 +30,7 @@ export async function renderSiege(main) {
   const [y, m] = localToday().split('-');
 
   const fb = filterBar('siege', ['q', 'period'], () => draw(), {
-    placeholder: 'Désignation, n° de chèque, banque, montant…',
+    placeholder: 'N° de facture, désignation, n° de chèque, banque, montant…',
     defaults: { from: `${y}-${m}-01`, to: localToday() },
     selects: [
       { key: 'nature', label: 'Nature', options: [['', 'Factures et versements'], ['facture', 'Factures'], ['versement', 'Versements']] },
@@ -71,10 +71,10 @@ export async function renderSiege(main) {
       h('div', {}, h('h1', {}, 'Compte siège'), h('div', { class: 'sub' }, 'Factures et versements au siège. Tous les versements passent au cahier de jour comme versements à la banque.')),
       h('div', { class: 'toolbar' },
         write ? h('button', { class: 'btn', onclick: () => listsDialog(opts, reload) }, 'Gérer les listes') : null)),
-    write ? entryForm(opts, reload) : null,
+    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture ou versement au siège.'), entryForm(opts, reload)) : null,
     barSlot,
     h('div', { class: 'panel' },
-      h('div', { class: 'panel-filters' }, fb.el, summary),
+      h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher dans le compte siège'), fb.el, summary),
       tableSlot,
       totalsEl),
     write ? h('p', { class: 'xs muted' }, 'Pour surligner : cliquez une cellule, Ctrl+clic pour en ajouter, Maj+clic pour une plage, ou cliquez un en-tête pour toute la colonne.') : null);
