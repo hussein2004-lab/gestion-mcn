@@ -486,7 +486,9 @@ api.post('/siege', A.can('siege', 'write'), wrap((req, res) => {
   res.json({ id });
 }));
 api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
-  const old = db.prepare('SELECT * FROM siege_entries WHERE id=?').get(req.params.id);
+  const sid = Number(req.params.id);
+  if (!Number.isSafeInteger(sid)) throw httpError(400, 'Identifiant invalide');
+  const old = db.prepare('SELECT * FROM siege_entries WHERE id=?').get(sid);
   if (!old) throw httpError(404, 'Ligne introuvable');
   if (req.body.notes !== undefined) {
     const notes = {};
@@ -507,10 +509,13 @@ api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
 }));
 api.delete('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
   tx(() => {
-    const old = db.prepare('SELECT client_id, tx_id, fee_tx_id FROM siege_entries WHERE id=?').get(req.params.id);
-    if (old) clientsGuard(req, old.client_id, old.tx_id, old.fee_tx_id);
-    syncUnpaid(Number(req.params.id), null);
-    db.prepare('DELETE FROM siege_entries WHERE id=?').run(req.params.id);
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id)) throw httpError(400, 'Identifiant invalide');
+    const old = db.prepare('SELECT id, client_id, tx_id, fee_tx_id FROM siege_entries WHERE id=?').get(id);
+    if (!old) throw httpError(404, 'Ligne introuvable');
+    clientsGuard(req, old.client_id, old.tx_id, old.fee_tx_id);
+    syncUnpaid(old.id, null);
+    db.prepare('DELETE FROM siege_entries WHERE id=?').run(old.id);
   });
   res.json({ ok: true });
 }));
