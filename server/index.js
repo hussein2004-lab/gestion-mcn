@@ -23,9 +23,10 @@ const today = () => {
 };
 const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const dateOr = (s) => (isDate(s) ? s : today());
+const MAX_AMOUNT = 1e12; // mille milliards de F CFA : au-delà, c'est une erreur de saisie
 const toAmount = (v) => {
   const n = Math.round(Number(String(v ?? '').replace(/[\s ]/g, '').replace(',', '.')));
-  if (!Number.isFinite(n) || n < 0) throw httpError(400, 'Montant invalide');
+  if (!Number.isSafeInteger(n) || n < 0 || n > MAX_AMOUNT) throw httpError(400, 'Montant invalide');
   return n;
 };
 const str = (v, max = 300) => String(v ?? '').trim().slice(0, max);
@@ -158,7 +159,7 @@ api.put('/settings', A.can('settings'), wrap((req, res) => {
   for (const k of allowed) {
     if (req.body[k] === undefined) continue;
     const isNum = k === 'fond_initial' || k === 'frais_impaye';
-    const v = isNum ? String(Math.max(0, Math.round(Number(String(req.body[k]).replace(/\s/g, '')) || 0))) : str(req.body[k], 80);
+    const v = isNum ? String(toAmount(req.body[k] === '' || req.body[k] === null ? 0 : req.body[k])) : str(req.body[k], 80);
     if (!v && !isNum) throw httpError(400, 'Valeur vide');
     up.run(k, v);
   }
@@ -363,6 +364,11 @@ api.delete('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
 
 // ---------- Compte siège ----------
 // Paiement en espèces (« Espèce », « Espèces », « especes »…) : un versement impayé est toujours bancaire
+const defaultFee = () => { const n = Math.round(Number(getSettings().frais_impaye)); return Number.isSafeInteger(n) && n >= 0 && n <= MAX_AMOUNT ? n : 0; };
+// Les clients ne se voient et ne se modifient depuis le compte siège qu'avec les droits sur la page Clients
+const clientsGuard = (req, ...clientIds) => {
+  if (clientIds.some(Boolean) && !A.allows(req, 'clients', 'write')) throw httpError(403, 'Il faut le droit de modifier les clients pour un versement impayé lié à un client');
+};
 const isCash = (s) => /^esp[eè]ces?$/i.test(String(s || '').trim());
 const isCashSql = "(LOWER(TRIM(payment_type)) IN ('espèce','espèces','espece','especes'))";
 api.get('/siege/options', A.can('siege', 'read'), (req, res) => {
@@ -370,7 +376,8 @@ api.get('/siege/options', A.can('siege', 'read'), (req, res) => {
     payment_types: db.prepare('SELECT * FROM payment_types ORDER BY builtin DESC, name').all(),
     banks: db.prepare('SELECT * FROM banks ORDER BY name').all(),
     // Pour les versements impayés : à quel client ils appartiennent
-    clients: db.prepare('SELECT c.id, c.name, ci.name AS city FROM clients c JOIN cities ci ON ci.id=c.city_id ORDER BY c.name COLLATE NOCASE').all(),
+    clients: A.allows(req, 'clients', 'read')
+      ? db.prepare('SELECT c.id, c.name, ci.name AS city FROM clients c JOIN cities ci ON ci.id=c.city_id ORDER BY c.name COLLATE NOCASE').all() : [],
     // Noms déjà saisis dans la désignation des versements (personnes qui ne sont pas clientes comprises)
     names: db.prepare(`SELECT designation AS name, COUNT(*) n FROM siege_entries WHERE nature='versement' AND designation <> ''
                        GROUP BY designation COLLATE NOCASE ORDER BY n DESC, designation LIMIT 400`).all().map((r) => r.name),
@@ -391,11 +398,12 @@ api.delete('/siege/banks/:id', A.can('siege', 'write'), wrap((req, res) => {
 api.get('/siege', A.can('siege', 'read'), (req, res) => {
   const from = isDate(req.query.from) ? req.query.from : '0000-01-01';
   const to = isDate(req.query.to) ? req.query.to : '9999-12-31';
+  const seeClients = A.allows(req, 'clients', 'read');
   const rows = db.prepare(`SELECT s.*, u.name AS author, c.name AS client, o.date AS orig_date, o.designation AS orig_designation
                            FROM siege_entries s LEFT JOIN users u ON u.id=s.created_by
                            LEFT JOIN clients c ON c.id=s.client_id LEFT JOIN siege_entries o ON o.id=s.orig_id
                            WHERE s.date BETWEEN ? AND ? ORDER BY s.date, s.id`).all(from, to)
-    .map((r) => ({ ...r, highlights: parseJSON(r.highlights), notes: parseJSON(r.notes) }));
+    .map((r) => ({ ...r, client: seeClients || !r.client ? r.client : 'Client', highlights: parseJSON(r.highlights), notes: parseJSON(r.notes) }));
   const inventories = db.prepare('SELECT id, start, end, note FROM siege_inventories ORDER BY start').all();
   res.json({ entries: rows, inventories });
 });
@@ -434,7 +442,7 @@ function siegeFromBody(b) {
   if (unpaid && isCash(payment_type)) throw httpError(400, 'Un versement impayé est toujours un versement bancaire, jamais en espèces');
   const orig_id = unpaid && Number(b.orig_id) && db.prepare(`SELECT 1 FROM siege_entries WHERE id=? AND nature='versement' AND unpaid=0 AND NOT ${isCashSql}`).get(Number(b.orig_id)) ? Number(b.orig_id) : null;
   // Frais d'impayé : montant des Paramètres par défaut, modifiable sur la ligne
-  const fee = unpaid ? (b.fee === undefined || b.fee === null || b.fee === '' ? Number(getSettings().frais_impaye) || 0 : Math.max(0, Math.round(Number(b.fee) || 0))) : 0;
+  const fee = unpaid ? (b.fee === undefined || b.fee === null || b.fee === '' ? defaultFee() : toAmount(b.fee)) : 0;
   return { date: dateOr(b.date), payment_type: canonical, bank: bankName, nature, designation: str(b.designation, 200), amount: toAmount(b.amount), unpaid, client_id, orig_id, fee };
 }
 
@@ -468,6 +476,7 @@ function syncUnpaid(id, e, userId) {
 api.post('/siege', A.can('siege', 'write'), wrap((req, res) => {
   const id = tx(() => {
     const e = siegeFromBody(req.body);
+    clientsGuard(req, e.client_id);
     const r = db.prepare('INSERT INTO siege_entries(date,payment_type,bank,nature,designation,amount,unpaid,client_id,orig_id,fee,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
       .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, e.unpaid, e.client_id, e.orig_id, e.fee, req.user.id);
     const newId = Number(r.lastInsertRowid);
@@ -487,6 +496,7 @@ api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
   if (req.body.amount !== undefined) {
     tx(() => {
       const e = siegeFromBody({ ...old, ...req.body });
+      clientsGuard(req, e.client_id, old.client_id, old.tx_id, old.fee_tx_id);
       db.prepare('UPDATE siege_entries SET date=?,payment_type=?,bank=?,nature=?,designation=?,amount=?,unpaid=?,client_id=?,orig_id=?,fee=? WHERE id=?')
         .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, e.unpaid, e.client_id, e.orig_id, e.fee, old.id);
       if (e.date !== old.date || e.nature !== 'versement' || e.unpaid) db.prepare('UPDATE siege_entries SET cahier_date=NULL WHERE id=?').run(old.id);
@@ -497,6 +507,8 @@ api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
 }));
 api.delete('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
   tx(() => {
+    const old = db.prepare('SELECT client_id, tx_id, fee_tx_id FROM siege_entries WHERE id=?').get(req.params.id);
+    if (old) clientsGuard(req, old.client_id, old.tx_id, old.fee_tx_id);
     syncUnpaid(Number(req.params.id), null);
     db.prepare('DELETE FROM siege_entries WHERE id=?').run(req.params.id);
   });

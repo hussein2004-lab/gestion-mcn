@@ -82,6 +82,11 @@ function authenticate(req, res, next) {
   next();
 }
 
+// Le droit du compte sur un module, sans répondre (pour les actions qui touchent un autre module)
+const allows = (req, module, level) => {
+  const have = req.perms?.[module];
+  return typeof have === 'boolean' ? have : LEVELS.indexOf(have) >= LEVELS.indexOf(level);
+};
 const can = (module, level) => (req, res, next) => {
   const have = req.perms[module];
   const ok = typeof have === 'boolean' ? have : LEVELS.indexOf(have) >= LEVELS.indexOf(level);
@@ -91,5 +96,5 @@ const can = (module, level) => (req, res, next) => {
 
 module.exports = {
   generatePassword, hash, verify, normalizePerms, capPerms, effectivePerms,
-  createSession, publicUser, authenticate, can, MODULES,
+  createSession, publicUser, authenticate, can, allows, MODULES,
 };
