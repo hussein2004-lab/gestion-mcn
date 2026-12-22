@@ -385,8 +385,8 @@ function siegeFromBody(b) {
   const isCheque = payment_type.toLowerCase() === 'chèque' || payment_type.toLowerCase() === 'cheque';
   const bank = isCheque ? str(b.bank, 60) : '';
   if (isCheque && !bank) throw httpError(400, 'Choisissez la banque du chèque');
-  const nature = b.nature === 'facture' ? 'facture' : b.nature === 'versement' ? 'versement' : null;
-  if (!nature) throw httpError(400, 'Indiquez facture ou versement');
+  const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement'].includes(b.nature) ? b.nature : null;
+  if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour ou versement');
   // Les nouvelles valeurs « Autre » sont mémorisées de façon permanente
   db.prepare('INSERT OR IGNORE INTO payment_types(name) VALUES (?)').run(payment_type);
   if (bank) db.prepare('INSERT OR IGNORE INTO banks(name) VALUES (?)').run(bank);
@@ -639,7 +639,7 @@ api.get('/dashboard', (req, res) => {
   if (req.perms.siege !== 'none') {
     const m = d.slice(0, 7);
     out.siege = db.prepare(`SELECT
-        COALESCE(SUM(CASE WHEN nature='facture' THEN amount END),0) factures,
+        COALESCE(SUM(CASE WHEN nature IN ('facture','ciment') THEN amount END),0) factures,
         COALESCE(SUM(CASE WHEN nature='versement' THEN amount END),0) versements
         FROM siege_entries WHERE substr(date,1,7)=?`).get(m);
   }

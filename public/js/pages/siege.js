@@ -11,6 +11,17 @@ const COLS = [
 ];
 const COLORS = [['#FFE58A', 'Jaune'], ['#BFE8CF', 'Vert'], ['#C7DBF5', 'Bleu'], ['#F7C9DA', 'Rose'], ['#FFD3A8', 'Orange']];
 const OTHER = '__autre__';
+
+// Natures du compte siège et leur préfixe. « 26 » = l'année de l'opération : 27SMF en 2027, etc.
+const NATURES = [
+  ['facture', 'Facture', 'SMF'], ['ciment', 'Facture ciment', 'CTF'],
+  ['avoir', 'Avoir', 'SMA'], ['retour', 'Retour', 'SMR'], ['versement', 'Versement', ''],
+];
+const natureLabel = Object.fromEntries(NATURES.map(([k, l]) => [k, l]));
+const natureCode = Object.fromEntries(NATURES.map(([k, , c]) => [k, c]));
+const sitePrefix = (nature, date) => (natureCode[nature] ? String(date || localToday()).slice(2, 4) + natureCode[nature] : '');
+// Ce qui augmente ce qu'on doit au siège / ce qui le diminue
+const isDebit = (n) => n === 'facture' || n === 'ciment';
 const isCheque = (s) => /^ch[eè]que$/i.test(String(s || '').trim());
 
 // Recherche dans une ligne : désignation, type de paiement, banque ou montant
@@ -33,7 +44,7 @@ export async function renderSiege(main) {
     placeholder: 'N° de facture, désignation, n° de chèque, banque, montant…',
     defaults: { from: `${y}-${m}-01`, to: localToday() },
     selects: [
-      { key: 'nature', label: 'Nature', options: [['', 'Factures et versements'], ['facture', 'Factures'], ['versement', 'Versements']] },
+      { key: 'nature', label: 'Nature', options: [['', 'Toutes les natures'], ['facture', 'Factures'], ['ciment', 'Factures ciment'], ['avoir', 'Avoirs'], ['retour', 'Retours'], ['versement', 'Versements']] },
       { key: 'ptype', label: 'Type de paiement', options: [['', 'Tous les paiements'], ...ptypes.map((p) => [p, p])] },
       { key: 'bank', label: 'Banque', options: [['', 'Toutes les banques'], ...banks.map((b) => [b, b])] },
     ],
@@ -57,21 +68,24 @@ export async function renderSiege(main) {
     const sheet = buildSheet(list, write, reload);
     barSlot.replaceChildren(sheet.bar);
     tableSlot.replaceChildren(sheet.table);
+    const cell = (k, v, cls = '') => h('div', {}, h('div', { class: 'muted xs' }, k), h('span', { class: `num ${cls}` }, fcfa(v)));
     totalsEl.replaceChildren(
-      h('div', {}, h('div', { class: 'muted xs' }, 'Total factures'), h('span', { class: 'num' }, fcfa(tot.facture))),
-      h('div', {}, h('div', { class: 'muted xs' }, 'Total versements'), h('span', { class: 'num credit' }, fcfa(tot.versement))),
-      h('div', {}, h('div', { class: 'muted xs' }, 'Dont chèques'), h('span', { class: 'num' }, fcfa(tot.cheque))),
-      h('div', {}, h('div', { class: 'muted xs' }, 'Écart factures − versements'), h('span', { class: `num ${tot.facture - tot.versement > 0 ? 'debt' : 'credit'}` }, fcfa(tot.facture - tot.versement))));
+      cell('Factures', tot.facture),
+      cell('Factures ciment', tot.ciment),
+      cell('Avoirs et retours', tot.avoir + tot.retour, 'credit'),
+      cell('Versements', tot.versement, 'credit'),
+      cell('Dont chèques', tot.cheque),
+      cell('Écart (factures − avoirs, retours, versements)', tot.ecart, tot.ecart > 0 ? 'debt' : 'credit'));
     summary.hidden = !isActive(st);
     summary.replaceChildren(h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''} sur ${entries.length}, ${periodLabel(st)}`));
   }
 
   mount(main,
     h('div', { class: 'page-head' },
-      h('div', {}, h('h1', {}, 'Compte siège'), h('div', { class: 'sub' }, 'Factures et versements au siège. Tous les versements passent au cahier de jour comme versements à la banque.')),
+      h('div', {}, h('h1', {}, 'Compte siège'), h('div', { class: 'sub' }, 'Factures, factures ciment, avoirs, retours et versements au siège. Tous les versements passent au cahier de jour comme versements à la banque.')),
       h('div', { class: 'toolbar' },
         write ? h('button', { class: 'btn', onclick: () => listsDialog(opts, reload) }, 'Gérer les listes') : null)),
-    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture ou versement au siège.'), entryForm(opts, reload)) : null,
+    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, facture ciment, avoir, retour ou versement au siège.'), entryForm(opts, reload)) : null,
     barSlot,
     h('div', { class: 'panel' },
       h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher dans le compte siège'), fb.el, summary),
@@ -82,17 +96,18 @@ export async function renderSiege(main) {
 }
 
 function totals(list) {
-  const tot = { facture: 0, versement: 0, cheque: 0 };
+  const tot = { facture: 0, ciment: 0, avoir: 0, retour: 0, versement: 0, cheque: 0 };
   list.forEach((e) => { tot[e.nature] += e.amount; if (isCheque(e.payment_type)) tot.cheque += e.amount; });
+  tot.ecart = tot.facture + tot.ciment - tot.avoir - tot.retour - tot.versement;
   return tot;
 }
 
 // Impression / PDF des lignes affichées (le surlignage est conservé)
 function printSiege(list, st) {
   const tot = totals(list);
-  const ecart = tot.facture - tot.versement;
+  const ecart = tot.ecart;
   const parts = [];
-  if (st.nature) parts.push(st.nature === 'facture' ? 'Factures' : 'Versements');
+  if (st.nature) parts.push(natureLabel[st.nature]);
   if (st.ptype) parts.push(`Paiement : ${st.ptype}`);
   if (st.bank) parts.push(`Banque : ${st.bank}`);
   const base = filtersText({ from: st.from, to: st.to, q: st.q });
@@ -104,10 +119,12 @@ function printSiege(list, st) {
     filters: [base, ...parts].join('   ·   '),
     summary: [
       ['Lignes', String(list.length)],
-      ['Total factures', fmt(tot.facture)],
-      ['Total versements', fmt(tot.versement), 'credit'],
+      ['Factures', fmt(tot.facture)],
+      ['Factures ciment', fmt(tot.ciment)],
+      ['Avoirs et retours', fmt(tot.avoir + tot.retour), 'credit'],
+      ['Versements', fmt(tot.versement), 'credit'],
       ['Dont chèques', fmt(tot.cheque)],
-      ['Écart factures − versements', fmt(ecart), ecart > 0 ? 'debt' : 'credit'],
+      ['Écart', fmt(ecart), ecart > 0 ? 'debt' : 'credit'],
     ],
     sections: [{
       columns: COLS.map(([c, label]) => ({ label, align: c === 'amount' ? 'r' : '' })),
@@ -115,11 +132,12 @@ function printSiege(list, st) {
         { text: fdate(r.date), ...col(r, 'date') },
         { text: r.payment_type, ...col(r, 'payment_type') },
         { text: r.bank || '', ...col(r, 'bank') },
-        { text: (r.nature === 'facture' ? 'Facture' : 'Versement') + (moved(r) ? ` (${moved(r).toLowerCase()} au cahier le ${fdate(r.cahier_date)})` : ''), ...col(r, 'nature') },
+        { text: natureLabel[r.nature] + (moved(r) ? ` (${moved(r).toLowerCase()} au cahier le ${fdate(r.cahier_date)})` : ''), ...col(r, 'nature') },
         { text: r.designation, ...col(r, 'designation') },
-        { text: fmt(r.amount), cls: r.nature === 'versement' ? 'credit' : '', ...col(r, 'amount') },
+        { text: fmt(r.amount), cls: isDebit(r.nature) ? '' : 'credit', ...col(r, 'amount') },
       ]),
-      foot: list.length ? [['', '', '', '', 'Factures', fmt(tot.facture)], ['', '', '', '', 'Versements', { text: fmt(tot.versement), cls: 'credit' }]] : [],
+      foot: list.length ? [['', '', '', '', 'Factures et factures ciment', fmt(tot.facture + tot.ciment)],
+        ['', '', '', '', 'Avoirs, retours et versements', { text: fmt(tot.avoir + tot.retour + tot.versement), cls: 'credit' }]] : [],
     }],
   });
 }
@@ -148,8 +166,31 @@ function siegeFields(opts, init = {}) {
   const ptype = selectWithOther(types, init.payment_type || last.payment_type || types[0], 'Type de paiement');
   const bank = selectWithOther(banks, init.bank || last.bank || banks[0], 'Banque');
   const bankField = h('label', { class: 'field' }, h('span', {}, 'Banque'), bank);
-  const nature = segmented([['facture', 'Facture'], ['versement', 'Versement']], init.nature || last.nature || 'versement');
-  const designation = h('input', { class: 'input', value: init.designation || '', placeholder: 'Référence, n° de chèque…', 'aria-label': 'Désignation' });
+  const nature = segmented(NATURES.map(([k, l]) => [k, l]), init.nature || last.nature || 'versement', () => syncDesig(true));
+  const designation = h('input', { class: 'input', placeholder: 'Référence, n° de chèque…', 'aria-label': 'Désignation' });
+  // Factures, avoirs, retours : préfixe (26SMF…) modifiable ou à effacer, suivi du numéro
+  const prefix = h('input', { class: 'addon prefix-input', 'aria-label': 'Préfixe', title: 'Préfixe : modifiable ou à effacer', autocomplete: 'off', spellcheck: 'false' });
+  const number = h('input', { class: 'input', placeholder: 'Numéro', 'aria-label': 'Numéro' });
+  const numberGroup = h('div', { class: 'input-group' }, prefix, number);
+  const desigLabel = h('span', {});
+  const desigField = h('div', { class: 'field siege-desig' }, desigLabel, designation);
+  const hasNum = () => nature.get() !== 'versement';
+  function syncDesig(reset) {
+    if (reset) prefix.value = sitePrefix(nature.get(), date.value);
+    desigLabel.textContent = { facture: 'N° de facture', ciment: 'N° de facture ciment', avoir: 'N° d’avoir', retour: 'N° de retour' }[nature.get()] || 'Désignation';
+    desigField.replaceChildren(desigLabel, hasNum() ? numberGroup : designation);
+  }
+  // Changer la date change l'année du préfixe (26 → 27), sauf si on l'a écrit soi-même
+  date.addEventListener('change', () => { if (hasNum() && /^\d{2}/.test(prefix.value) && prefix.value.slice(2) === natureCode[nature.get()]) prefix.value = sitePrefix(nature.get(), date.value); });
+  prefix.value = sitePrefix(nature.get(), date.value);
+  if (init.designation) {
+    const n = init.nature;
+    const m = init.designation.match(/^(\D*\d{2}[A-Za-z]+|\D*?)\s*(\d[\s\S]*)$/);
+    if (n !== 'versement' && m) { prefix.value = m[1]; number.value = m[2]; }
+    else if (n !== 'versement') { prefix.value = ''; number.value = init.designation; }
+    else designation.value = init.designation;
+  }
+  syncDesig(false);
   const amount = amountInput({ value: init.amount ? fmt(init.amount) : '', 'aria-label': 'Montant' });
   const syncBank = () => { bankField.hidden = !isCheque(ptype.value()); };
   ptype.addEventListener('change', syncBank);
@@ -158,7 +199,7 @@ function siegeFields(opts, init = {}) {
   ptype.set(init.payment_type || last.payment_type || types[0]);
   syncBank();
   return {
-    date, ptype, bank, bankField, nature, designation, amount,
+    date, ptype, bank, bankField, nature, designation, amount, desigField, number,
     values() {
       const n = parseAmount(amount.value);
       if (!n || n < 0) throw new Error('Saisissez un montant');
@@ -166,8 +207,11 @@ function siegeFields(opts, init = {}) {
       if (!pt) throw new Error('Saisissez le type de paiement');
       const bk = isCheque(pt) ? bank.value() : '';
       if (isCheque(pt) && !bk) throw new Error('Saisissez la banque du chèque');
-      return { date: date.value, payment_type: pt, bank: bk, nature: nature.get(), designation: designation.value.trim(), amount: n };
+      const des = hasNum() ? (number.value.trim() ? prefix.value.trim() + number.value.trim() : '') : designation.value.trim();
+      if (hasNum() && !des) throw new Error('Saisissez le numéro');
+      return { date: date.value, payment_type: pt, bank: bk, nature: nature.get(), designation: des, amount: n };
     },
+    reset() { number.value = ''; amount.value = ''; },
   };
 }
 
@@ -178,7 +222,7 @@ function entryForm(opts, reload) {
     h('div', { class: 'field' }, h('span', {}, 'Type de paiement'), f.ptype),
     f.bankField,
     h('div', { class: 'field' }, h('span', {}, 'Nature'), f.nature),
-    h('label', { class: 'field' }, h('span', {}, 'Désignation'), f.designation),
+    f.desigField,
     h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount),
     h('button', { class: 'btn btn-accent', type: 'submit', style: { alignSelf: 'end' } }, icon('plus'), 'Ajouter'));
   form.addEventListener('submit', async (e) => {
@@ -250,7 +294,7 @@ function buildSheet(entries, write, reload) {
   const display = (r, c) => {
     if (c === 'date') return fdate(r.date);
     if (c === 'nature') {
-      const tag = h('span', { class: `tag ${r.nature}` }, r.nature === 'facture' ? 'Facture' : 'Versement');
+      const tag = h('span', { class: `tag ${r.nature}` }, natureLabel[r.nature] || r.nature);
       const m = moved(r);
       if (!m) return tag;
       const link = h('a', { class: 'tag moved-tag', href: `#/cahier/${r.cahier_date}`, title: `Compté dans le cahier de jour le ${fdate(r.cahier_date)}. La date du compte siège ne change pas.` }, `${m} au ${fdate(r.cahier_date)}`);
@@ -268,7 +312,7 @@ function buildSheet(entries, write, reload) {
     h('tbody', {}, entries.length ? entries.map((r) => h('tr', {},
       COLS.map(([c]) => {
         const td = h('td', {
-          class: `${c === 'amount' ? 'r amount strong' : ''} ${c === 'date' ? 'amount' : ''} ${c === 'designation' ? 'desig' : ''} ${c === 'amount' && r.nature === 'versement' ? 'credit' : ''}`,
+          class: `${c === 'amount' ? 'r amount strong' : ''} ${c === 'date' ? 'amount' : ''} ${c === 'designation' ? 'desig' : ''} ${c === 'amount' && !isDebit(r.nature) ? 'credit' : ''}`,
           title: ['designation', 'payment_type', 'bank'].includes(c) && r[c] ? r[c] : null,
           style: r.highlights[c] ? { background: r.highlights[c] } : null,
           onclick: (e) => clickCell(e, r.id, c),
@@ -279,7 +323,7 @@ function buildSheet(entries, write, reload) {
       write ? h('td', {}, h('div', { class: 'row-actions' },
         iconBtn('edit', 'Modifier', () => editEntry(r, reload)),
         iconBtn('trash', 'Supprimer', async () => {
-          if (await confirmDialog('Supprimer la ligne', `Supprimer ${r.nature} de ${fcfa(r.amount)} du ${fdate(r.date)} ?`))
+          if (await confirmDialog('Supprimer la ligne', `Supprimer ${natureLabel[r.nature].toLowerCase()} de ${fcfa(r.amount)} du ${fdate(r.date)} ?`))
             await attempt(() => DEL(`/siege/${r.id}`), 'Ligne supprimée') && reload();
         }))) : null))
       : h('tr', {}, h('td', { colspan: 7 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne ne correspond'), write ? 'Saisissez la première ligne ci-dessus.' : '')))));
@@ -296,7 +340,7 @@ async function editEntry(r, reload) {
         h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
         h('div', { class: 'field' }, h('span', {}, 'Nature'), f.nature),
         h('div', { class: 'field' }, h('span', {}, 'Type de paiement'), f.ptype), f.bankField,
-        h('label', { class: 'field' }, h('span', {}, 'Désignation'), f.designation),
+        f.desigField,
         h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
     ],
     actions: [{ label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {

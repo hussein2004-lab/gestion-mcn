@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS siege_entries (
   date TEXT NOT NULL,
   payment_type TEXT NOT NULL,
   bank TEXT,
-  nature TEXT NOT NULL CHECK (nature IN ('facture','versement')),
+  nature TEXT NOT NULL CHECK (nature IN ('facture','ciment','avoir','retour','versement')),
   designation TEXT NOT NULL DEFAULT '',
   amount INTEGER NOT NULL CHECK (amount >= 0),
   highlights TEXT NOT NULL DEFAULT '{}',
@@ -164,6 +164,26 @@ if (!txCols.includes('kind')) db.exec('ALTER TABLE transactions ADD COLUMN kind 
 // Versement à la banque reporté dans le cahier à un autre jour (la date du compte siège ne change pas)
 const siegeCols = db.prepare('PRAGMA table_info(siege_entries)').all().map((c) => c.name);
 if (!siegeCols.includes('cahier_date')) db.exec('ALTER TABLE siege_entries ADD COLUMN cahier_date TEXT');
+// Compte siège : factures de ciment, avoirs et retours en plus des factures et versements.
+// SQLite ne sait pas modifier une contrainte CHECK : on reconstruit la table en gardant toutes les lignes.
+{
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='siege_entries'").get().sql;
+  if (!sql.includes("'ciment'")) {
+    const cols = db.prepare('PRAGMA table_info(siege_entries)').all().map((c) => c.name).join(',');
+    const before = db.prepare('SELECT COUNT(*) n FROM siege_entries').get().n;
+    db.exec('BEGIN');
+    try {
+      db.exec('ALTER TABLE siege_entries RENAME TO siege_entries_old');
+      db.exec(sql.replace("CHECK (nature IN ('facture','versement'))", "CHECK (nature IN ('facture','ciment','avoir','retour','versement'))"));
+      if (!db.prepare('PRAGMA table_info(siege_entries)').all().some((c) => c.name === 'cahier_date')) db.exec('ALTER TABLE siege_entries ADD COLUMN cahier_date TEXT');
+      db.exec(`INSERT INTO siege_entries(${cols}) SELECT ${cols} FROM siege_entries_old`);
+      if (db.prepare('SELECT COUNT(*) n FROM siege_entries').get().n !== before) throw new Error('Migration du compte siège : nombre de lignes différent');
+      db.exec('DROP TABLE siege_entries_old');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_siege_date ON siege_entries(date)');
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
+}
 
 function getSettings() {
   const out = {};
