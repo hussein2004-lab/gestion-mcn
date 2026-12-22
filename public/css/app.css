@@ -225,6 +225,10 @@ tr:hover .row-actions, tr:focus-within .row-actions { opacity: 1; }
 .tag.versement { background: var(--credit-soft); color: var(--credit); }
 .tag.ciment { background: #ECEAE4; color: #5B5446; }
 .tag.avoir { background: #FFF1D6; color: #8A5A00; }
+.tag.report { background: var(--steel-2); color: var(--ink); font-weight: 600; }
+/* Compte siège : ligne du solde reporté du mois précédent, toujours en tête */
+tr.report-row td { background: var(--steel); border-bottom: 2px solid var(--line); }
+tr.report-row:hover td { background: var(--steel); }
 .tag.autre { background: var(--steel-2); color: var(--ink-2); }
 
 .empty { padding: 26px 16px; text-align: center; color: var(--muted); font-size: var(--fs-sm); }
@@ -974,7 +978,7 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
   .siege-entry > :nth-child(3) { flex: 0 0 160px; }
   .siege-entry > :nth-child(4) { flex: 1 1 480px; }
   .siege-entry > :nth-child(4) .seg { flex-wrap: nowrap; }
-  .siege-entry > :nth-child(5) { flex: 1 1 260px; min-width: 0; }
+  .siege-entry > :nth-child(5) { flex: 1 1 520px; min-width: 0; }
   .siege-entry > :nth-child(6) { flex: 0 0 170px; }
   .siege-entry > :nth-child(7) { flex: none; }
 }
@@ -1193,3 +1197,48 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .entry .seg.sm { display: inline-flex; width: auto; flex: none; }
 .entry .seg.sm button { flex: none; }
 .entry .field > div > .input[aria-label="Désignation"] { flex: 1 1 auto; min-width: 140px; }
+
+/* Compte siège : mois coupé par un inventaire (avant / après) */
+.inv-parts { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin: 0 0 16px; }
+.inv-part { display: grid; gap: 2px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); text-decoration: none; min-width: 190px; }
+.inv-part span { font-size: 12px; color: var(--ink-2); }
+.inv-part:hover { text-decoration: none; border-color: var(--primary); }
+.inv-part.on { border-color: var(--primary); background: var(--primary); color: #fff; }
+.inv-part.on span { color: rgba(255,255,255,.85); }
+.inv-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 14px; border-radius: 10px; background: #FFF1D6; color: #8A5A00; font-size: 13px; }
+.inv-note svg { width: 16px; height: 16px; flex: none; }
+.inv-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
+/* Sélection dans le compte siège : moyenne, nombre et somme, comme dans Excel */
+.sel-stats { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.sel-stat { display: inline-flex; align-items: baseline; gap: 6px; }
+.sel-stat > span { color: var(--ink-2); }
+.sel-stat b { font-size: 15px; }
+.sel-sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+/* Barre de sélection fixée en bas de l'écran : le tableau ne bouge pas pendant qu'on sélectionne */
+.hl-bar.sel-bar { position: fixed; top: auto; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 40; margin: 0; width: max-content; max-width: calc(100vw - 32px); }
+/* Compte siège : versement impayé (bouton sous « Versement », puis le client) */
+.siege-nature .unpaid-toggle { align-self: flex-end; margin-top: 6px; color: #A93226; border-color: #E9B8B2; background: #fff; }
+.siege-nature .unpaid-toggle svg { width: 14px; height: 14px; }
+.siege-nature .unpaid-toggle.on { background: #C0392B; border-color: #C0392B; color: #fff; }
+.unpaid-pick { display: grid; grid-template-columns: minmax(200px, 1.2fr) minmax(170px, 1fr) minmax(130px, 1fr) 110px; gap: 8px; width: 100%; align-items: end; }
+@media (max-width: 900px) { .unpaid-pick { grid-template-columns: 1fr; } }
+.siege-desig.is-unpaid > span { color: #A93226; }
+.tag.impaye { background: #FBE3E0; color: #A93226; }
+.unpaid-pick select.no-page { color: var(--ink-2); font-style: italic; }
+/* Frais d'impayé : ligne automatique sous le versement impayé */
+tr.fee-row td { background: #FFF7F6; font-size: 13px; }
+tr.fee-row td.desig { color: var(--ink-2); }
+.unpaid-pick .unpaid-fee { display: grid; gap: 2px; }
+.unpaid-pick .unpaid-fee .input { width: 100%; }
+/* Compte siège : calcul du solde, terme par terme */
+.totals-strip .calc-term { display: flex; align-items: flex-end; gap: 14px; }
+.totals-strip .calc-op { font-size: 22px; font-weight: 700; line-height: 1.1; color: var(--ink-2); }
+.totals-strip .calc-result > div { background: var(--bg-soft, #F4F7FB); border: 1px solid var(--line); border-radius: 10px; padding: 4px 12px; }
+.totals-strip .calc-result .num { font-size: var(--fs-lg, 18px); }
+.totals-strip .calc-note { margin-left: auto; align-self: center; }
+/* Sélection de lignes entières */
+table.sheet .row-check-cell { width: 34px; padding-left: 10px; padding-right: 0; cursor: pointer; }
+table.sheet .row-check-cell input { pointer-events: none; width: 16px; height: 16px; accent-color: var(--focus); vertical-align: middle; }
+table.sheet tr.row-sel td { background: rgba(31,95,168,.08) !important; }
+table.sheet tr.row-sel td.sel { box-shadow: none; }
+table.sheet tr.row-sel td:first-child { box-shadow: inset 3px 0 0 var(--focus); }

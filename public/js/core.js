@@ -289,13 +289,17 @@ export function specialKinds(type) {
   try { list = JSON.parse(state.settings.special_kinds || '[]'); } catch { /* valeur vide */ }
   return type ? list.filter((k) => k.type === type) : list;
 }
-export const kindOf = (t) => (t?.kind ? specialKinds().find((k) => k.id === t.kind) || null : null);
+// Versement impayé du compte siège : nomenclature intégrée (s'ajoute à la dette du client)
+export const UNPAID_KIND = { id: 'impaye', type: 'autre', code: 'IMP', name: 'Versement impayé', color: '#C0392B' };
+export const UNPAID_FEE_KIND = { id: 'frais_impaye', type: 'autre', code: 'FRI', name: 'Frais d’impayé', color: '#C0392B' };
+export const kindOf = (t) => (t?.kind === 'impaye' ? UNPAID_KIND : t?.kind === 'frais_impaye' ? UNPAID_FEE_KIND
+  : t?.kind ? specialKinds().find((k) => k.id === t.kind) || null : null);
 // Libellé et étiquette d'une opération : nom de la nomenclature spéciale, sinon le type
 export const opLabel = (t) => kindOf(t)?.name || typeLabel[t.type];
 export function opTag(t) {
   const k = kindOf(t);
   if (!k) return h('span', { class: `tag ${t.type}` }, typeLabel[t.type]);
-  return h('span', { class: 'tag kind-tag', title: `${typeLabel[t.type]} spéciale : ${k.name}`,
+  return h('span', { class: 'tag kind-tag', title: k === UNPAID_KIND || k === UNPAID_FEE_KIND ? `${k.name} saisi dans le compte siège` : `${typeLabel[t.type]} spéciale : ${k.name}`,
     style: { background: `${k.color}22`, color: `color-mix(in srgb, ${k.color} 75%, #000)`, boxShadow: `inset 0 0 0 1px ${k.color}88` } }, k.name);
 }
 

@@ -107,6 +107,15 @@ CREATE TABLE IF NOT EXISTS siege_entries (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_siege_date ON siege_entries(date);
+-- Inventaire : coupe le compte siège de son mois en « avant inventaire » et « après inventaire »
+CREATE TABLE IF NOT EXISTS siege_inventories (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  start TEXT NOT NULL UNIQUE,
+  end TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
 
 -- Cahier de jour
 CREATE TABLE IF NOT EXISTS daybook (
@@ -143,6 +152,7 @@ const defaults = {
   label_versement: 'Versement',
   fond_initial: '0',
   special_kinds: '[]',
+  frais_impaye: '6600', // frais d'un versement impayé (compte siège), modifiable dans Paramètres
 };
 const insSetting = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES (?,?)');
 for (const [k, v] of Object.entries(defaults)) insSetting.run(k, v);
@@ -164,6 +174,15 @@ if (!txCols.includes('kind')) db.exec('ALTER TABLE transactions ADD COLUMN kind 
 // Versement à la banque reporté dans le cahier à un autre jour (la date du compte siège ne change pas)
 const siegeCols = db.prepare('PRAGMA table_info(siege_entries)').all().map((c) => c.name);
 if (!siegeCols.includes('cahier_date')) db.exec('ALTER TABLE siege_entries ADD COLUMN cahier_date TEXT');
+// Versement impayé : s'ajoute au solde du siège et à la dette du client (ligne liée tx_id sur sa page)
+if (!siegeCols.includes('unpaid')) db.exec('ALTER TABLE siege_entries ADD COLUMN unpaid INTEGER NOT NULL DEFAULT 0');
+if (!siegeCols.includes('client_id')) db.exec('ALTER TABLE siege_entries ADD COLUMN client_id INTEGER');
+if (!siegeCols.includes('tx_id')) db.exec('ALTER TABLE siege_entries ADD COLUMN tx_id INTEGER');
+// Versement impayé relié au versement d'origine (son montant est repris)
+if (!siegeCols.includes('orig_id')) db.exec('ALTER TABLE siege_entries ADD COLUMN orig_id INTEGER');
+// Frais d'un versement impayé : s'ajoutent au solde du siège (et à la dette du client s'il a une page, ligne fee_tx_id)
+if (!siegeCols.includes('fee')) db.exec('ALTER TABLE siege_entries ADD COLUMN fee INTEGER NOT NULL DEFAULT 0');
+if (!siegeCols.includes('fee_tx_id')) db.exec('ALTER TABLE siege_entries ADD COLUMN fee_tx_id INTEGER');
 // Compte siège : factures de ciment, avoirs et retours en plus des factures et versements.
 // SQLite ne sait pas modifier une contrainte CHECK : on reconstruit la table en gardant toutes les lignes.
 {

@@ -11,6 +11,7 @@ export async function renderSettings(main, { refreshShell }) {
     prefix_retour: h('input', { class: 'input', value: s.prefix_retour, disabled: dis, style: { textTransform: 'uppercase' } }),
     label_versement: h('input', { class: 'input', value: s.label_versement, disabled: dis }),
     fond_initial: amountInput({ value: fmt(s.fond_initial), disabled: dis }),
+    frais_impaye: amountInput({ value: fmt(s.frais_impaye ?? 6600), disabled: dis }),
   };
   const example = h('div', { class: 'xs muted' });
   const updEx = () => { example.textContent = `Exemples : ${f.prefix_facture.value.toUpperCase()}2233, ${f.prefix_retour.value.toUpperCase()}1177, ${f.label_versement.value}`; };
@@ -27,6 +28,8 @@ export async function renderSettings(main, { refreshShell }) {
       example,
       h('label', { class: 'field', style: { maxWidth: '280px' } }, h('span', {}, 'Fond de caisse initial (F CFA)'), f.fond_initial),
       h('div', { class: 'xs muted' }, 'Le fond initial sert de point de départ au tout premier jour du cahier.'),
+      h('label', { class: 'field', style: { maxWidth: '280px' } }, h('span', {}, 'Frais d’un versement impayé (F CFA)'), f.frais_impaye),
+      h('div', { class: 'xs muted' }, 'Ajoutés automatiquement à chaque versement impayé du compte siège, et à la dette du client s’il a une page client. Modifiable ligne par ligne.'),
       canEdit ? h('div', {}, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Enregistrer les nomenclatures'))
         : h('div', { class: 'xs muted' }, 'Seul le gérant ou un sous-admin autorisé peut modifier ces valeurs.')));
   nomForm.addEventListener('submit', async (e) => {
@@ -34,6 +37,7 @@ export async function renderSettings(main, { refreshShell }) {
     const body = {
       prefix_facture: f.prefix_facture.value.toUpperCase().trim(), prefix_retour: f.prefix_retour.value.toUpperCase().trim(),
       label_versement: f.label_versement.value, fond_initial: parseAmount(f.fond_initial.value) || 0,
+      frais_impaye: parseAmount(f.frais_impaye.value) || 0,
     };
     if (await attempt(() => PUT('/settings', body), 'Nomenclatures enregistrées')) refreshShell();
   });

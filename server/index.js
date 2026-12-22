@@ -153,12 +153,13 @@ api.delete('/users/:id', A.can('users'), wrap((req, res) => {
 // ---------- Paramètres (nomenclatures) ----------
 api.get('/settings', (req, res) => res.json(getSettings()));
 api.put('/settings', A.can('settings'), wrap((req, res) => {
-  const allowed = ['prefix_facture', 'prefix_retour', 'label_versement', 'fond_initial'];
+  const allowed = ['prefix_facture', 'prefix_retour', 'label_versement', 'fond_initial', 'frais_impaye'];
   const up = db.prepare('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
   for (const k of allowed) {
     if (req.body[k] === undefined) continue;
-    const v = k === 'fond_initial' ? String(Math.round(Number(String(req.body[k]).replace(/\s/g, '')) || 0)) : str(req.body[k], 80);
-    if (!v && k !== 'fond_initial') throw httpError(400, 'Valeur vide');
+    const isNum = k === 'fond_initial' || k === 'frais_impaye';
+    const v = isNum ? String(Math.max(0, Math.round(Number(String(req.body[k]).replace(/\s/g, '')) || 0))) : str(req.body[k], 80);
+    if (!v && !isNum) throw httpError(400, 'Valeur vide');
     up.run(k, v);
   }
   res.json(getSettings());
@@ -256,7 +257,9 @@ api.get('/transactions', A.can('clients', 'read'), (req, res) => {
   const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
   if (isDate(req.query.from)) { where.push('t.date >= ?'); args.push(req.query.from); }
   if (isDate(req.query.to)) { where.push('t.date <= ?'); args.push(req.query.to); }
-  if (['facture', 'retour', 'versement', 'autre'].includes(req.query.type)) { where.push('t.type = ?'); args.push(req.query.type); }
+  if (req.query.type === 'impaye') where.push("t.kind IN ('impaye','frais_impaye')");
+  else if (req.query.type === 'autre') where.push("t.type = 'autre' AND COALESCE(t.kind,'') NOT IN ('impaye','frais_impaye')");
+  else if (['facture', 'retour', 'versement'].includes(req.query.type)) { where.push('t.type = ?'); args.push(req.query.type); }
   if (Number(req.query.city_id)) { where.push('c.city_id = ?'); args.push(Number(req.query.city_id)); }
   if (req.query.kind === 'std') where.push('t.kind IS NULL');
   else if (req.query.kind === 'special') where.push('t.kind IS NOT NULL');
@@ -273,9 +276,9 @@ api.get('/transactions', A.can('clients', 'read'), (req, res) => {
                            FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id
                            ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
                            ORDER BY t.date DESC, t.id DESC LIMIT ${LIMIT + 1}`).all(...args);
-  const totals = db.prepare(`SELECT t.type, SUM(t.amount*t.sign) s, COUNT(*) n
+  const totals = db.prepare(`SELECT CASE WHEN t.kind IN ('impaye','frais_impaye') THEN 'impaye' ELSE t.type END AS type, SUM(t.amount*t.sign) s, COUNT(*) n
                              FROM transactions t JOIN clients c ON c.id=t.client_id
-                             ${where.length ? 'WHERE ' + where.join(' AND ') : ''} GROUP BY t.type`).all(...args);
+                             ${where.length ? 'WHERE ' + where.join(' AND ') : ''} GROUP BY 1`).all(...args);
   res.json({ rows: rows.slice(0, LIMIT), truncated: rows.length > LIMIT, totals });
 });
 
@@ -334,9 +337,12 @@ api.post('/clients/:id/transactions', A.can('clients', 'write'), wrap((req, res)
   res.json({ id: Number(r.lastInsertRowid) });
 }));
 
+const SIEGE_LINKED = 'Cette ligne vient d’un versement impayé du compte siège : modifiez-la ou supprimez-la dans le compte siège.';
+const linkedToSiege = (txId) => Boolean(db.prepare('SELECT 1 FROM siege_entries WHERE tx_id=?1 OR fee_tx_id=?1').get(txId));
 api.patch('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
   const old = db.prepare('SELECT * FROM transactions WHERE id=?').get(req.params.id);
   if (!old) throw httpError(404, 'Opération introuvable');
+  if (req.body.type !== undefined && linkedToSiege(old.id)) throw httpError(400, SIEGE_LINKED);
   if (req.body.notes !== undefined) {
     const notes = {};
     for (const k of ['date', 'designation', 'amount']) { const v = str(req.body.notes[k], 500); if (v) notes[k] = v; }
@@ -350,15 +356,27 @@ api.patch('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
   res.json({ ok: true });
 }));
 api.delete('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
+  if (linkedToSiege(Number(req.params.id))) throw httpError(400, SIEGE_LINKED);
   db.prepare('DELETE FROM transactions WHERE id=?').run(req.params.id);
   res.json({ ok: true });
 }));
 
 // ---------- Compte siège ----------
+// Paiement en espèces (« Espèce », « Espèces », « especes »…) : un versement impayé est toujours bancaire
+const isCash = (s) => /^esp[eè]ces?$/i.test(String(s || '').trim());
+const isCashSql = "(LOWER(TRIM(payment_type)) IN ('espèce','espèces','espece','especes'))";
 api.get('/siege/options', A.can('siege', 'read'), (req, res) => {
   res.json({
     payment_types: db.prepare('SELECT * FROM payment_types ORDER BY builtin DESC, name').all(),
     banks: db.prepare('SELECT * FROM banks ORDER BY name').all(),
+    // Pour les versements impayés : à quel client ils appartiennent
+    clients: db.prepare('SELECT c.id, c.name, ci.name AS city FROM clients c JOIN cities ci ON ci.id=c.city_id ORDER BY c.name COLLATE NOCASE').all(),
+    // Noms déjà saisis dans la désignation des versements (personnes qui ne sont pas clientes comprises)
+    names: db.prepare(`SELECT designation AS name, COUNT(*) n FROM siege_entries WHERE nature='versement' AND designation <> ''
+                       GROUP BY designation COLLATE NOCASE ORDER BY n DESC, designation LIMIT 400`).all().map((r) => r.name),
+    // Versements payés auxquels un versement impayé peut être relié
+    versements: db.prepare(`SELECT id, date, designation, amount, payment_type, bank FROM siege_entries
+                            WHERE nature='versement' AND unpaid=0 AND NOT ${isCashSql} ORDER BY date DESC, id DESC LIMIT 400`).all(),
   });
 });
 api.delete('/siege/payment-types/:id', A.can('siege', 'write'), wrap((req, res) => {
@@ -373,11 +391,28 @@ api.delete('/siege/banks/:id', A.can('siege', 'write'), wrap((req, res) => {
 api.get('/siege', A.can('siege', 'read'), (req, res) => {
   const from = isDate(req.query.from) ? req.query.from : '0000-01-01';
   const to = isDate(req.query.to) ? req.query.to : '9999-12-31';
-  const rows = db.prepare(`SELECT s.*, u.name AS author FROM siege_entries s LEFT JOIN users u ON u.id=s.created_by
+  const rows = db.prepare(`SELECT s.*, u.name AS author, c.name AS client, o.date AS orig_date, o.designation AS orig_designation
+                           FROM siege_entries s LEFT JOIN users u ON u.id=s.created_by
+                           LEFT JOIN clients c ON c.id=s.client_id LEFT JOIN siege_entries o ON o.id=s.orig_id
                            WHERE s.date BETWEEN ? AND ? ORDER BY s.date, s.id`).all(from, to)
     .map((r) => ({ ...r, highlights: parseJSON(r.highlights), notes: parseJSON(r.notes) }));
-  res.json({ entries: rows });
+  const inventories = db.prepare('SELECT id, start, end, note FROM siege_inventories ORDER BY start').all();
+  res.json({ entries: rows, inventories });
 });
+
+// Inventaires : le mois du premier jour d'inventaire est coupé en « avant » et « après »
+api.post('/siege/inventaires', A.can('siege', 'write'), wrap((req, res) => {
+  const { start, end } = req.body;
+  if (!isDate(start) || !isDate(end)) throw httpError(400, 'Choisissez les dates de l’inventaire');
+  if (end < start) throw httpError(400, 'Le dernier jour doit être après le premier');
+  if (db.prepare('SELECT 1 FROM siege_inventories WHERE start=?').get(start)) throw httpError(400, 'Un inventaire commence déjà ce jour-là');
+  const r = db.prepare('INSERT INTO siege_inventories(start,end,note,created_by) VALUES (?,?,?,?)').run(start, end, str(req.body.note, 200), req.user.id);
+  res.json({ id: Number(r.lastInsertRowid) });
+}));
+api.delete('/siege/inventaires/:id', A.can('siege', 'write'), wrap((req, res) => {
+  db.prepare('DELETE FROM siege_inventories WHERE id=?').run(req.params.id);
+  res.json({ ok: true });
+}));
 
 function siegeFromBody(b) {
   const payment_type = str(b.payment_type, 60);
@@ -392,14 +427,54 @@ function siegeFromBody(b) {
   if (bank) db.prepare('INSERT OR IGNORE INTO banks(name) VALUES (?)').run(bank);
   const canonical = db.prepare('SELECT name FROM payment_types WHERE name=?').get(payment_type).name;
   const bankName = bank ? db.prepare('SELECT name FROM banks WHERE name=?').get(bank).name : null;
-  return { date: dateOr(b.date), payment_type: canonical, bank: bankName, nature, designation: str(b.designation, 200), amount: toAmount(b.amount) };
+  // Versement impayé : le client est facultatif (seulement s'il a une page client)
+  const unpaid = nature === 'versement' && (b.unpaid === true || b.unpaid === 1 || b.unpaid === '1') ? 1 : 0;
+  const client_id = unpaid ? Number(b.client_id) || null : null;
+  if (client_id && !db.prepare('SELECT 1 FROM clients WHERE id=?').get(client_id)) throw httpError(400, 'Client introuvable');
+  if (unpaid && isCash(payment_type)) throw httpError(400, 'Un versement impayé est toujours un versement bancaire, jamais en espèces');
+  const orig_id = unpaid && Number(b.orig_id) && db.prepare(`SELECT 1 FROM siege_entries WHERE id=? AND nature='versement' AND unpaid=0 AND NOT ${isCashSql}`).get(Number(b.orig_id)) ? Number(b.orig_id) : null;
+  // Frais d'impayé : montant des Paramètres par défaut, modifiable sur la ligne
+  const fee = unpaid ? (b.fee === undefined || b.fee === null || b.fee === '' ? Number(getSettings().frais_impaye) || 0 : Math.max(0, Math.round(Number(b.fee) || 0))) : 0;
+  return { date: dateOr(b.date), payment_type: canonical, bank: bankName, nature, designation: str(b.designation, 200), amount: toAmount(b.amount), unpaid, client_id, orig_id, fee };
+}
+
+// La ligne « Versement impayé » sur la page du client suit la ligne du compte siège (création, modification, suppression).
+// Sans page client (pas de client choisi), rien n'est ajouté côté clients.
+const unpaidLabel = (e) => (e.designation || 'Compte siège').slice(0, 120);
+function syncUnpaid(id, e, userId) {
+  const cur = db.prepare('SELECT tx_id, fee_tx_id FROM siege_entries WHERE id=?').get(id);
+  // Une ligne client liée : créée, mise à jour ou supprimée selon le besoin
+  const sync = (col, kind, want, label, amount) => {
+    const txId = cur?.[col] && db.prepare('SELECT 1 FROM transactions WHERE id=?').get(cur[col]) ? cur[col] : null;
+    if (!want) {
+      if (txId) db.prepare('DELETE FROM transactions WHERE id=?').run(txId);
+      if (cur) db.prepare(`UPDATE siege_entries SET ${col}=NULL WHERE id=?`).run(id);
+      return;
+    }
+    if (txId) {
+      db.prepare("UPDATE transactions SET client_id=?, date=?, type='autre', designation=?, amount=?, sign=1, kind=? WHERE id=?")
+        .run(e.client_id, e.date, label, amount, kind, txId);
+    } else {
+      const r = db.prepare("INSERT INTO transactions(client_id,date,type,designation,amount,sign,kind,created_by) VALUES (?,?,'autre',?,?,1,?,?)")
+        .run(e.client_id, e.date, label, amount, kind, userId);
+      db.prepare(`UPDATE siege_entries SET ${col}=? WHERE id=?`).run(Number(r.lastInsertRowid), id);
+    }
+  };
+  const onPage = Boolean(e && e.unpaid && e.client_id);
+  sync('tx_id', 'impaye', onPage, onPage ? unpaidLabel(e) : '', e?.amount);
+  sync('fee_tx_id', 'frais_impaye', onPage && e.fee > 0, onPage ? `Frais d’impayé ${unpaidLabel(e)}`.slice(0, 120) : '', e?.fee);
 }
 
 api.post('/siege', A.can('siege', 'write'), wrap((req, res) => {
-  const e = tx(() => siegeFromBody(req.body));
-  const r = db.prepare('INSERT INTO siege_entries(date,payment_type,bank,nature,designation,amount,created_by) VALUES (?,?,?,?,?,?,?)')
-    .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, req.user.id);
-  res.json({ id: Number(r.lastInsertRowid) });
+  const id = tx(() => {
+    const e = siegeFromBody(req.body);
+    const r = db.prepare('INSERT INTO siege_entries(date,payment_type,bank,nature,designation,amount,unpaid,client_id,orig_id,fee,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+      .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, e.unpaid, e.client_id, e.orig_id, e.fee, req.user.id);
+    const newId = Number(r.lastInsertRowid);
+    syncUnpaid(newId, e, req.user.id);
+    return newId;
+  });
+  res.json({ id });
 }));
 api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
   const old = db.prepare('SELECT * FROM siege_entries WHERE id=?').get(req.params.id);
@@ -410,15 +485,21 @@ api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
     db.prepare('UPDATE siege_entries SET notes=? WHERE id=?').run(JSON.stringify(notes), old.id);
   }
   if (req.body.amount !== undefined) {
-    const e = tx(() => siegeFromBody({ ...old, ...req.body }));
-    db.prepare('UPDATE siege_entries SET date=?,payment_type=?,bank=?,nature=?,designation=?,amount=? WHERE id=?')
-      .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, old.id);
-    if (e.date !== old.date || e.nature !== 'versement') db.prepare('UPDATE siege_entries SET cahier_date=NULL WHERE id=?').run(old.id);
+    tx(() => {
+      const e = siegeFromBody({ ...old, ...req.body });
+      db.prepare('UPDATE siege_entries SET date=?,payment_type=?,bank=?,nature=?,designation=?,amount=?,unpaid=?,client_id=?,orig_id=?,fee=? WHERE id=?')
+        .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, e.unpaid, e.client_id, e.orig_id, e.fee, old.id);
+      if (e.date !== old.date || e.nature !== 'versement' || e.unpaid) db.prepare('UPDATE siege_entries SET cahier_date=NULL WHERE id=?').run(old.id);
+      syncUnpaid(old.id, e, req.user.id);
+    });
   }
   res.json({ ok: true });
 }));
 api.delete('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
-  db.prepare('DELETE FROM siege_entries WHERE id=?').run(req.params.id);
+  tx(() => {
+    syncUnpaid(Number(req.params.id), null);
+    db.prepare('DELETE FROM siege_entries WHERE id=?').run(req.params.id);
+  });
   res.json({ ok: true });
 }));
 // Surlignage de cellules : { cells: [{id, col}], color: '#hex' | null }
@@ -449,7 +530,7 @@ function dailyNets(upTo) {
   add(q("SELECT date, SUM(amount) total FROM transactions WHERE type='versement' AND date <= ? GROUP BY date"), 1);
   add(q('SELECT date, SUM(amount) total FROM expenses WHERE date <= ? GROUP BY date'), -1);
   add(q('SELECT date, SUM(amount) total FROM salary_withdrawals WHERE date <= ? GROUP BY date'), -1);
-  add(q(`SELECT COALESCE(cahier_date, date) AS date, SUM(amount) total FROM siege_entries WHERE nature='versement' AND COALESCE(cahier_date, date) <= ? GROUP BY 1`), -1);
+  add(q(`SELECT COALESCE(cahier_date, date) AS date, SUM(amount) total FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) <= ? GROUP BY 1`), -1);
   return map;
 }
 
@@ -461,7 +542,7 @@ function cahier(date) {
   const prevDay = db.prepare(`SELECT MAX(date) d FROM (
       SELECT date FROM daybook WHERE date < ?1 UNION SELECT date FROM transactions WHERE type='versement' AND date < ?1
       UNION SELECT date FROM expenses WHERE date < ?1 UNION SELECT date FROM salary_withdrawals WHERE date < ?1
-      UNION SELECT COALESCE(cahier_date, date) FROM siege_entries WHERE nature='versement' AND COALESCE(cahier_date, date) < ?1)`).get(date).d;
+      UNION SELECT COALESCE(cahier_date, date) FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) < ?1)`).get(date).d;
 
   const book = db.prepare('SELECT * FROM daybook WHERE date=?').get(date) || { date, total_factures: 0, note: '' };
   const versements = db.prepare(`SELECT t.id, t.amount, t.designation, t.created_at, c.id AS client_id, c.name AS client, c.is_small, ci.name AS city
@@ -469,9 +550,9 @@ function cahier(date) {
       WHERE t.type='versement' AND t.date=? ORDER BY t.id`).all(date);
   const expenses = db.prepare('SELECT * FROM expenses WHERE date=? ORDER BY id').all(date);
   const salaries = db.prepare('SELECT * FROM salary_withdrawals WHERE date=? ORDER BY id').all(date);
-  const bank = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND COALESCE(cahier_date, date)=? ORDER BY id`).all(date);
+  const bank = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date)=? ORDER BY id`).all(date);
   // Versements de ce jour au compte siège, reportés dans le cahier à un autre jour (affichés pour info, non comptés)
-  const bankMoved = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND date=? AND cahier_date IS NOT NULL AND cahier_date<>date ORDER BY id`).all(date);
+  const bankMoved = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND unpaid=0 AND date=? AND cahier_date IS NOT NULL AND cahier_date<>date ORDER BY id`).all(date);
   const sum = (a) => a.reduce((x, r) => x + r.amount, 0);
   const totals = {
     factures: book.total_factures, versements: sum(versements), depenses: sum(expenses),
@@ -508,7 +589,7 @@ api.get('/cahier-mois/:ym', A.can('cahier', 'read'), wrap((req, res) => {
     versements: sum("SELECT SUM(amount) t FROM transactions WHERE type='versement' AND date BETWEEN ? AND ?"),
     depenses: sum('SELECT SUM(amount) t FROM expenses WHERE date BETWEEN ? AND ?'),
     salaires: sum('SELECT SUM(amount) t FROM salary_withdrawals WHERE date BETWEEN ? AND ?'),
-    banque: sum("SELECT SUM(amount) t FROM siege_entries WHERE nature='versement' AND COALESCE(cahier_date, date) BETWEEN ? AND ?"),
+    banque: sum("SELECT SUM(amount) t FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) BETWEEN ? AND ?"),
   };
   const categories = Object.fromEntries(EXP_CATS.map((c) => [c, 0]));
   db.prepare('SELECT category, SUM(amount) t FROM expenses WHERE date BETWEEN ? AND ? GROUP BY category').all(first, last)
@@ -542,7 +623,7 @@ api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'depense', category: r.category, designation: r.designation, amount: r.amount }));
   db.prepare('SELECT id, date, designation, amount, red FROM salary_withdrawals WHERE date BETWEEN ? AND ?').all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', designation: r.designation, amount: r.amount, red: Boolean(r.red) }));
-  db.prepare(`SELECT id, COALESCE(cahier_date, date) AS date, payment_type, bank, designation, amount FROM siege_entries WHERE nature='versement' AND COALESCE(cahier_date, date) BETWEEN ? AND ?`).all(from, to)
+  db.prepare(`SELECT id, COALESCE(cahier_date, date) AS date, payment_type, bank, designation, amount FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) BETWEEN ? AND ?`).all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'banque', designation: [r.payment_type, r.bank, r.designation].filter(Boolean).join(' · '), amount: r.amount }));
   lines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   // Fond de caisse avant et après la période
@@ -556,7 +637,7 @@ api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
 // Déplacer un versement à la banque au jour suivant ({ days: 1 }) ou précédent ({ days: -1 }) du cahier,
 // sans toucher sa date au compte siège. { cancel: true } le remet à sa date d'origine.
 api.post('/cahier/banque/:id/report', A.can('cahier', 'write'), wrap((req, res) => {
-  const e = db.prepare("SELECT * FROM siege_entries WHERE id=? AND nature='versement'").get(req.params.id);
+  const e = db.prepare("SELECT * FROM siege_entries WHERE id=? AND nature='versement' AND unpaid=0").get(req.params.id);
   if (!e) throw httpError(404, 'Versement introuvable');
   let target = null;
   if (!req.body.cancel) {
@@ -640,7 +721,7 @@ api.get('/dashboard', (req, res) => {
     const m = d.slice(0, 7);
     out.siege = db.prepare(`SELECT
         COALESCE(SUM(CASE WHEN nature IN ('facture','ciment') THEN amount END),0) factures,
-        COALESCE(SUM(CASE WHEN nature='versement' THEN amount END),0) versements
+        COALESCE(SUM(CASE WHEN nature='versement' AND unpaid=0 THEN amount END),0) versements
         FROM siege_entries WHERE substr(date,1,7)=?`).get(m);
   }
   res.json(out);

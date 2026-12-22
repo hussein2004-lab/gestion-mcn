@@ -324,7 +324,7 @@ function opsPanel({ rows, truncated, totals }, st) {
   const count = totals.reduce((a, x) => a + x.n, 0);
   const tot = (type, label, v) => v ? h('div', { class: `tot tot-${type}` }, h('span', { class: `tag ${type}` }, label),
     h('b', { class: 'num' }, `${v < 0 ? '−' : '+'}${fcfa(Math.abs(v))}`)) : null;
-  const title = st.type ? { facture: 'Factures', retour: 'Retours', versement: 'Versements', autre: 'Opérations « autre »' }[st.type] : 'Opérations';
+  const title = st.type ? { facture: 'Factures', retour: 'Retours', versement: 'Versements', impaye: 'Versements impayés', autre: 'Opérations « autre »' }[st.type] : 'Opérations';
   const panel = h('section', { class: 'panel ops-results', 'aria-label': 'Opérations trouvées' });
   mount(panel,
     h('div', { class: 'panel-head' }, foldBtn('ops', panel, Boolean(norm(st.q))),
@@ -332,7 +332,7 @@ function opsPanel({ rows, truncated, totals }, st) {
         h('div', { class: 'xs muted' }, `${count} opération${count > 1 ? 's' : ''}, ${periodLabel(st)}${st.q ? ` · « ${st.q} »` : ''}`)),
       h('div', { class: 'client-totals' },
         tot('facture', 'Factures', sum('facture')), tot('retour', 'Retours', sum('retour')),
-        tot('versement', 'Versements', sum('versement')), tot('autre', 'Autre', sum('autre')))),
+        tot('versement', 'Versements', sum('versement')), tot('impaye', 'Impayés et frais', sum('impaye')), tot('autre', 'Autre', sum('autre')))),
     rows.length ? h('div', { class: 'ops-scroll' }, h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Client'), h('th', {}, 'Ville'), h('th', {}, 'Désignation'), h('th', { class: 'r' }, 'Montant (F CFA)'))),
       h('tbody', {}, rows.map((t) => h('tr', { class: 'row-link', onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${t.client_id}`; } },

@@ -45,7 +45,8 @@ export async function renderClient(main, id) {
   const notes = client.notes ? h('div', { class: 'client-note' }, icon('note'), h('span', {}, client.notes)) : null;
 
   // Totaux par type, calculés sur les opérations affichées
-  const sumType = (list, t) => list.filter((x) => x.type === t).reduce((a, x) => a + x.amount * (t === 'autre' ? x.sign : 1), 0);
+  const isImp = (x) => x.kind === 'impaye' || x.kind === 'frais_impaye';
+  const sumType = (list, t) => list.filter((x) => (t === 'impaye' ? isImp(x) : x.type === t && !isImp(x))).reduce((a, x) => a + x.amount * (t === 'autre' ? x.sign : 1), 0);
   const tot = (type, label, v, sign) => h('div', { class: `tot tot-${type}` }, h('span', { class: `tag ${type}` }, label),
     h('b', { class: 'num' }, `${sign}${fcfa(Math.abs(v))}`));
   const totals = h('div', { class: 'client-totals' });
@@ -64,6 +65,7 @@ export async function renderClient(main, id) {
       tot('facture', 'Factures', sumType(list, 'facture'), '+'),
       tot('retour', 'Retours', sumType(list, 'retour'), '−'),
       tot('versement', 'Versements', sumType(list, 'versement'), '−'),
+      sumType(list, 'impaye') ? tot('impaye', 'Impayés et frais', sumType(list, 'impaye'), '+') : null,
       autre ? tot('autre', 'Autre', autre, autre < 0 ? '−' : '+') : null] : []).filter(Boolean));
     tbody.replaceChildren(...(list.length
       ? list.slice().reverse().map((t) => txRow(t, write, reload))
@@ -145,18 +147,25 @@ function txRow(t, write, reload) {
     if (await confirmDialog('Supprimer l’opération', `Supprimer « ${t.designation} » de ${fcfa(t.amount)} du ${fdate(t.date)} ?`))
       await attempt(() => DEL(`/transactions/${t.id}`), 'Opération supprimée') && reload();
   };
-  const tr = h('tr', { class: write ? 'clickable' : '' },
+  const siegeLinked = t.kind === 'impaye' || t.kind === 'frais_impaye';
+  const openSiege = () => { location.hash = `#/siege/${t.date.slice(0, 7)}`; };
+  const tr = h('tr', { class: write || siegeLinked ? 'clickable' : '' },
     cell('date', fdate(t.date), 'amount op-date'),
     cell('designation', [opTag(t), ' ', h('span', { class: 'strong' }, t.designation)], 'op-desig'),
     cell('amount', (t.sign < 0 ? '−' : '+') + fmt(t.amount), `r amount strong op-amount ${amountClass(t)}`),
     h('td', { class: `r amount op-bal ${t.balance < 0 ? 'credit' : 'muted'}` }, t.balance < 0 ? null : h('span', { class: 'op-bal-k' }, 'Solde '), t.balance < 0 ? `Avoir ${fmt(-t.balance)}` : fmt(t.balance)),
     write ? h('td', { class: 'r op-act' }, h('div', { class: 'row-actions' },
-      iconBtn('more', `Options de ${t.designation}`, (e) => { e.stopPropagation(); popMenu(e.currentTarget, [
+      iconBtn('more', `Options de ${t.designation}`, (e) => { e.stopPropagation(); popMenu(e.currentTarget, siegeLinked ? [
+        { label: 'Voir dans le compte siège', onClick: openSiege },
+        { label: 'Notes de la ligne', onClick: () => notesDialog(t, reload) },
+      ] : [
         { label: 'Corriger l’opération', onClick: () => editTx(t, reload, remove) },
         { label: 'Notes de la ligne', onClick: () => notesDialog(t, reload) },
         { label: 'Supprimer', danger: true, onClick: remove },
       ]); }))) : null);
-  if (write) tr.addEventListener('click', (e) => { if (!e.target.closest('button, a')) editTx(t, reload, remove); });
+  // Un versement impayé se modifie dans le compte siège, d'où il vient
+  if (siegeLinked) tr.title = 'Versement impayé saisi dans le compte siège : cliquez pour l’y retrouver.';
+  if (write || siegeLinked) tr.addEventListener('click', (e) => { if (!e.target.closest('button, a')) (siegeLinked ? openSiege() : editTx(t, reload, remove)); });
   return tr;
 }
 

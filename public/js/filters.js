@@ -14,7 +14,7 @@ export const filterHead = (title = 'Rechercher et filtrer') => h('div', { class:
 const memory = {};
 const EMPTY = { q: '', from: '', to: '', type: '', status: '', city: '' };
 
-const TYPES = [['', 'Tous les types'], ['facture', 'Factures'], ['retour', 'Retours'], ['versement', 'Versements'], ['autre', 'Autre']];
+const TYPES = [['', 'Tous les types'], ['facture', 'Factures'], ['retour', 'Retours'], ['versement', 'Versements'], ['impaye', 'Versements impayés et frais'], ['autre', 'Autre']];
 const STATUSES = [['', 'Tous les soldes'], ['dette', 'Qui doivent (dette)'], ['avoir', 'En avoir'], ['solde', 'Soldés']];
 
 // Périodes rapides
@@ -123,7 +123,10 @@ export function seedFilter(key, values) { Object.assign((memory[key] ||= { ...EM
 export function isActive(st) { return Object.values(st).some(Boolean); }
 export const hasPeriod = (st) => Boolean(st.from || st.to);
 export const inPeriod = (date, st) => (!st.from || date >= st.from) && (!st.to || date <= st.to);
-export const matchType = (t, st) => !st.type || t.type === st.type;
+// « Versements impayés » (du compte siège) sont séparés des « Autre »
+const isUnpaidTx = (t) => t.kind === 'impaye' || t.kind === 'frais_impaye';
+export const matchType = (t, st) => !st.type || (st.type === 'impaye' ? isUnpaidTx(t)
+  : st.type === 'autre' ? t.type === 'autre' && !isUnpaidTx(t) : t.type === st.type);
 
 // Filtre « Nomenclature » : proposé seulement s'il existe des nomenclatures spéciales
 export function kindSelect() {

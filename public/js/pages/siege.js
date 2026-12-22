@@ -1,8 +1,8 @@
 import { mount,
   h, GET, POST, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
-  segmented, amountInput, dateInput, parseAmount, toast, localToday,
+  segmented, amountInput, dateInput, parseAmount, toast, localToday, state,
 } from '../core.js';
-import { filterBar, entryHead, filterHead, inPeriod, isActive, periodLabel, norm } from '../filters.js';
+import { filterBar, entryHead, filterHead, isActive, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
 const COLS = [
@@ -11,6 +11,7 @@ const COLS = [
 ];
 const COLORS = [['#FFE58A', 'Jaune'], ['#BFE8CF', 'Vert'], ['#C7DBF5', 'Bleu'], ['#F7C9DA', 'Rose'], ['#FFD3A8', 'Orange']];
 const OTHER = '__autre__';
+let namesSeq = 0;
 
 // Natures du compte siège et leur préfixe. « 26 » = l'année de l'opération : 27SMF en 2027, etc.
 const NATURES = [
@@ -20,39 +21,102 @@ const NATURES = [
 const natureLabel = Object.fromEntries(NATURES.map(([k, l]) => [k, l]));
 const natureCode = Object.fromEntries(NATURES.map(([k, , c]) => [k, c]));
 const sitePrefix = (nature, date) => (natureCode[nature] ? String(date || localToday()).slice(2, 4) + natureCode[nature] : '');
-// Ce qui augmente ce qu'on doit au siège / ce qui le diminue
+// Ce qui augmente ce qu'on doit au siège / ce qui le diminue.
+// Un versement impayé est l'inverse d'un versement : il s'ajoute au solde (et à la dette du client).
 const isDebit = (n) => n === 'facture' || n === 'ciment';
+const adds = (e) => isDebit(e.nature) || Boolean(e.unpaid);
+const kindOfEntry = (e) => (e.nature === 'versement' && e.unpaid ? 'impaye' : e.nature);
+// Filtre Nature : un impayé reste un versement, avec le type « impayé »
+const matchNature = (e, n) => !n || (n === 'versement' ? e.nature === 'versement'
+  : n === 'paye' ? e.nature === 'versement' && !e.unpaid : n === 'impaye' ? e.nature === 'versement' && Boolean(e.unpaid) : e.nature === n);
+// Montant affiché : un versement impayé est un versement négatif
+const shownAmount = (e) => (e.nature === 'versement' && e.unpaid ? -e.amount : e.amount);
+const entryLabel = (e) => (kindOfEntry(e) === 'impaye' ? 'Versement impayé' : natureLabel[e.nature] || e.nature);
 const isCheque = (s) => /^ch[eè]que$/i.test(String(s || '').trim());
+// Un versement impayé est toujours bancaire, jamais en espèces
+const isCash = (s) => /^esp[eè]ces?$/i.test(String(s || '').trim());
+// Frais d'un versement impayé : s'ajoutent au solde (ligne automatique sous l'impayé)
+const feeOf = (e) => (e.nature === 'versement' && e.unpaid ? e.fee || 0 : 0);
 
 // Recherche dans une ligne : désignation, type de paiement, banque ou montant
 // Versement déplacé dans le cahier de jour (sa date ici reste la même)
 const moved = (r) => (r.nature === 'versement' && r.cahier_date && r.cahier_date !== r.date ? (r.cahier_date > r.date ? 'Reporté' : 'Avancé') : '');
 const hit = (r, q) => !q || [r.designation, r.payment_type, r.bank].some((v) => norm(v).includes(q)) || String(r.amount).includes(q);
 
-export async function renderSiege(main) {
-  const [{ entries }, opts] = await Promise.all([GET('/siege'), GET('/siege/options')]);
+// Une page par mois, comme le cahier de jour (#/siege/2026-12).
+// Un inventaire coupe le mois en deux à son premier jour : « avant inventaire » jusqu'à la veille,
+// « après inventaire » à partir du premier jour d'inventaire. Le solde continue d'une partie à l'autre.
+const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
+const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+const shiftMonth = (ym, n) => {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+const dayBefore = (iso) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); };
+const ddmm = (iso) => fdate(iso).slice(0, 5);
+// Ce que la ligne ajoute au solde dû au siège : factures et factures ciment en plus, le reste en moins
+const signed = (e) => (adds(e) ? e.amount : -e.amount) + feeOf(e);
+
+// Les parties d'un mois : une seule sans inventaire, sinon avant / après chaque inventaire
+function monthParts(ym, inventories) {
+  const end = `${shiftMonth(ym, 1)}-01`;
+  const cuts = inventories.filter((i) => i.start.slice(0, 7) === ym && i.start > `${ym}-01`).sort((x, y) => x.start.localeCompare(y.start));
+  const parts = [];
+  let from = `${ym}-01`;
+  cuts.forEach((inv, k) => {
+    parts.push({ from, to: dayBefore(inv.start), short: k === 0 ? 'avant inventaire' : `après inventaire du ${ddmm(cuts[k - 1].start)}`, inv: cuts[k - 1] || null });
+    from = inv.start;
+  });
+  const last = cuts[cuts.length - 1];
+  parts.push({ from, to: dayBefore(end), short: last ? (cuts.length > 1 ? `après inventaire du ${ddmm(last.start)}` : 'après inventaire') : '', inv: last || null });
+  return parts.map((pt, i) => ({ ...pt, ym, idx: i + 1, label: `${monthLabel(ym)}${pt.short ? ` ${pt.short}` : ''}`, href: parts.length > 1 ? `#/siege/${ym}/${i + 1}` : `#/siege/${ym}` }));
+}
+const partOf = (date, inventories) => monthParts(date.slice(0, 7), inventories).find((pt) => date >= pt.from && date <= pt.to);
+
+export async function renderSiege(main, ym, part) {
+  const today = localToday();
+  const thisMonth = today.slice(0, 7);
+  ym = ym || thisMonth;
+  const [{ entries: all, inventories }, opts] = await Promise.all([GET('/siege'), GET('/siege/options')]);
   const write = canWrite('siege');
-  const reload = () => renderSiege(main);
+  const parts = monthParts(ym, inventories);
+  // Partie affichée : celle demandée, sinon celle d'aujourd'hui pour le mois en cours, sinon la première
+  const page = part === 'fin' ? parts[parts.length - 1]
+    : parts[Number(part) - 1] || (ym === thisMonth ? partOf(today, inventories) : parts[0]);
+  const reload = () => renderSiege(main, ym, String(page.idx));
+  const goHref = (href) => { location.hash = href; };
+  const goDate = (date) => goHref(partOf(date, inventories).href);
+
+  // Partie précédente : dans le même mois, ou la dernière partie du mois d'avant
+  const prevYm = shiftMonth(ym, -1);
+  const prevParts = monthParts(prevYm, inventories);
+  const prev = page.idx > 1 ? parts[page.idx - 2] : prevParts[prevParts.length - 1];
+  const next = page.idx < parts.length ? parts[page.idx] : monthParts(shiftMonth(ym, 1), inventories)[0];
+
+  // Le solde de tout ce qui précède est repris tel quel, positif ou négatif
+  const report = all.filter((e) => e.date < page.from).reduce((a, e) => a + signed(e), 0);
+  const entries = all.filter((e) => e.date >= page.from && e.date <= page.to);
+  const solde = report + entries.reduce((a, e) => a + signed(e), 0);
+  const ctx = { page, prev, report, solde };
 
   // Valeurs proposées : celles des listes et celles déjà utilisées
   const uniq = (arr) => [...new Set(arr.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
-  const ptypes = uniq([...opts.payment_types.map((p) => p.name), ...entries.map((e) => e.payment_type)]);
-  const banks = uniq([...opts.banks.map((b) => b.name), ...entries.map((e) => e.bank)]);
-  const [y, m] = localToday().split('-');
+  const ptypes = uniq([...opts.payment_types.map((p) => p.name), ...all.map((e) => e.payment_type)]);
+  const banks = uniq([...opts.banks.map((b) => b.name), ...all.map((e) => e.bank)]);
 
-  const fb = filterBar('siege', ['q', 'period'], () => draw(), {
+  const fb = filterBar('siegeMois', ['q'], () => draw(), {
     placeholder: 'N° de facture, désignation, n° de chèque, banque, montant…',
-    defaults: { from: `${y}-${m}-01`, to: localToday() },
     selects: [
-      { key: 'nature', label: 'Nature', options: [['', 'Toutes les natures'], ['facture', 'Factures'], ['ciment', 'Factures ciment'], ['avoir', 'Avoirs'], ['retour', 'Retours'], ['versement', 'Versements']] },
+      { key: 'nature', label: 'Nature', options: [['', 'Toutes les natures'], ['facture', 'Factures'], ['ciment', 'Factures ciment'], ['avoir', 'Avoirs'], ['retour', 'Retours'], ['versement', 'Versements (tous)'], ['paye', 'Versements payés'], ['impaye', 'Versements impayés']] },
       { key: 'ptype', label: 'Type de paiement', options: [['', 'Tous les paiements'], ...ptypes.map((p) => [p, p])] },
       { key: 'bank', label: 'Banque', options: [['', 'Toutes les banques'], ...banks.map((b) => [b, b])] },
     ],
-    onReport: (st) => printSiege(filterList(st), st),
+    onReport: (st) => printSiege(filterList(st), st, ctx),
   });
   const filterList = (st) => {
     const q = norm(st.q);
-    return entries.filter((r) => inPeriod(r.date, st) && (!st.nature || r.nature === st.nature)
+    return entries.filter((r) => matchNature(r, st.nature)
       && (!st.ptype || r.payment_type === st.ptype) && (!st.bank || r.bank === st.bank) && hit(r, q));
   };
 
@@ -65,79 +129,148 @@ export async function renderSiege(main) {
     const st = fb.state;
     const list = filterList(st);
     const tot = totals(list);
-    const sheet = buildSheet(list, write, reload);
+    const sheet = buildSheet(list, write, reload, ctx);
     barSlot.replaceChildren(sheet.bar);
     tableSlot.replaceChildren(sheet.table);
-    const cell = (k, v, cls = '') => h('div', {}, h('div', { class: 'muted xs' }, k), h('span', { class: `num ${cls}` }, fcfa(v)));
+    // Le calcul du solde, terme par terme : solde reporté + factures − avoirs − versements + impayés + frais = solde
+    const sign = (v) => (v > 0 ? 'debt' : 'credit');
+    const terms = calcTerms(tot, isActive(st) ? null : { report, solde, prevLabel: prev.label, label: page.label });
     totalsEl.replaceChildren(
-      cell('Factures', tot.facture),
-      cell('Factures ciment', tot.ciment),
-      cell('Avoirs et retours', tot.avoir + tot.retour, 'credit'),
-      cell('Versements', tot.versement, 'credit'),
-      cell('Dont chèques', tot.cheque),
-      cell('Écart (factures − avoirs, retours, versements)', tot.ecart, tot.ecart > 0 ? 'debt' : 'credit'));
+      ...terms.map(([op, label, v, cls], i) => h('div', { class: `calc-term ${op === '=' ? 'calc-result' : ''}` },
+        op && (i > 0 || op === '=') ? h('span', { class: 'calc-op', 'aria-hidden': 'true' }, op) : null,
+        h('div', {}, h('div', { class: 'muted xs' }, label), h('span', { class: `num ${cls ?? (op === '=' || i === 0 && !isActive(st) ? sign(v) : '')}` }, fcfa(v))))),
+      tot.cheque ? h('div', { class: 'calc-note muted xs' }, 'Dont chèques : ', h('b', { class: 'num' }, fcfa(tot.cheque))) : null);
     summary.hidden = !isActive(st);
-    summary.replaceChildren(h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''} sur ${entries.length}, ${periodLabel(st)}`));
+    summary.replaceChildren(h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''} sur ${entries.length}, ${page.label.toLowerCase()}. Solde de fin (toutes les lignes) : `, h('b', { class: 'num' }, fcfa(solde))));
   }
+
+  const monthInput = h('input', { type: 'month', class: 'input', value: ym, 'aria-label': 'Mois affiché' });
+  monthInput.addEventListener('change', () => monthInput.value && goHref(`#/siege/${monthInput.value}`));
+  // Date proposée à la saisie : aujourd'hui s'il est dans la partie affichée, sinon son premier jour
+  const entryDate = today >= page.from && today <= page.to ? today : page.from;
+
+  // Inventaire : onglets avant / après et durée de l'inventaire qui les sépare
+  const invBar = parts.length > 1 ? h('div', { class: 'inv-parts' },
+    parts.map((pt) => h('a', { class: `inv-part ${pt.idx === page.idx ? 'on' : ''}`, href: pt.href },
+      h('b', {}, pt.short.replace(/^./, (c) => c.toUpperCase())), h('span', {}, `du ${ddmm(pt.from)} au ${ddmm(pt.to)}`))),
+    page.inv || parts[1]?.inv ? h('div', { class: 'inv-note' }, icon('flag'),
+      ...parts.filter((pt) => pt.inv).map((pt) => h('span', {}, `Inventaire du ${fdate(pt.inv.start)} au ${fdate(pt.inv.end)}`, pt.inv.note ? ` : ${pt.inv.note}` : '', '. '))) : null) : null;
 
   mount(main,
     h('div', { class: 'page-head' },
-      h('div', {}, h('h1', {}, 'Compte siège'), h('div', { class: 'sub' }, 'Factures, factures ciment, avoirs, retours et versements au siège. Tous les versements passent au cahier de jour comme versements à la banque.')),
-      h('div', { class: 'toolbar' },
-        write ? h('button', { class: 'btn', onclick: () => listsDialog(opts, reload) }, 'Gérer les listes') : null)),
-    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, facture ciment, avoir, retour ou versement au siège.'), entryForm(opts, reload)) : null,
+      h('div', {}, h('h1', {}, 'Compte siège'), h('div', { class: 'sub' }, `${page.label}${parts.length > 1 ? ` (du ${fdate(page.from)} au ${fdate(page.to)})` : ''}. Le solde précédent est repris automatiquement. Factures et factures ciment s’ajoutent ; avoirs, retours et versements se déduisent.`)),
+      h('div', { class: 'day-nav' },
+        iconBtn('chevL', `Précédent : ${prev.label}`, () => goHref(prevParts.length > 1 && page.idx === 1 ? `#/siege/${prevYm}/fin` : prev.href)),
+        monthInput,
+        iconBtn('chevR', `Suivant : ${next.label}`, () => goHref(next.href)),
+        ym !== thisMonth ? h('button', { class: 'btn btn-sm', onclick: () => goHref(`#/siege/${thisMonth}`) }, 'Ce mois-ci') : null,
+        write ? h('button', { class: 'btn btn-sm', onclick: () => inventoryDialog(inventories, ym, reload) }, 'Inventaire') : null,
+        write ? h('button', { class: 'btn btn-sm', onclick: () => listsDialog(opts, reload) }, 'Gérer les listes') : null)),
+    invBar,
+    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, facture ciment, avoir, retour ou versement au siège.'), entryForm(opts, (v) => (v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate)) : null,
     barSlot,
     h('div', { class: 'panel' },
       h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher dans le compte siège'), fb.el, summary),
       tableSlot,
       totalsEl),
-    write ? h('p', { class: 'xs muted' }, 'Pour surligner : cliquez une cellule, Ctrl+clic pour en ajouter, Maj+clic pour une plage, ou cliquez un en-tête pour toute la colonne.') : null);
+    h('p', { class: 'xs muted' }, `Pour additionner${write ? ' ou surligner' : ''} : cochez les cases au début des lignes (plusieurs à la fois, glissez sur les cases pour une suite, Maj+clic pour une plage, la case du haut pour tout). On peut aussi cliquer-glisser sur des cases du tableau ou cliquer un en-tête pour toute la colonne. La moyenne, le nombre et la somme s’affichent en bas de l’écran.`));
   draw();
 }
 
+// Inventaires : un inventaire coupe son mois en « avant » et « après »
+function inventoryDialog(inventories, ym, reload) {
+  const start = dateInput(`${ym}-${ym === localToday().slice(0, 7) ? localToday().slice(8) : '15'}`);
+  const end = dateInput(start.value);
+  start.addEventListener('change', () => { if (end.value < start.value) end.value = start.value; });
+  const note = h('input', { class: 'input', placeholder: 'Facultatif', 'aria-label': 'Remarque' });
+  const list = [...inventories].sort((x, y) => y.start.localeCompare(x.start));
+  modal({
+    title: 'Inventaire',
+    body: [
+      h('p', { class: 'small muted', style: { margin: 0 } }, 'Le mois de l’inventaire est coupé en deux comptes siège : « avant inventaire » jusqu’à la veille du premier jour, puis « après inventaire » à partir du premier jour d’inventaire. Le solde d’avant est reporté dans après.'),
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
+        h('label', { class: 'field' }, h('span', {}, 'Premier jour d’inventaire'), start),
+        h('label', { class: 'field' }, h('span', {}, 'Dernier jour d’inventaire'), end)),
+      h('label', { class: 'field' }, h('span', {}, 'Remarque'), note),
+      list.length ? h('div', { class: 'field' }, h('span', {}, 'Inventaires enregistrés'),
+        h('div', { style: { display: 'grid', gap: '6px' } }, list.map((i) => h('div', { class: 'inv-row' },
+          h('span', {}, `Du ${fdate(i.start)} au ${fdate(i.end)}`, i.note ? h('span', { class: 'muted' }, ` : ${i.note}`) : null),
+          iconBtn('trash', 'Supprimer cet inventaire', async () => {
+            if (await confirmDialog('Supprimer l’inventaire', `Supprimer l’inventaire du ${fdate(i.start)} au ${fdate(i.end)} ? Le mois redevient un seul compte siège ; aucune ligne n’est supprimée.`)
+              && await attempt(() => DEL(`/siege/inventaires/${i.id}`), 'Inventaire supprimé')) { document.querySelector('.modal-back')?.remove(); reload(); }
+          }))))) : null,
+    ],
+    actions: [{ label: 'Fermer' }, { label: 'Enregistrer l’inventaire', class: 'btn-primary', submit: true, onClick: async (close) => {
+      if (!start.value || !end.value) return toast('Choisissez les dates de l’inventaire', 'error');
+      if (end.value < start.value) return toast('Le dernier jour doit être après le premier', 'error');
+      if (await attempt(() => POST('/siege/inventaires', { start: start.value, end: end.value, note: note.value }), 'Inventaire enregistré')) {
+        close();
+        const href = `#/siege/${start.value.slice(0, 7)}/2`;
+        if (location.hash === href) reload(); else location.hash = href;
+      }
+    } }],
+  });
+}
+
+// Termes du calcul du solde (seuls les termes utiles sont montrés). ctx absent = liste filtrée, sans solde.
+function calcTerms(tot, ctx) {
+  const t = [];
+  if (ctx) t.push([null, `Solde fin ${ctx.prevLabel.toLowerCase()}`, ctx.report]);
+  t.push(['+', 'Factures', tot.facture, '']);
+  if (tot.ciment) t.push(['+', 'Factures ciment', tot.ciment, '']);
+  if (tot.avoir + tot.retour) t.push(['−', 'Avoirs et retours', tot.avoir + tot.retour, 'credit']);
+  t.push(['−', 'Versements reçus', tot.versement, 'credit']);
+  if (tot.impaye) t.push(['+', 'Versements impayés', tot.impaye, 'debt']);
+  if (tot.frais) t.push(['+', 'Frais d’impayés', tot.frais, 'debt']);
+  if (ctx) t.push(['=', `Solde fin ${ctx.label.toLowerCase()}`, ctx.solde]);
+  return t;
+}
+
 function totals(list) {
-  const tot = { facture: 0, ciment: 0, avoir: 0, retour: 0, versement: 0, cheque: 0 };
-  list.forEach((e) => { tot[e.nature] += e.amount; if (isCheque(e.payment_type)) tot.cheque += e.amount; });
-  tot.ecart = tot.facture + tot.ciment - tot.avoir - tot.retour - tot.versement;
+  const tot = { facture: 0, ciment: 0, avoir: 0, retour: 0, versement: 0, impaye: 0, frais: 0, cheque: 0 };
+  list.forEach((e) => { tot[kindOfEntry(e)] += e.amount; tot.frais += feeOf(e); if (isCheque(e.payment_type)) tot.cheque += e.amount; });
+  tot.ecart = tot.facture + tot.ciment + tot.impaye + tot.frais - tot.avoir - tot.retour - tot.versement;
   return tot;
 }
 
 // Impression / PDF des lignes affichées (le surlignage est conservé)
-function printSiege(list, st) {
+function printSiege(list, st, { page, prev, report, solde }) {
   const tot = totals(list);
-  const ecart = tot.ecart;
   const parts = [];
-  if (st.nature) parts.push(natureLabel[st.nature]);
+  if (st.nature) parts.push({ versement: 'Versements (tous)', paye: 'Versements payés', impaye: 'Versements impayés' }[st.nature] || natureLabel[st.nature]);
   if (st.ptype) parts.push(`Paiement : ${st.ptype}`);
   if (st.bank) parts.push(`Banque : ${st.bank}`);
-  const base = filtersText({ from: st.from, to: st.to, q: st.q });
-  const dateFile = (d) => d && fdate(d).replace(/\//g, '-');
+  const base = st.q ? filtersText({ q: st.q }) : '';
   const col = (r, c) => ({ bg: r.highlights?.[c] });
+  const sign = (v) => (v > 0 ? 'debt' : 'credit');
   return ({
-    title: 'Compte siège',
-    filename: fileName('Compte siege', dateFile(st.from), dateFile(st.to)),
-    filters: [base, ...parts].join('   ·   '),
+    title: `Compte siège : ${page.label}`,
+    filename: fileName('Compte siege', page.label),
+    filters: [`Du ${fdate(page.from)} au ${fdate(page.to)}`, base, ...parts].filter(Boolean).join('   ·   '),
     summary: [
       ['Lignes', String(list.length)],
-      ['Factures', fmt(tot.facture)],
-      ['Factures ciment', fmt(tot.ciment)],
-      ['Avoirs et retours', fmt(tot.avoir + tot.retour), 'credit'],
-      ['Versements', fmt(tot.versement), 'credit'],
+      ...calcTerms(tot, { report, solde, prevLabel: prev.label, label: page.label })
+        .map(([op, label, v, cls]) => [`${op ? `${op} ` : ''}${label}`, fmt(v), cls ?? sign(v)]),
       ['Dont chèques', fmt(tot.cheque)],
-      ['Écart', fmt(ecart), ecart > 0 ? 'debt' : 'credit'],
     ],
     sections: [{
       columns: COLS.map(([c, label]) => ({ label, align: c === 'amount' ? 'r' : '' })),
-      rows: list.map((r) => [
+      rows: [[
+        { text: fdate(page.from) }, { text: '' }, { text: '' },
+        { text: 'Solde reporté' }, { text: `Solde fin ${prev.label.toLowerCase()}` },
+        { text: fmt(report), cls: report > 0 ? '' : 'credit' },
+      ], ...list.flatMap((r) => [[
         { text: fdate(r.date), ...col(r, 'date') },
         { text: r.payment_type, ...col(r, 'payment_type') },
         { text: r.bank || '', ...col(r, 'bank') },
-        { text: natureLabel[r.nature] + (moved(r) ? ` (${moved(r).toLowerCase()} au cahier le ${fdate(r.cahier_date)})` : ''), ...col(r, 'nature') },
-        { text: r.designation, ...col(r, 'designation') },
-        { text: fmt(r.amount), cls: isDebit(r.nature) ? '' : 'credit', ...col(r, 'amount') },
-      ]),
-      foot: list.length ? [['', '', '', '', 'Factures et factures ciment', fmt(tot.facture + tot.ciment)],
-        ['', '', '', '', 'Avoirs, retours et versements', { text: fmt(tot.avoir + tot.retour + tot.versement), cls: 'credit' }]] : [],
+        { text: (natureLabel[r.nature] || r.nature) + (moved(r) ? ` (${moved(r).toLowerCase()} au cahier le ${fdate(r.cahier_date)})` : ''), ...col(r, 'nature') },
+        { text: [r.unpaid && r.client && norm(r.designation) === norm(r.client) ? '' : r.designation, r.unpaid ? (r.client_id ? `Client : ${r.client || 'supprimé'}` : 'Pas de page client') : '',
+          r.orig_date ? `impayé du versement du ${fdate(r.orig_date)}` : ''].filter(Boolean).join(' · '), ...col(r, 'designation') },
+        { text: fmt(shownAmount(r)), cls: r.unpaid ? 'debt' : adds(r) ? '' : 'credit', ...col(r, 'amount') },
+      ], ...(feeOf(r) ? [[{ text: fdate(r.date) }, { text: r.payment_type }, { text: r.bank || '' }, { text: 'Frais d’impayé' },
+        { text: `Frais du versement impayé${r.designation ? ` ${r.designation}` : ''}` }, { text: fmt(-feeOf(r)), cls: 'debt' }]] : [])])],
+      foot: calcTerms(tot, { report, solde, prevLabel: prev.label, label: page.label })
+        .map(([op, label, v, cls]) => ['', '', '', '', `${op ? `${op} ` : ''}${label}`, { text: fmt(v), cls: cls ?? '' }]),
     }],
   });
 }
@@ -167,7 +300,17 @@ function siegeFields(opts, init = {}) {
   const bank = selectWithOther(banks, init.bank || last.bank || banks[0], 'Banque');
   const bankField = h('label', { class: 'field' }, h('span', {}, 'Banque'), bank);
   const nature = segmented(NATURES.map(([k, l]) => [k, l]), init.nature || last.nature || 'versement', () => syncDesig(true));
-  const designation = h('input', { class: 'input', placeholder: 'Référence, n° de chèque…', 'aria-label': 'Désignation' });
+  const designation = h('input', { class: 'input', placeholder: 'Nom du client ou de la personne, n° de chèque…', 'aria-label': 'Désignation', autocomplete: 'off' });
+  // Versement : en tapant, les clients et les personnes déjà saisies sont proposés. Un nom nouveau est accepté
+  // et apparaît dans la liste dès qu'il a été enregistré une fois.
+  const listId = `siege-names-${++namesSeq}`;
+  const seen = new Set();
+  const nameOpts = [];
+  const addName = (name, hint) => { const k = norm(name); if (!name || seen.has(k)) return; seen.add(k); nameOpts.push(h('option', { value: name }, hint)); };
+  (opts.clients || []).forEach((c) => addName(c.name, 'Client'));
+  (opts.names || []).filter((n) => !/\d{4,}/.test(n)).forEach((n) => addName(n, 'Déjà saisi'));
+  designation.setAttribute('list', listId);
+  const namesList = h('datalist', { id: listId }, nameOpts);
   // Factures, avoirs, retours : préfixe (26SMF…) modifiable ou à effacer, suivi du numéro
   const prefix = h('input', { class: 'addon prefix-input', 'aria-label': 'Préfixe', title: 'Préfixe : modifiable ou à effacer', autocomplete: 'off', spellcheck: 'false' });
   const number = h('input', { class: 'input', placeholder: 'Numéro', 'aria-label': 'Numéro' });
@@ -175,10 +318,59 @@ function siegeFields(opts, init = {}) {
   const desigLabel = h('span', {});
   const desigField = h('div', { class: 'field siege-desig' }, desigLabel, designation);
   const hasNum = () => nature.get() !== 'versement';
+  // Versement impayé : bouton sous « Versement », puis le client à qui il appartient
+  let unpaid = Boolean(init.unpaid);
+  const unpaidBtn = h('button', { type: 'button', class: 'btn btn-sm unpaid-toggle', 'aria-pressed': 'false', title: 'Versement impayé : s’ajoute au solde et à la dette du client' },
+    icon('flag'), 'Impayé');
+  unpaidBtn.addEventListener('click', () => {
+    unpaid = !unpaid;
+    // Jamais en espèces : on passe au premier paiement bancaire (chèque…)
+    if (unpaid && isCash(ptype.value())) { ptype.set(types.find((t) => !isCash(t)) || 'Chèque'); syncBank(); }
+    syncDesig(false);
+    if (unpaid) origSel.focus();
+  });
+  const feeInput = amountInput({ value: fmt(init.unpaid ? init.fee || 0 : Number(state.settings?.frais_impaye ?? 6600)), 'aria-label': 'Frais d’impayé', title: 'Frais d’impayé (Paramètres), modifiable' });
+  const feeField = h('label', { class: 'unpaid-fee' }, h('span', { class: 'xs muted' }, 'Frais'), feeInput);
+  const clientSel = h('select', { class: 'select input', 'aria-label': 'Client du versement impayé' },
+    h('option', { value: '' }, 'Pas de page client'),
+    (opts.clients || []).map((c) => h('option', { value: c.id, selected: Number(init.client_id) === c.id }, `${c.name} (${c.city})`)));
+  // Versement d'origine : le choisir reprend son montant (et le client si la désignation est son nom)
+  const versements = (opts.versements || []).filter((v) => v.id !== init.id);
+  const origSel = h('select', { class: 'select input', 'aria-label': 'Versement d’origine' },
+    h('option', { value: '' }, 'Versement d’origine…'),
+    versements.map((v) => h('option', { value: v.id, selected: Number(init.orig_id) === v.id },
+      `${fdate(v.date)} · ${v.designation || v.payment_type} · ${fmt(v.amount)} F`)));
+  origSel.addEventListener('change', () => {
+    const v = versements.find((x) => x.id === Number(origSel.value));
+    if (!v) return;
+    amount.value = fmt(v.amount);
+    amount.dispatchEvent(new Event('input', { bubbles: true }));
+    // Même paiement bancaire que le versement d'origine
+    ptype.set(v.payment_type); if (v.bank) bank.set(v.bank); syncBank();
+    if (!designation.value.trim()) designation.value = v.designation || '';
+    // Le client du versement d'origine, s'il a une page client ; sinon « Pas de page client »
+    clientSel.value = String(clientFor(v.designation)?.id || '');
+    syncClientHint();
+  });
+  const clientFor = (name) => (opts.clients || []).find((x) => norm(x.name) === norm(name));
+  // Taper le nom d'un client dans la désignation le choisit aussi, si aucun client n'est encore choisi
+  designation.addEventListener('change', () => { if (isUnpaid() && !clientSel.value) { const c = clientFor(designation.value); if (c) clientSel.value = String(c.id); syncClientHint(); } });
+  const syncClientHint = () => clientSel.classList.toggle('no-page', !clientSel.value);
+  clientSel.addEventListener('change', syncClientHint);
+  syncClientHint();
+  const unpaidPick = h('div', { class: 'unpaid-pick' }, clientSel);
+  const natureField = h('div', { class: 'field siege-nature' }, h('span', {}, 'Nature'), nature, unpaidBtn);
+  const isUnpaid = () => !hasNum() && unpaid;
   function syncDesig(reset) {
     if (reset) prefix.value = sitePrefix(nature.get(), date.value);
-    desigLabel.textContent = { facture: 'N° de facture', ciment: 'N° de facture ciment', avoir: 'N° d’avoir', retour: 'N° de retour' }[nature.get()] || 'Désignation';
-    desigField.replaceChildren(desigLabel, hasNum() ? numberGroup : designation);
+    unpaidBtn.hidden = hasNum();
+    unpaidBtn.classList.toggle('on', isUnpaid());
+    unpaidBtn.setAttribute('aria-pressed', String(isUnpaid()));
+    desigLabel.textContent = isUnpaid() ? 'Versement d’origine, page client et désignation de l’impayé'
+      : { facture: 'N° de facture', ciment: 'N° de facture ciment', avoir: 'N° d’avoir', retour: 'N° de retour' }[nature.get()] || 'Désignation';
+    if (isUnpaid()) unpaidPick.replaceChildren(origSel, clientSel, designation, feeField, namesList);
+    desigField.replaceChildren(desigLabel, ...(hasNum() ? [numberGroup] : isUnpaid() ? [unpaidPick] : [designation, namesList]));
+    desigField.classList.toggle('is-unpaid', isUnpaid());
   }
   // Changer la date change l'année du préfixe (26 → 27), sauf si on l'a écrit soi-même
   date.addEventListener('change', () => { if (hasNum() && /^\d{2}/.test(prefix.value) && prefix.value.slice(2) === natureCode[nature.get()]) prefix.value = sitePrefix(nature.get(), date.value); });
@@ -199,7 +391,7 @@ function siegeFields(opts, init = {}) {
   ptype.set(init.payment_type || last.payment_type || types[0]);
   syncBank();
   return {
-    date, ptype, bank, bankField, nature, designation, amount, desigField, number,
+    date, ptype, bank, bankField, nature, natureField, designation, amount, desigField, number,
     values() {
       const n = parseAmount(amount.value);
       if (!n || n < 0) throw new Error('Saisissez un montant');
@@ -209,19 +401,22 @@ function siegeFields(opts, init = {}) {
       if (isCheque(pt) && !bk) throw new Error('Saisissez la banque du chèque');
       const des = hasNum() ? (number.value.trim() ? prefix.value.trim() + number.value.trim() : '') : designation.value.trim();
       if (hasNum() && !des) throw new Error('Saisissez le numéro');
-      return { date: date.value, payment_type: pt, bank: bk, nature: nature.get(), designation: des, amount: n };
+      if (isUnpaid() && isCash(pt)) throw new Error('Un versement impayé est toujours bancaire : choisissez chèque ou un autre paiement bancaire');
+      return { date: date.value, payment_type: pt, bank: bk, nature: nature.get(), designation: des, amount: n,
+        unpaid: isUnpaid(), client_id: isUnpaid() ? Number(clientSel.value) : null, orig_id: isUnpaid() && origSel.value ? Number(origSel.value) : null,
+        fee: isUnpaid() ? parseAmount(feeInput.value || '0') || 0 : 0 };
     },
     reset() { number.value = ''; amount.value = ''; },
   };
 }
 
-function entryForm(opts, reload) {
-  const f = siegeFields(opts);
+function entryForm(opts, afterAdd, date) {
+  const f = siegeFields(opts, { date });
   const form = h('form', { class: 'entry siege-entry', 'aria-label': 'Nouvelle ligne du compte siège' },
     h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
     h('div', { class: 'field' }, h('span', {}, 'Type de paiement'), f.ptype),
     f.bankField,
-    h('div', { class: 'field' }, h('span', {}, 'Nature'), f.nature),
+    f.natureField,
     f.desigField,
     h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount),
     h('button', { class: 'btn btn-accent', type: 'submit', style: { alignSelf: 'end' } }, icon('plus'), 'Ajouter'));
@@ -230,7 +425,7 @@ function entryForm(opts, reload) {
     let v; try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
     if (await attempt(() => POST('/siege', v), 'Ligne ajoutée au compte siège')) {
       localStorage.setItem('siegeLast', JSON.stringify({ payment_type: v.payment_type, bank: v.bank, nature: v.nature }));
-      await reload();
+      await afterAdd(v);
       document.querySelector('.siege-entry input[aria-label="Montant"]')?.focus();
     }
   });
@@ -238,49 +433,123 @@ function entryForm(opts, reload) {
 }
 
 // ---------- Tableau avec sélection de cellules ----------
-function buildSheet(entries, write, reload) {
+function buildSheet(entries, write, reload, { page, prev, report }) {
   const sel = new Set();
   let anchor = null;
   const cells = new Map();
-  const key = (id, col) => `${id}:${col}`;
+  const key = (rid, col) => `${rid}:${col}`;
+  // Lignes du tableau : chaque opération (e…) et, sous un impayé, sa ligne de frais (f…)
+  const vrows = entries.flatMap((e) => [{ rid: `e${e.id}`, amount: shownAmount(e) },
+    ...(feeOf(e) ? [{ rid: `f${e.id}`, amount: -feeOf(e), fee: true }] : [])]);
   const colIdx = Object.fromEntries(COLS.map(([c], i) => [c, i]));
-  const rowIdx = Object.fromEntries(entries.map((e, i) => [e.id, i]));
+  const rowIdx = Object.fromEntries(vrows.map((v, i) => [v.rid, i]));
+  const rowKeys = (rid) => COLS.map(([c]) => key(rid, c));
+  const rowOn = (rid) => rowKeys(rid).every((k) => sel.has(k));
+  const checks = new Map();
+  const trs = new Map();
+  const allCheck = h('input', { type: 'checkbox', tabindex: -1, 'aria-hidden': 'true' });
 
-  const bar = h('div', { class: 'hl-bar', hidden: true },
-    h('span', { class: 'sel-count' }), h('span', { style: { opacity: .6 } }, 'Surligner :'),
-    COLORS.map(([c, name]) => h('button', { type: 'button', class: 'swatch', style: { background: c }, title: name, 'aria-label': `Surligner en ${name.toLowerCase()}`, onclick: () => apply(c) })),
-    h('button', { type: 'button', class: 'btn btn-sm', onclick: () => apply(null) }, 'Retirer le surlignage'),
+  // Comme dans Excel : les lignes sélectionnées sont additionnées (moyenne, nombre, somme)
+  const byRid = Object.fromEntries(vrows.map((v) => [v.rid, v]));
+  const stats = h('span', { class: 'sel-stats' });
+  const bar = h('div', { class: 'hl-bar sel-bar', hidden: true },
+    stats,
+    write ? [h('span', { class: 'sel-sep', 'aria-hidden': 'true' }), h('span', { style: { opacity: .6 } }, 'Surligner :'),
+      COLORS.map(([c, name]) => h('button', { type: 'button', class: 'swatch', style: { background: c }, title: name, 'aria-label': `Surligner en ${name.toLowerCase()}`, onclick: () => apply(c) })),
+      h('button', { type: 'button', class: 'btn btn-sm', onclick: () => apply(null) }, 'Retirer le surlignage')] : null,
     h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => clear() }, 'Annuler la sélection'));
 
   function refresh() {
     cells.forEach((td, k) => td.classList.toggle('sel', sel.has(k)));
+    checks.forEach((cb, rid) => { const on = rowOn(rid); cb.checked = on; trs.get(rid)?.classList.toggle('row-sel', on); });
+    allCheck.checked = vrows.length > 0 && vrows.every((v) => rowOn(v.rid));
+    allCheck.indeterminate = sel.size > 0 && !allCheck.checked;
     bar.hidden = sel.size === 0;
-    bar.querySelector('.sel-count').textContent = `${sel.size} cellule${sel.size > 1 ? 's' : ''}`;
+    const ids = [...new Set([...sel].map((k) => k.split(':')[0]))];
+    const sum = ids.reduce((a, rid) => a + byRid[rid].amount, 0);
+    const stat = (label, value) => h('span', { class: 'sel-stat' }, h('span', {}, label), h('b', { class: 'num' }, value));
+    stats.replaceChildren(
+      stat('Moyenne', ids.length ? fcfa(Math.round(sum / ids.length)) : '–'),
+      stat('Nombre', `${ids.length} ligne${ids.length > 1 ? 's' : ''}`),
+      stat('Somme', fcfa(sum)));
   }
   function clear() { sel.clear(); anchor = null; refresh(); }
   async function apply(color) {
-    const list = [...sel].map((k) => { const [id, col] = k.split(':'); return { id: Number(id), col }; });
+    // Les lignes de frais suivent leur impayé : elles ne se surlignent pas
+    const list = [...sel].filter((k) => k.startsWith('e')).map((k) => { const [rid, col] = k.split(':'); return { id: Number(rid.slice(1)), col }; });
+    if (!list.length) return toast('Les lignes de frais ne se surlignent pas', 'error');
     if (await attempt(() => POST('/siege/highlight', { cells: list, color }), color ? 'Surlignage appliqué' : 'Surlignage retiré')) reload();
   }
-  function clickCell(e, id, col) {
-    if (!write) return;
-    const k = key(id, col);
+  // Sélection : clic, Ctrl+clic, Maj+clic, ou cliquer-glisser sur plusieurs lignes
+  const rect = (from, id, col) => {
+    const [r1, r2] = [rowIdx[from.id], rowIdx[id]].sort((x, y) => x - y);
+    const [c1, c2] = [colIdx[from.col], colIdx[col]].sort((x, y) => x - y);
+    const out = [];
+    for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) out.push(key(vrows[r].rid, COLS[c][0]));
+    return out;
+  };
+  let drag = null;
+  // Case au début de la ligne : sélectionne la ligne entière ; on peut en cocher plusieurs,
+  // glisser sur les cases pour en prendre une suite, ou Maj+clic pour toute une plage
+  let rowDrag = null;
+  const firstCol = COLS[0][0];
+  const lastCol = COLS[COLS.length - 1][0];
+  function downRow(e, rid) {
+    if (e.button !== 0) return;
+    e.preventDefault();
     if (e.shiftKey && anchor) {
-      const [r1, r2] = [rowIdx[anchor.id], rowIdx[id]].sort((a, b) => a - b);
-      const [c1, c2] = [colIdx[anchor.col], colIdx[col]].sort((a, b) => a - b);
-      if (!e.ctrlKey && !e.metaKey) sel.clear();
-      for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) sel.add(key(entries[r].id, COLS[c][0]));
-    } else if (e.ctrlKey || e.metaKey) {
-      sel.has(k) ? sel.delete(k) : sel.add(k); anchor = { id, col };
+      rect({ id: anchor.id, col: firstCol }, rid, lastCol).forEach((x) => sel.add(x));
     } else {
-      const only = sel.size === 1 && sel.has(k);
-      sel.clear(); if (!only) sel.add(k); anchor = { id, col };
+      const on = rowOn(rid);
+      rowKeys(rid).forEach((k) => (on ? sel.delete(k) : sel.add(k)));
+      rowDrag = { add: !on };
+      anchor = { id: rid, col: firstCol };
     }
     refresh();
   }
+  function overRow(rid) {
+    if (!rowDrag) return;
+    rowKeys(rid).forEach((k) => (rowDrag.add ? sel.add(k) : sel.delete(k)));
+    refresh();
+  }
+  function toggleAll(e) {
+    e.preventDefault();
+    const on = allCheck.checked;
+    sel.clear();
+    if (!on) vrows.forEach((v) => rowKeys(v.rid).forEach((k) => sel.add(k)));
+    refresh();
+  }
+  function downCell(e, id, col) {
+    if (e.button !== 0 || e.target.closest('a')) return;
+    e.preventDefault();
+    const k = key(id, col);
+    if (e.shiftKey && anchor) {
+      if (!e.ctrlKey && !e.metaKey) sel.clear();
+      rect(anchor, id, col).forEach((x) => sel.add(x));
+    } else if (e.ctrlKey || e.metaKey) {
+      sel.has(k) ? sel.delete(k) : sel.add(k); anchor = { id, col };
+      drag = { base: new Set(sel) };
+    } else {
+      const only = sel.size === 1 && sel.has(k);
+      sel.clear(); if (!only) sel.add(k); anchor = { id, col };
+      drag = { base: new Set(sel) };
+    }
+    refresh();
+  }
+  function overCell(id, col) {
+    if (!drag || !anchor || (anchor.id === id && anchor.col === col && !drag.moved)) return;
+    drag.moved = true;
+    sel.clear();
+    drag.base.forEach((x) => sel.add(x));
+    rect(anchor, id, col).forEach((x) => sel.add(x));
+    refresh();
+  }
+  document.addEventListener('mouseup', function up() {
+    if (!document.body.contains(bar)) return document.removeEventListener('mouseup', up);
+    drag = null; rowDrag = null;
+  });
   function clickHeader(e, col) {
-    if (!write) return;
-    const all = entries.map((r) => key(r.id, col));
+    const all = vrows.map((v) => key(v.rid, col));
     if (!(e.ctrlKey || e.metaKey)) sel.clear();
     const allOn = all.every((k) => sel.has(k)) && (e.ctrlKey || e.metaKey);
     all.forEach((k) => (allOn ? sel.delete(k) : sel.add(k)));
@@ -294,39 +563,74 @@ function buildSheet(entries, write, reload) {
   const display = (r, c) => {
     if (c === 'date') return fdate(r.date);
     if (c === 'nature') {
-      const tag = h('span', { class: `tag ${r.nature}` }, natureLabel[r.nature] || r.nature);
+      // Un versement impayé s'affiche comme un versement ordinaire ; seul son montant est négatif
+      const tag = h('span', { class: `tag ${r.nature}`, title: r.unpaid ? 'Versement impayé : versement négatif, s’ajoute au solde' : null }, natureLabel[r.nature] || r.nature);
       const m = moved(r);
       if (!m) return tag;
       const link = h('a', { class: 'tag moved-tag', href: `#/cahier/${r.cahier_date}`, title: `Compté dans le cahier de jour le ${fdate(r.cahier_date)}. La date du compte siège ne change pas.` }, `${m} au ${fdate(r.cahier_date)}`);
       link.addEventListener('click', (e) => e.stopPropagation());
       return h('span', { class: 'nature-cell' }, tag, link);
     }
-    if (c === 'amount') return fmt(r.amount);
+    if (c === 'amount') return fmt(shownAmount(r));
+    if (c === 'designation' && r.unpaid) {
+      const who = r.client_id ? h('a', { class: 'who', href: `#/clients/${r.client_id}`, title: 'Ouvrir la page du client' }, r.client || 'Client supprimé')
+        : h('span', { class: 'muted' }, 'pas de page client');
+      who?.addEventListener('mousedown', (e) => e.stopPropagation());
+      const same = r.client_id && r.client && norm(r.designation) === norm(r.client);
+      return h('span', {}, r.designation && !same ? `${r.designation} · ` : '', who,
+        r.orig_date ? h('span', { class: 'muted' }, ` · impayé du versement du ${fdate(r.orig_date)}`) : null);
+    }
     return r[c] || '';
   };
 
+  const checkCell = (rid) => {
+    const cb = h('input', { type: 'checkbox', tabindex: -1, 'aria-hidden': 'true' });
+    checks.set(rid, cb);
+    return h('td', { class: 'row-check-cell', title: 'Sélectionner la ligne entière', onmousedown: (e) => downRow(e, rid), onmouseenter: () => overRow(rid) }, cb);
+  };
+  const cellEvents = (rid, c) => ({ onmousedown: (e) => downCell(e, rid, c), onmouseenter: () => overCell(rid, c) });
+  const track = (rid, c, td) => { cells.set(key(rid, c), td); return td; };
+  const rowEl = (rid, attrs, ...kids) => { const tr = h('tr', attrs, checkCell(rid), ...kids); trs.set(rid, tr); return tr; };
+
   const table = h('table', { class: 'grid sheet' },
     h('thead', {}, h('tr', {},
-      COLS.map(([c, label]) => h('th', { class: `${write ? 'col-select' : ''} ${c === 'amount' ? 'r' : ''}`, title: write ? 'Sélectionner la colonne' : null, onclick: (e) => clickHeader(e, c) }, label)),
+      h('th', { class: 'row-check-cell', title: 'Tout sélectionner', onmousedown: toggleAll }, allCheck),
+      COLS.map(([c, label]) => h('th', { class: `col-select ${c === 'amount' ? 'r' : ''}`, title: 'Sélectionner la colonne', onclick: (e) => clickHeader(e, c) }, label)),
       write ? h('th', { style: { width: '80px' } }, h('span', { class: 'sr-only' }, 'Actions')) : null)),
-    h('tbody', {}, entries.length ? entries.map((r) => h('tr', {},
+    h('tbody', {},
+      // Toujours en tête : le solde du mois d'avant, repris tel quel (positif ou négatif)
+      h('tr', { class: 'report-row' }, h('td'),
+        h('td', { class: 'amount' }, fdate(page.from)), h('td'), h('td'),
+        h('td', {}, h('span', { class: 'tag report' }, 'Solde reporté')),
+        h('td', { class: 'desig' }, h('a', { href: prev.href }, `Solde fin ${prev.label.toLowerCase()}`)),
+        h('td', { class: `r amount strong ${report > 0 ? '' : 'credit'}` }, fmt(report)),
+        write ? h('td') : null),
+      entries.length ? entries.flatMap((r) => [rowEl(`e${r.id}`, {},
       COLS.map(([c]) => {
         const td = h('td', {
-          class: `${c === 'amount' ? 'r amount strong' : ''} ${c === 'date' ? 'amount' : ''} ${c === 'designation' ? 'desig' : ''} ${c === 'amount' && !isDebit(r.nature) ? 'credit' : ''}`,
+          class: `${c === 'amount' ? 'r amount strong' : ''} ${c === 'date' ? 'amount' : ''} ${c === 'designation' ? 'desig' : ''} ${c === 'amount' && !adds(r) ? 'credit' : ''} ${c === 'amount' && r.unpaid ? 'debt' : ''}`,
           title: ['designation', 'payment_type', 'bank'].includes(c) && r[c] ? r[c] : null,
           style: r.highlights[c] ? { background: r.highlights[c] } : null,
-          onclick: (e) => clickCell(e, r.id, c),
+          ...cellEvents(`e${r.id}`, c),
         }, display(r, c));
-        cells.set(key(r.id, c), td);
-        return td;
+        return track(`e${r.id}`, c, td);
       }),
       write ? h('td', {}, h('div', { class: 'row-actions' },
         iconBtn('edit', 'Modifier', () => editEntry(r, reload)),
         iconBtn('trash', 'Supprimer', async () => {
-          if (await confirmDialog('Supprimer la ligne', `Supprimer ${natureLabel[r.nature].toLowerCase()} de ${fcfa(r.amount)} du ${fdate(r.date)} ?`))
+          if (await confirmDialog('Supprimer la ligne', `Supprimer ${entryLabel(r).toLowerCase()} de ${fcfa(r.amount)} du ${fdate(r.date)} ?${r.unpaid ? ` Ses frais${r.client_id ? ' et ses lignes sur la page du client' : ''} seront supprimés aussi.` : ''}`))
             await attempt(() => DEL(`/siege/${r.id}`), 'Ligne supprimée') && reload();
-        }))) : null))
-      : h('tr', {}, h('td', { colspan: 7 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne ne correspond'), write ? 'Saisissez la première ligne ci-dessus.' : '')))));
+        }))) : null),
+      // Frais d'impayé : ligne automatique, se modifie avec le versement impayé
+      feeOf(r) ? rowEl(`f${r.id}`, { class: 'fee-row', title: 'Frais ajoutés automatiquement au versement impayé : modifiez-les avec le versement impayé' },
+        ...[
+          ['date', 'amount', fdate(r.date)], ['payment_type', '', r.payment_type], ['bank', '', r.bank || ''],
+          ['nature', '', h('span', { class: 'tag impaye' }, 'Frais d’impayé')],
+          ['designation', 'desig', `Frais du versement impayé${r.designation ? ` ${r.designation}` : ''}`],
+          ['amount', 'r amount strong debt', fmt(-feeOf(r))],
+        ].map(([c, cls, content]) => track(`f${r.id}`, c, h('td', { class: cls, ...cellEvents(`f${r.id}`, c) }, content))),
+        write ? h('td') : null) : null])
+      : h('tr', {}, h('td', { colspan: 8 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne pour cette période'), write ? 'Saisissez la première ligne ci-dessus.' : '')))));
   return { table, bar };
 }
 
@@ -338,7 +642,7 @@ async function editEntry(r, reload) {
     body: [
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
         h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
-        h('div', { class: 'field' }, h('span', {}, 'Nature'), f.nature),
+        f.natureField,
         h('div', { class: 'field' }, h('span', {}, 'Type de paiement'), f.ptype), f.bankField,
         f.desigField,
         h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
