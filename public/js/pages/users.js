@@ -37,7 +37,7 @@ export async function renderUsers(main) {
               await attempt(() => DEL(`/users/${u.id}`), 'Compte supprimé') && reload();
           } },
         ]))) : null),
-      noteCell('user', u.id, rnotes, true, u.name));
+      noteCell('user', u.id, rnotes, editable || Boolean(state.me.is_owner), u.name));
   };
 
   mount(main, 

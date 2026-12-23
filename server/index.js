@@ -627,24 +627,48 @@ api.get('/cahier-mois/:ym', A.can('cahier', 'read'), wrap((req, res) => {
 }));
 
 // ---------- Notes de fin de ligne (une note libre par ligne de tableau) ----------
-// Chaque sorte de ligne se lit et s'écrit avec les droits d'une des pages où elle apparaît
+// Chaque sorte de ligne a sa page d'origine (premier module), qui donne accès à toutes ses notes.
+// Via le cahier seulement, on n'atteint que les lignes que le cahier montre.
 const NOTE_KINDS = {
   client: ['clients'], tx: ['clients', 'cahier'], siege: ['siege', 'cahier'],
   depense: ['cahier'], salaire: ['cahier'], factures: ['cahier'], user: ['users'],
 };
-const noteAllowed = (req, kind, level) => (NOTE_KINDS[kind] || []).some((m) => A.allows(req, m, level));
+const CAHIER_ROWS = {
+  tx: "SELECT CAST(id AS TEXT) FROM transactions WHERE type='versement'",
+  siege: "SELECT 'e' || id FROM siege_entries WHERE nature='versement' AND unpaid=0",
+};
+// 'all' : toutes les notes de cette sorte ; 'cahier' : seulement les lignes du cahier ; null : refusé
+const noteScope = (req, kind, level) => {
+  const mods = NOTE_KINDS[kind];
+  if (!mods) return null;
+  if (A.allows(req, mods[0], level)) return 'all';
+  return mods.slice(1).some((m) => A.allows(req, m, level)) ? 'cahier' : null;
+};
+const noRight = (res) => res.status(403).json({ error: "Vous n'avez pas les droits pour cette action" });
 api.get('/row-notes/:kind', wrap((req, res) => {
   const { kind } = req.params;
-  if (!noteAllowed(req, kind, 'read')) return res.status(403).json({ error: "Vous n'avez pas les droits pour cette action" });
+  const scope = noteScope(req, kind, 'read');
+  if (!scope) return noRight(res);
+  const rows = scope === 'cahier'
+    ? db.prepare(`SELECT ref, note FROM row_notes WHERE kind=? AND ref IN (${CAHIER_ROWS[kind]})`).all(kind)
+    : db.prepare('SELECT ref, note FROM row_notes WHERE kind=?').all(kind);
   const notes = {};
-  for (const r of db.prepare('SELECT ref, note FROM row_notes WHERE kind=?').all(kind)) notes[r.ref] = r.note;
+  for (const r of rows) notes[r.ref] = r.note;
   res.json({ notes });
 }));
 api.put('/row-notes/:kind/:ref', wrap((req, res) => {
   const { kind } = req.params;
   const ref = str(req.params.ref, 40);
-  if (!noteAllowed(req, kind, 'write')) return res.status(403).json({ error: "Vous n'avez pas les droits pour cette action" });
+  const scope = noteScope(req, kind, 'write');
+  if (!scope) return noRight(res);
   if (!ref) return res.status(400).json({ error: 'Ligne inconnue' });
+  if (scope === 'cahier' && !db.prepare(`SELECT 1 WHERE ? IN (${CAHIER_ROWS[kind]})`).get(ref)) return noRight(res);
+  if (kind === 'user') {
+    // Mêmes règles que pour modifier le compte ; le gérant peut annoter tous les comptes
+    const target = db.prepare('SELECT * FROM users WHERE id=?').get(ref);
+    if (!target) return res.status(404).json({ error: 'Compte introuvable' });
+    if (!req.user.is_owner && !canManage(req, target)) return noRight(res);
+  }
   const note = str(req.body.note, 1000);
   if (note) db.prepare(`INSERT INTO row_notes(kind,ref,note,updated_by) VALUES (?,?,?,?)
     ON CONFLICT(kind,ref) DO UPDATE SET note=excluded.note, updated_by=excluded.updated_by, updated_at=datetime('now','localtime')`).run(kind, ref, note, req.user.id);
