@@ -8,6 +8,7 @@ import { renderUsers } from './pages/users.js';
 import { renderSettings } from './pages/settings.js';
 import { renderCalendrier } from './pages/calendrier.js';
 import { diskButton } from './disk.js';
+import './select-search.js'; // listes déroulantes avec recherche, partout
 
 const root = $('#app');
 
