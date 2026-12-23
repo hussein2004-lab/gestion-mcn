@@ -626,6 +626,32 @@ api.get('/cahier-mois/:ym', A.can('cahier', 'read'), wrap((req, res) => {
   res.json({ month: ym, totals, categories, fond_debut, fond_fin: fond, days });
 }));
 
+// ---------- Notes de fin de ligne (une note libre par ligne de tableau) ----------
+// Chaque sorte de ligne se lit et s'écrit avec les droits d'une des pages où elle apparaît
+const NOTE_KINDS = {
+  client: ['clients'], tx: ['clients', 'cahier'], siege: ['siege', 'cahier'],
+  depense: ['cahier'], salaire: ['cahier'], factures: ['cahier'], user: ['users'],
+};
+const noteAllowed = (req, kind, level) => (NOTE_KINDS[kind] || []).some((m) => A.allows(req, m, level));
+api.get('/row-notes/:kind', wrap((req, res) => {
+  const { kind } = req.params;
+  if (!noteAllowed(req, kind, 'read')) return res.status(403).json({ error: "Vous n'avez pas les droits pour cette action" });
+  const notes = {};
+  for (const r of db.prepare('SELECT ref, note FROM row_notes WHERE kind=?').all(kind)) notes[r.ref] = r.note;
+  res.json({ notes });
+}));
+api.put('/row-notes/:kind/:ref', wrap((req, res) => {
+  const { kind } = req.params;
+  const ref = str(req.params.ref, 40);
+  if (!noteAllowed(req, kind, 'write')) return res.status(403).json({ error: "Vous n'avez pas les droits pour cette action" });
+  if (!ref) return res.status(400).json({ error: 'Ligne inconnue' });
+  const note = str(req.body.note, 1000);
+  if (note) db.prepare(`INSERT INTO row_notes(kind,ref,note,updated_by) VALUES (?,?,?,?)
+    ON CONFLICT(kind,ref) DO UPDATE SET note=excluded.note, updated_by=excluded.updated_by, updated_at=datetime('now','localtime')`).run(kind, ref, note, req.user.id);
+  else db.prepare('DELETE FROM row_notes WHERE kind=? AND ref=?').run(kind, ref);
+  res.json({ note });
+}));
+
 // Toutes les lignes du cahier sur une période (pour la recherche et les filtres)
 api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
   const from = isDate(req.query.from) ? req.query.from : '0000-01-01';

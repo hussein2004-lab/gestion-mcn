@@ -1,4 +1,4 @@
-import { mount, h, GET, POST, PATCH, DEL, fdate, icon, iconBtn, attempt, modal, confirmDialog, popMenu, segmented, state, toast, localToday } from '../core.js';
+import { mount, h, GET, POST, PATCH, DEL, fdate, icon, iconBtn, attempt, modal, confirmDialog, popMenu, segmented, state, toast, localToday, rowNotes, noteHead, noteCell } from '../core.js';
 import { reportButtons } from '../filters.js';
 import { fileName } from '../print.js';
 
@@ -7,7 +7,7 @@ const LEVELS = [['none', 'Aucun'], ['read', 'Lecture'], ['write', 'Écriture']];
 const LEVEL_TXT = { none: 'aucun accès', read: 'lecture', write: 'écriture' };
 
 export async function renderUsers(main) {
-  const { users, smtp } = await GET('/users');
+  const [{ users, smtp }, rnotes] = await Promise.all([GET('/users'), rowNotes('user')]);
   const reload = () => renderUsers(main);
   const subs = users.filter((u) => !u.is_owner);
 
@@ -36,7 +36,8 @@ export async function renderUsers(main) {
             if (await confirmDialog('Supprimer le compte', `Supprimer le compte de ${u.name} ? Ses saisies restent dans l’application.`))
               await attempt(() => DEL(`/users/${u.id}`), 'Compte supprimé') && reload();
           } },
-        ]))) : null));
+        ]))) : null),
+      noteCell('user', u.id, rnotes, true, u.name));
   };
 
   mount(main, 
@@ -48,7 +49,7 @@ export async function renderUsers(main) {
     smtp ? null : h('div', { class: 'panel panel-body small', style: { marginBottom: '14px', borderLeft: '4px solid var(--yellow)' } },
       'L’envoi d’e-mails n’est pas encore configuré. Les mots de passe s’affichent à la création pour que vous les transmettiez vous-même. Renseignez le serveur SMTP dans config.json pour les envoyer automatiquement.'),
     h('div', { class: 'panel', style: { overflowX: 'auto' } }, h('table', { class: 'grid stack-sm' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Compte'), h('th', {}, 'Droits'), h('th', {}, 'Statut'), h('th', {}, 'Dernière connexion'), h('th', { style: { width: '150px' } }, h('span', { class: 'sr-only' }, 'Actions')))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Compte'), h('th', {}, 'Droits'), h('th', {}, 'Statut'), h('th', {}, 'Dernière connexion'), h('th', { style: { width: '150px' } }, h('span', { class: 'sr-only' }, 'Actions')), noteHead())),
       h('tbody', {}, users.map(row)))));
 }
 

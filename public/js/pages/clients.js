@@ -1,13 +1,14 @@
 import { mount,
   h, GET, POST, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, promptDialog,
   popMenu, bubble, segmented, amountInput, dateInput, parseAmount, toast, typeLabel, state, kindOf, opTag, opLabel,
+  rowNotes, noteHead, noteCell,
 } from '../core.js';
 import { filterBar, entryHead, filterHead, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
 import { editClient, txFields } from './client.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 
 export async function renderClients(main) {
-  const { cities } = await GET('/clients/overview');
+  const [{ cities }, notes] = await Promise.all([GET('/clients/overview'), rowNotes('client')]);
   const write = canWrite('clients');
   const reload = () => renderClients(main);
 
@@ -18,7 +19,10 @@ export async function renderClients(main) {
 
   const addCity = async () => {
     const name = await promptDialog('Ajouter une ville', 'Nom de la ville', '', 'Ajouter la ville');
-    if (name) await attempt(() => POST('/cities', { name }), `Ville « ${name} » ajoutée`) && reload();
+    if (name && await attempt(() => POST('/cities', { name }), `Ville « ${name} » ajoutée`)) {
+      sessionStorage.setItem('showCity', name); // la nouvelle ville sera amenée à l'écran
+      reload();
+    }
   };
 
   const fb = filterBar('clients', ['q', 'city', 'status', 'type', 'period'], () => draw(),
@@ -40,7 +44,7 @@ export async function renderClients(main) {
 
     // Pendant une recherche ou un filtre d'opérations, on ne garde que les villes concernées
     const visible = q || pick ? shown.filter((c) => [...c.clients, ...c.small].some(match)) : shown;
-    grid.replaceChildren(...visible.map((city) => cityPanel(city, cities.indexOf(city), match, write, reload, Boolean(q || st.status || pick), pick, st)));
+    grid.replaceChildren(...visible.map((city) => cityPanel(city, cities.indexOf(city), match, write, reload, Boolean(q || st.status || pick), pick, st, notes)));
     if ((q || pick) && !visible.length) grid.replaceChildren(h('div', { class: 'panel empty', style: { gridColumn: '1/-1' } },
       h('strong', {}, 'Aucun client ne correspond'), pick ? 'Aucune opération pour ces filtres.' : `« ${st.q} »`));
     if (!cities.length) grid.replaceChildren(h('div', { class: 'panel empty', style: { gridColumn: '1/-1' } },
@@ -90,9 +94,10 @@ export async function renderClients(main) {
   async function loadOps(st) {
     const req = ++opsReq;
     let data;
-    try { data = await fetchOps(st); } catch (e) { toast(e.message, 'error'); return; }
+    let txNotes;
+    try { [data, txNotes] = await Promise.all([fetchOps(st), rowNotes('tx')]); } catch (e) { toast(e.message, 'error'); return; }
     if (req !== opsReq) return; // une recherche plus récente est en cours
-    opsEl.replaceChildren(opsPanel(data, st));
+    opsEl.replaceChildren(opsPanel(data, st, txNotes));
   }
 
   mount(main,
@@ -101,8 +106,58 @@ export async function renderClients(main) {
       h('div', { class: 'toolbar' }, write ? h('button', { class: 'btn btn-primary', onclick: addCity }, icon('plus'), 'Ajouter une ville') : null)),
     write && cities.length ? quickEntry(cities, reload) : null,
     cities.length ? h('div', { class: 'panel panel-filters standalone filter-zone' }, filterHead(), fb.el) : null,
-    statsEl, opsEl, grid, grandEl);
+    statsEl, opsEl, cityScroller(grid), grid, grandEl);
   draw();
+  // Après l'ajout d'une ville : on fait défiler jusqu'à elle
+  const added = sessionStorage.getItem('showCity');
+  if (added) {
+    sessionStorage.removeItem('showCity');
+    const panel = [...grid.children].find((p) => p.getAttribute('aria-label') === added);
+    if (panel) requestAnimationFrame(() => {
+      grid.scrollTo({ left: panel.offsetLeft - grid.offsetLeft - 12, behavior: 'smooth' });
+      grid.previousElementSibling?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
+  }
+}
+
+// Barre de défilement des villes, en haut des tableaux et toujours visible (collée sous la barre du haut),
+// avec des flèches pour passer d'une ville à l'autre. Elle se cache s'il n'y a rien à faire défiler.
+function cityScroller(grid) {
+  const inner = h('div', { class: 'cs-inner' });
+  const track = h('div', { class: 'cs-track', 'aria-hidden': 'true' }, inner);
+  const step = (dir) => {
+    const w = grid.firstElementChild?.getBoundingClientRect().width || 280;
+    grid.scrollBy({ left: dir * (w + 12), behavior: 'smooth' });
+  };
+  const prev = iconBtn('chevL', 'Villes précédentes', () => step(-1), 'cs-btn');
+  const next = iconBtn('chevR', 'Villes suivantes', () => step(1), 'cs-btn');
+  const bar = h('div', { class: 'city-scroller' }, prev, track, next);
+  let syncing = false;
+  const update = () => {
+    const over = grid.scrollWidth - grid.clientWidth > 2 && getComputedStyle(grid).overflowX === 'auto';
+    bar.hidden = !over;
+    if (!over) return;
+    bar.style.top = `${(document.querySelector('.topbar')?.offsetHeight || 0) + 6}px`;
+    inner.style.width = `${grid.scrollWidth * (track.clientWidth / grid.clientWidth)}px`;
+    syncing = true; track.scrollLeft = grid.scrollLeft * (track.scrollWidth - track.clientWidth) / Math.max(1, grid.scrollWidth - grid.clientWidth);
+    prev.disabled = grid.scrollLeft <= 2;
+    next.disabled = grid.scrollLeft >= grid.scrollWidth - grid.clientWidth - 2;
+  };
+  grid.addEventListener('scroll', update, { passive: true });
+  track.addEventListener('scroll', () => {
+    if (syncing) { syncing = false; return; }
+    grid.scrollLeft = track.scrollLeft * (grid.scrollWidth - grid.clientWidth) / Math.max(1, track.scrollWidth - track.clientWidth);
+  }, { passive: true });
+  // La molette sur la barre fait défiler les villes de gauche à droite
+  bar.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    e.preventDefault(); grid.scrollLeft += e.deltaY;
+  }, { passive: false });
+  new ResizeObserver(update).observe(grid);
+  new MutationObserver(update).observe(grid, { childList: true });
+  addEventListener('resize', update);
+  requestAnimationFrame(update);
+  return bar;
 }
 
 // ---------- Saisie rapide depuis la page Clients ----------
@@ -319,7 +374,8 @@ async function printClients(cities, st) {
 }
 
 // Tableau des opérations trouvées (tous clients)
-function opsPanel({ rows, truncated, totals }, st) {
+function opsPanel({ rows, truncated, totals }, st, notes = {}) {
+  const write = canWrite('clients');
   const sum = (t) => totals.find((x) => x.type === t)?.s || 0;
   const count = totals.reduce((a, x) => a + x.n, 0);
   const tot = (type, label, v) => v ? h('div', { class: `tot tot-${type}` }, h('span', { class: `tag ${type}` }, label),
@@ -334,13 +390,14 @@ function opsPanel({ rows, truncated, totals }, st) {
         tot('facture', 'Factures', sum('facture')), tot('retour', 'Retours', sum('retour')),
         tot('versement', 'Versements', sum('versement')), tot('impaye', 'Impayés et frais', sum('impaye')), tot('autre', 'Autre', sum('autre')))),
     rows.length ? h('div', { class: 'ops-scroll' }, h('table', { class: 'grid' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Client'), h('th', {}, 'Ville'), h('th', {}, 'Désignation'), h('th', { class: 'r' }, 'Montant (F CFA)'))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Client'), h('th', {}, 'Ville'), h('th', {}, 'Désignation'), h('th', { class: 'r' }, 'Montant (F CFA)'), noteHead())),
       h('tbody', {}, rows.map((t) => h('tr', { class: 'row-link', onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${t.client_id}`; } },
         h('td', { class: 'amount' }, fdate(t.date)),
         h('td', {}, h('a', { href: `#/clients/${t.client_id}` }, t.client), t.is_small ? h('span', { class: 'tag', style: { marginLeft: '6px' } }, 'Petit') : null),
         h('td', { class: 'muted' }, t.city),
         h('td', {}, opTag(t), ' ', h('span', { class: 'strong' }, t.designation)),
-        h('td', { class: `r amount strong ${t.sign < 0 ? 'credit' : ''}` }, (t.sign < 0 ? '−' : '+') + fmt(t.amount))))))) 
+        h('td', { class: `r amount strong ${t.sign < 0 ? 'credit' : ''}` }, (t.sign < 0 ? '−' : '+') + fmt(t.amount)),
+        noteCell('tx', t.id, notes, write, `${t.designation} du ${fdate(t.date)}`)))))) 
       : h('div', { class: 'empty' }, h('strong', {}, 'Aucune opération trouvée'), 'Essayez une autre période ou un autre type.'),
     truncated ? h('p', { class: 'xs muted', style: { padding: '8px 14px' } }, 'Seules les 2 000 opérations les plus récentes sont affichées. Les totaux portent sur toutes les opérations trouvées.') : null);
   return panel;
@@ -361,7 +418,7 @@ function balanceCell(b) {
   return h('td', { class: 'r amount muted' }, '0', h('span', { class: 'pill solde' }, 'Soldé'));
 }
 
-function cityPanel(city, index, match, write, reload, filtered, pick = null, st = {}) {
+function cityPanel(city, index, match, write, reload, filtered, pick = null, st = {}, notes = {}) {
   const clients = city.clients.filter(match);
   const smallMatch = city.small.filter(match);
   // Avec un filtre d'opérations, les montants sont ceux des opérations retenues (et non les soldes)
@@ -406,12 +463,13 @@ function cityPanel(city, index, match, write, reload, filtered, pick = null, st 
       }, 'city-add') : null,
       menuBtn),
     h('table', { class: 'grid' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Client'), h('th', { class: 'r' }, pick ? 'Opérations (F CFA)' : 'Montant (F CFA)'))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'Client'), h('th', { class: 'r' }, pick ? 'Opérations (F CFA)' : 'Montant (F CFA)'), noteHead())),
       h('tbody', {}, clients.length ? clients.map((c) => h('tr', { class: 'row-link',
         onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${c.id}`; } },
         h('td', { title: c.name }, h('a', { href: `#/clients/${c.id}` }, c.name)),
-        pick ? moveCell(pick.get(c.id)) : balanceCell(c.balance)))
-        : h('tr', {}, h('td', { colspan: 2, class: 'muted xs' }, filtered ? 'Aucun client ne correspond.' : 'Aucun client dans cette ville.')))),
+        pick ? moveCell(pick.get(c.id)) : balanceCell(c.balance),
+        noteCell('client', c.id, notes, write, c.name)))
+        : h('tr', {}, h('td', { colspan: 3, class: 'muted xs' }, filtered ? 'Aucun client ne correspond.' : 'Aucun client dans cette ville.')))),
     write && !filtered ? addClient(false) : null,
     h('a', { class: `small-link ${filtered && smallMatch.length ? 'has-match' : ''}`, href: `#/clients/petits/${city.id}`,
       // La page des petits clients s'ouvre avec la même recherche, période et type
@@ -445,7 +503,7 @@ function foldBtn(key, panel, forceOpen = false) {
 
 // ---------- Page des petits clients d'une ville : un client = une ligne ----------
 export async function renderSmallClients(main, cityId) {
-  const { cities } = await GET('/clients/overview');
+  const [{ cities }, notes] = await Promise.all([GET('/clients/overview'), rowNotes('client')]);
   const city = cities.find((c) => c.id === cityId);
   if (!city) throw new Error('Ville introuvable');
   const write = canWrite('clients');
@@ -468,9 +526,9 @@ export async function renderSmallClients(main, cityId) {
   function draw() {
     const st = fb.state;
     const { items, sums, n } = smallSelection(city, st);
-    const rows = items.map(({ c, entries }) => smallRow(c, entries, write, reload, cities));
+    const rows = items.map(({ c, entries }) => smallRow(c, entries, write, reload, cities, notes));
     tbody.replaceChildren(...(rows.length ? rows
-      : [h('tr', {}, h('td', { colspan: 4, class: 'empty' }, city.small.length
+      : [h('tr', {}, h('td', { colspan: write ? 5 : 4, class: 'empty' }, city.small.length
           ? [h('strong', {}, 'Aucun petit client ne correspond'), 'Modifiez ou effacez les filtres.']
           : [h('strong', {}, 'Aucun petit client'), 'Ajoutez-en un avec le champ ci-dessous.']))]));
     if (isActive(st)) {
@@ -493,7 +551,7 @@ export async function renderSmallClients(main, cityId) {
     h('section', { class: 'panel small-page' },
       city.small.length ? h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher un petit client'), fb.el, summary) : null,
       h('table', { class: 'grid stack-sm' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Client'), h('th', {}, 'Montants'), h('th', { class: 'r' }, 'Solde'), write ? h('th', { class: 'r' }, 'Actions') : null)),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Client'), h('th', {}, 'Montants'), h('th', { class: 'r' }, 'Solde'), write ? h('th', { class: 'r' }, 'Actions') : null, noteHead())),
         tbody),
       add));
   draw();
@@ -542,7 +600,7 @@ function printSmall(city, { items, sums, n }, st) {
   });
 }
 
-function smallRow(c, entries, write, reload, cities) {
+function smallRow(c, entries, write, reload, cities, notes = {}) {
   const chips = entries.map((t) => {
     const k = kindOf(t);
     const chip = h(write ? 'button' : 'span', { class: `chip ${t.sign < 0 ? 'minus' : t.type} ${k ? 'special' : ''}`, type: write ? 'button' : null, tabindex: '0',
@@ -568,7 +626,8 @@ function smallRow(c, entries, write, reload, cities) {
       contactLine(c)),
     h('td', {}, h('div', { class: 'small-entries' }, chips, more, add)),
     balanceCell(c.balance),
-    actions);
+    actions,
+    noteCell('client', c.id, notes, write, c.name));
 }
 
 // Ajout ou correction d'un montant d'un petit client (mêmes champs que la fiche client, numéro facultatif)

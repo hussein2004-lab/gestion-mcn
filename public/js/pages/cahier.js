@@ -1,6 +1,7 @@
 import { mount,
   h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, fdateLong, addDays, icon, iconBtn, attempt, canWrite,
   confirmDialog, bubble, amountInput, parseAmount, toast, localToday, modal, segmented,
+  rowNotes, noteHead, noteCell,
 } from '../core.js';
 import { filterBar, filterHead, periodLabel, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
@@ -305,6 +306,16 @@ export async function renderCahierSearch(main) {
   const summary = h('div', { class: 'filter-summary' });
   let data = { lines: [], fond_debut: 0, fond_fin: 0 };
   let loadedFor = null;
+  // Note de fin de ligne : chaque rubrique garde ses notes avec la ligne d'origine (opération client, dépense…)
+  const NOTE_OF = [['versement', 'tx'], ['depense', 'depense'], ['salaire', 'salaire'], ['factures', 'factures'], ['banque', 'siege']];
+  let noteMaps = NOTE_OF.map(() => ({}));
+  const writeNotes = canWrite('cahier');
+  const lineNote = (l) => {
+    const i = NOTE_OF.findIndex(([k]) => k === l.kind);
+    if (i < 0) return h('td', { class: 'note-col' });
+    const ref = l.kind === 'factures' ? l.date : l.kind === 'banque' ? `e${l.id}` : l.id;
+    return noteCell(NOTE_OF[i][1], ref, noteMaps[i], writeNotes, `${lineLabel(l)} du ${fdate(l.date)}`);
+  };
 
   const fb = filterBar('cahier', ['q', 'period'], () => draw(), {
     placeholder: 'Désignation, nom de l’employé, client, montant…',
@@ -319,7 +330,7 @@ export async function renderCahierSearch(main) {
     const p = new URLSearchParams();
     if (st.from) p.set('from', st.from);
     if (st.to) p.set('to', st.to);
-    data = await GET(`/cahier-lignes?${p}`);
+    [data, ...noteMaps] = await Promise.all([GET(`/cahier-lignes?${p}`), ...NOTE_OF.map(([, kind]) => rowNotes(kind))]);
     loadedFor = k;
   }
   const textHit = (l, q) => !q || norm(l.designation).includes(q) || norm(lineLabel(l)).includes(q) || String(l.amount).includes(q);
@@ -352,8 +363,9 @@ export async function renderCahierSearch(main) {
       h('td', { class: 'amount' }, h('a', { href: `#/cahier/${l.date}` }, fdate(l.date))),
       h('td', {}, h('span', { class: `tag ${l.kind === 'depense' ? `cat-${l.category}` : ''}`, style: l.red ? { background: 'var(--debt-soft)', color: 'var(--debt)' } : null }, lineLabel(l))),
       h('td', {}, l.kind === 'versement' ? h('a', { href: `#/clients/${l.client_id}` }, l.designation) : (l.designation || h('span', { class: 'muted' }, 'Sans désignation'))),
-      h('td', { class: `r amount strong ${isIn(l) ? 'credit' : 'debt'}` }, `${isIn(l) ? '+' : '−'}${fmt(l.amount)}`)))
-      : [h('tr', {}, h('td', { colspan: 4 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne'), 'Essayez une autre période ou une autre rubrique.')))]));
+      h('td', { class: `r amount strong ${isIn(l) ? 'credit' : 'debt'}` }, `${isIn(l) ? '+' : '−'}${fmt(l.amount)}`),
+      lineNote(l)))
+      : [h('tr', {}, h('td', { colspan: 5 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne'), 'Essayez une autre période ou une autre rubrique.')))]));
     summary.hidden = false;
     summary.replaceChildren(
       h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''}, ${periodLabel(st)}${st.rub ? ` · ${rubLabel[st.rub]}` : ''}`),
@@ -376,7 +388,7 @@ export async function renderCahierSearch(main) {
     h('section', { class: 'panel' },
       h('div', { class: 'panel-filters' }, summary),
       h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'grid' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Rubrique'), h('th', {}, 'Désignation'), h('th', { class: 'r' }, 'Montant (F CFA)'))),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Rubrique'), h('th', {}, 'Désignation'), h('th', { class: 'r' }, 'Montant (F CFA)'), noteHead())),
         tbody))));
   await draw();
 }

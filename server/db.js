@@ -143,6 +143,15 @@ CREATE TABLE IF NOT EXISTS salary_withdrawals (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_sal_date ON salary_withdrawals(date);
+-- Note libre en fin de ligne d'un tableau : kind = sorte de ligne (client, tx, siege…), ref = identifiant de la ligne
+CREATE TABLE IF NOT EXISTS row_notes (
+  kind TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  note TEXT NOT NULL,
+  updated_by INTEGER,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  PRIMARY KEY (kind, ref)
+);
 `);
 
 // Valeurs par défaut

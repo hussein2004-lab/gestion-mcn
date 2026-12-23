@@ -1,6 +1,7 @@
 import { mount,
   h, GET, POST, PATCH, DEL, fcfa, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
   bubble, segmented, popMenu, amountInput, dateInput, parseAmount, toast, typeLabel, state, fmt, specialKinds, opTag, opLabel,
+  rowNotes, noteHead, noteCell,
 } from '../core.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 import { filterBar, entryHead, filterHead, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel } from '../filters.js';
@@ -8,7 +9,7 @@ import { filterBar, entryHead, filterHead, kindSelect, matchKind, inPeriod, matc
 const COLS = { date: 'Date', designation: 'Désignation', amount: 'Montant' };
 
 export async function renderClient(main, id) {
-  const [{ client, transactions }, { cities }] = await Promise.all([GET(`/clients/${id}`), GET('/clients/overview')]);
+  const [{ client, transactions }, { cities }, rnotes] = await Promise.all([GET(`/clients/${id}`), GET('/clients/overview'), rowNotes('tx')]);
   const write = canWrite('clients');
   const reload = () => renderClient(main, id);
   const b = client.balance;
@@ -68,8 +69,8 @@ export async function renderClient(main, id) {
       sumType(list, 'impaye') ? tot('impaye', 'Impayés et frais', sumType(list, 'impaye'), '+') : null,
       autre ? tot('autre', 'Autre', autre, autre < 0 ? '−' : '+') : null] : []).filter(Boolean));
     tbody.replaceChildren(...(list.length
-      ? list.slice().reverse().map((t) => txRow(t, write, reload))
-      : [h('tr', {}, h('td', { colspan: 5 }, h('div', { class: 'empty' },
+      ? list.slice().reverse().map((t) => txRow(t, write, reload, rnotes))
+      : [h('tr', {}, h('td', { colspan: write ? 6 : 5 }, h('div', { class: 'empty' },
           transactions.length ? [h('strong', {}, 'Aucune opération ne correspond'), 'Modifiez ou effacez les filtres.']
             : [h('strong', {}, 'Aucune opération'), write ? 'Saisissez la première facture ou le premier versement ci-dessus.' : ''])))]));
     // Résumé : nombre d'opérations, solde avant et après la période
@@ -89,7 +90,7 @@ export async function renderClient(main, id) {
     h('thead', {}, h('tr', {},
       h('th', {}, 'Date'), h('th', {}, 'Désignation'),
       h('th', { class: 'r' }, 'Montant (F CFA)'), h('th', { class: 'r' }, 'Solde'),
-      write ? h('th', {}, h('span', { class: 'sr-only' }, 'Actions')) : null)),
+      write ? h('th', {}, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
     tbody);
 
   mount(main, head, notes,
@@ -135,7 +136,7 @@ function printStatement(client, all, list, st) {
 
 function amountClass(t) { return t.sign < 0 ? 'credit' : ''; }
 
-function txRow(t, write, reload) {
+function txRow(t, write, reload, rnotes = {}) {
   const cell = (col, content, cls = '') => {
     const note = t.notes?.[col];
     const td = h('td', { class: `${cls} ${note ? 'has-note' : ''}` }, content);
@@ -162,7 +163,8 @@ function txRow(t, write, reload) {
         { label: 'Corriger l’opération', onClick: () => editTx(t, reload, remove) },
         { label: 'Notes de la ligne', onClick: () => notesDialog(t, reload) },
         { label: 'Supprimer', danger: true, onClick: remove },
-      ]); }))) : null);
+      ]); }))) : null,
+    noteCell('tx', t.id, rnotes, write, `${t.designation} du ${fdate(t.date)}`));
   // Un versement impayé se modifie dans le compte siège, d'où il vient
   if (siegeLinked) tr.title = 'Versement impayé saisi dans le compte siège : cliquez pour l’y retrouver.';
   if (write || siegeLinked) tr.addEventListener('click', (e) => { if (!e.target.closest('button, a')) (siegeLinked ? openSiege() : editTx(t, reload, remove)); });

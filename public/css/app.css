@@ -1242,3 +1242,52 @@ table.sheet .row-check-cell input { pointer-events: none; width: 16px; height: 1
 table.sheet tr.row-sel td { background: rgba(31,95,168,.08) !important; }
 table.sheet tr.row-sel td.sel { box-shadow: none; }
 table.sheet tr.row-sel td:first-child { box-shadow: inset 3px 0 0 var(--focus); }
+
+/* ---------- Case « Note » en fin de ligne ---------- */
+table.grid th.note-col, table.grid td.note-col { width: 1%; white-space: nowrap; text-align: left; }
+.note-btn {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 180px; min-height: 26px; padding: 3px 8px;
+  border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--muted);
+  font: inherit; font-size: .75rem; cursor: pointer; text-align: left;
+}
+.note-btn svg { width: 13px; height: 13px; }
+.note-btn:hover, .note-btn:focus-visible { border-color: var(--tint, var(--muted)); color: var(--tint, inherit); }
+span.note-btn { cursor: default; border: 0; padding: 0; }
+.note-btn.has { border: 0; background: var(--yellow-soft, #FFF6D6); color: #6B4E00; }
+.note-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Cartes de ville étroites : la note se résume à son icône ou à un court extrait */
+.cities .city table.grid td.note-col { padding-left: 4px; }
+.cities .note-btn { max-width: 90px; }
+.cities .note-btn:not(.has) span { display: none; }
+.cities .note-btn:not(.has) { padding: 3px 5px; }
+@media (max-width: 640px) {
+  table.stack-sm td.note-col { width: 100%; }
+  .note-btn { max-width: 100%; }
+}
+
+/* ---------- Défilement des villes : barre en haut, collée sous la barre du haut ---------- */
+.city-scroller {
+  position: sticky; z-index: 6; display: flex; align-items: center; gap: 8px;
+  margin: 0 0 8px; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: 0 2px 8px rgba(20, 40, 60, .06);
+}
+.city-scroller[hidden] { display: none; }
+.city-scroller .cs-btn { flex: none; }
+.city-scroller .cs-btn:disabled { opacity: .35; cursor: default; }
+.cs-track { flex: 1; overflow-x: auto; overflow-y: hidden; height: 16px; scrollbar-width: auto; }
+.cs-inner { height: 1px; }
+.cs-track::-webkit-scrollbar { height: 12px; }
+.cs-track::-webkit-scrollbar-thumb { background: var(--tint, #8aa); border-radius: 8px; }
+.cs-track::-webkit-scrollbar-track { background: var(--steel-2); border-radius: 8px; }
+/* L'ancienne barre du bas reste, plus discrète */
+.cities { scrollbar-width: thin; }
+@media (max-width: 640px) { .city-scroller { display: none; } }
+/* Cartes de ville un peu plus larges depuis la colonne Note : les noms ne se coupent plus en plein mot */
+.cities { grid-auto-columns: minmax(330px, 1fr); }
+.cities .city table.grid td:first-child { overflow-wrap: break-word; }
+@media (max-width: 640px) { .cities { grid-auto-columns: auto; } }
+/* Note remplie : texte dans les tableaux larges ; dans les cartes de ville, une icône jaune (texte au survol) */
+.note-btn.has svg { display: none; }
+.cities .note-btn.has { padding: 4px 6px; }
+.cities .note-btn.has svg { display: block; }
+.cities .note-btn.has .note-txt { display: none; }

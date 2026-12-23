@@ -1,6 +1,7 @@
 import { mount,
   h, GET, POST, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
   segmented, amountInput, dateInput, parseAmount, toast, localToday, state,
+  rowNotes, noteHead, noteCell,
 } from '../core.js';
 import { filterBar, entryHead, filterHead, isActive, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
@@ -78,7 +79,7 @@ export async function renderSiege(main, ym, part) {
   const today = localToday();
   const thisMonth = today.slice(0, 7);
   ym = ym || thisMonth;
-  const [{ entries: all, inventories }, opts] = await Promise.all([GET('/siege'), GET('/siege/options')]);
+  const [{ entries: all, inventories }, opts, rnotes] = await Promise.all([GET('/siege'), GET('/siege/options'), rowNotes('siege')]);
   const write = canWrite('siege');
   const parts = monthParts(ym, inventories);
   // Partie affichée : celle demandée, sinon celle d'aujourd'hui pour le mois en cours, sinon la première
@@ -129,7 +130,7 @@ export async function renderSiege(main, ym, part) {
     const st = fb.state;
     const list = filterList(st);
     const tot = totals(list);
-    const sheet = buildSheet(list, write, reload, ctx);
+    const sheet = buildSheet(list, write, reload, { ...ctx, rnotes });
     barSlot.replaceChildren(sheet.bar);
     tableSlot.replaceChildren(sheet.table);
     // Le calcul du solde, terme par terme : solde reporté + factures − avoirs − versements + impayés + frais = solde
@@ -433,7 +434,7 @@ function entryForm(opts, afterAdd, date) {
 }
 
 // ---------- Tableau avec sélection de cellules ----------
-function buildSheet(entries, write, reload, { page, prev, report }) {
+function buildSheet(entries, write, reload, { page, prev, report, rnotes = {} }) {
   const sel = new Set();
   let anchor = null;
   const cells = new Map();
@@ -596,7 +597,7 @@ function buildSheet(entries, write, reload, { page, prev, report }) {
     h('thead', {}, h('tr', {},
       h('th', { class: 'row-check-cell', title: 'Tout sélectionner', onmousedown: toggleAll }, allCheck),
       COLS.map(([c, label]) => h('th', { class: `col-select ${c === 'amount' ? 'r' : ''}`, title: 'Sélectionner la colonne', onclick: (e) => clickHeader(e, c) }, label)),
-      write ? h('th', { style: { width: '80px' } }, h('span', { class: 'sr-only' }, 'Actions')) : null)),
+      write ? h('th', { style: { width: '80px' } }, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
     h('tbody', {},
       // Toujours en tête : le solde du mois d'avant, repris tel quel (positif ou négatif)
       h('tr', { class: 'report-row' }, h('td'),
@@ -604,7 +605,7 @@ function buildSheet(entries, write, reload, { page, prev, report }) {
         h('td', {}, h('span', { class: 'tag report' }, 'Solde reporté')),
         h('td', { class: 'desig' }, h('a', { href: prev.href }, `Solde fin ${prev.label.toLowerCase()}`)),
         h('td', { class: `r amount strong ${report > 0 ? '' : 'credit'}` }, fmt(report)),
-        write ? h('td') : null),
+        write ? h('td') : null, h('td', { class: 'note-col' })),
       entries.length ? entries.flatMap((r) => [rowEl(`e${r.id}`, {},
       COLS.map(([c]) => {
         const td = h('td', {
@@ -620,7 +621,8 @@ function buildSheet(entries, write, reload, { page, prev, report }) {
         iconBtn('trash', 'Supprimer', async () => {
           if (await confirmDialog('Supprimer la ligne', `Supprimer ${entryLabel(r).toLowerCase()} de ${fcfa(r.amount)} du ${fdate(r.date)} ?${r.unpaid ? ` Ses frais${r.client_id ? ' et ses lignes sur la page du client' : ''} seront supprimés aussi.` : ''}`))
             await attempt(() => DEL(`/siege/${r.id}`), 'Ligne supprimée') && reload();
-        }))) : null),
+        }))) : null,
+      noteCell('siege', `e${r.id}`, rnotes, write, `${entryLabel(r).toLowerCase()} du ${fdate(r.date)}`)),
       // Frais d'impayé : ligne automatique, se modifie avec le versement impayé
       feeOf(r) ? rowEl(`f${r.id}`, { class: 'fee-row', title: 'Frais ajoutés automatiquement au versement impayé : modifiez-les avec le versement impayé' },
         ...[
@@ -629,8 +631,9 @@ function buildSheet(entries, write, reload, { page, prev, report }) {
           ['designation', 'desig', `Frais du versement impayé${r.designation ? ` ${r.designation}` : ''}`],
           ['amount', 'r amount strong debt', fmt(-feeOf(r))],
         ].map(([c, cls, content]) => track(`f${r.id}`, c, h('td', { class: cls, ...cellEvents(`f${r.id}`, c) }, content))),
-        write ? h('td') : null) : null])
-      : h('tr', {}, h('td', { colspan: 8 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne pour cette période'), write ? 'Saisissez la première ligne ci-dessus.' : '')))));
+        write ? h('td') : null,
+        noteCell('siege', `f${r.id}`, rnotes, write, `frais d’impayé du ${fdate(r.date)}`)) : null])
+      : h('tr', {}, h('td', { colspan: 9 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne pour cette période'), write ? 'Saisissez la première ligne ci-dessus.' : '')))));
   return { table, bar };
 }
 

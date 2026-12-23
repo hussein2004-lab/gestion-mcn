@@ -307,3 +307,45 @@ export function opTag(t) {
 export function mount(el, ...children) {
   el.replaceChildren(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
 }
+
+// ---------- Note en fin de ligne ----------
+// Les notes d'une sorte de ligne (client, tx, siege…) : { ref: texte }. Vide si on n'a pas le droit de les lire.
+export async function rowNotes(kind) {
+  try { return (await GET(`/row-notes/${kind}`)).notes || {}; } catch { return {}; }
+}
+export const noteHead = () => h('th', { class: 'note-col' }, 'Note');
+// Case « Note » à mettre en dernière cellule d'une ligne. notes est l'objet renvoyé par rowNotes, mis à jour en place.
+export function noteCell(kind, ref, notes, write, label = 'cette ligne') {
+  const td = h('td', { class: 'note-col' });
+  const draw = () => {
+    const txt = notes[ref] || '';
+    const btn = h(write ? 'button' : 'span', {
+      type: write ? 'button' : null, class: `note-btn ${txt ? 'has' : ''}`, title: txt || (write ? 'Ajouter une note' : null),
+      'aria-label': write ? (txt ? `Modifier la note de ${label} : ${txt}` : `Ajouter une note à ${label}`) : null,
+    }, txt ? [icon('edit'), h('span', { class: 'note-txt' }, txt)] : write ? [icon('plus'), h('span', {}, 'Note')] : '');
+    if (write) btn.addEventListener('click', edit);
+    td.replaceChildren(btn);
+  };
+  const edit = () => {
+    const input = h('textarea', { class: 'input', rows: 4, maxlength: 1000, autofocus: true, placeholder: 'Écrivez votre note…' }, notes[ref] || '');
+    const save = async (close, value) => {
+      const r = await attempt(() => PUT(`/row-notes/${kind}/${encodeURIComponent(ref)}`, { note: value }), value ? 'Note enregistrée' : 'Note effacée');
+      if (r === undefined) return;
+      if (r.note) notes[ref] = r.note; else delete notes[ref];
+      close(); draw();
+    };
+    modal({
+      title: `Note · ${label}`,
+      body: h('label', { class: 'field' }, h('span', {}, 'Note'), input),
+      actions: [
+        notes[ref] ? { label: 'Effacer', class: 'btn-danger push-left', onClick: (close) => save(close, '') } : null,
+        { label: 'Annuler' },
+        { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: (close) => save(close, input.value.trim()) },
+      ].filter(Boolean),
+    });
+  };
+  // Un clic dans la case ne doit pas ouvrir la ligne ni démarrer une sélection
+  for (const ev of ['click', 'mousedown', 'contextmenu']) td.addEventListener(ev, (e) => e.stopPropagation());
+  draw();
+  return td;
+}
