@@ -168,7 +168,9 @@ document.addEventListener('keydown', (e) => {
 // Ctrl+C : les cases copiées se collent dans Excel, montants en nombres
 const cellText = (c) => {
   if (c.matches('td.r') && !c.matches('.op-bal')) return rowOf(c).dataset.v;
-  return c.innerText.replace(/\s+/g, ' ').trim();
+  const txt = c.innerText.replace(/\s+/g, ' ').trim();
+  // Un nom ou une désignation qui commence par = + - @ ne doit pas devenir une formule une fois collé dans Excel
+  return /^[=+\-@]/.test(txt) && !/^[+-]?[\d ]+$/.test(txt) ? `'${txt}` : txt;
 };
 document.addEventListener('copy', (e) => {
   if (!sel.size || !getSelection().isCollapsed || document.activeElement?.matches('input, textarea, select')) return;
