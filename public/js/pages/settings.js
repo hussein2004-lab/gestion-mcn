@@ -1,5 +1,6 @@
 import { mount, h, GET, PUT, POST, fmt, amountInput, parseAmount, attempt, state, toast, specialKinds, iconBtn, icon } from '../core.js';
 import { chooseDisk, announce, restoreBackup } from '../disk.js';
+import { setupMailbox } from '../mailbox.js';
 
 export async function renderSettings(main, { refreshShell }) {
   const s = state.settings;
@@ -126,8 +127,26 @@ function backupPanel() {
             : `Branché en ${d.letter} · des changements restent à copier.`)),
       h('button', { class: 'btn btn-sm', type: 'button', onclick: async () => { const r = await chooseDisk(d); if (r) draw(r); } },
         d ? 'Changer de disque' : 'Choisir le disque de sauvegarde'));
+    // Boîte mail où partent les sauvegardes (ou bouton pour la régler)
+    const m = st.mail || {};
+    const mailBox = h('div', { class: 'backup-disk' },
+      h('span', { class: 'disk-ico', 'aria-hidden': 'true' }, icon('mail')),
+      h('span', { class: 'disk-txt' },
+        h('b', {}, m.configured ? `E-mail : ${m.to}` : 'Aucune sauvegarde par e-mail'),
+        h('small', { class: m.error ? 'debt' : m.sentAt ? 'credit' : '' },
+          !m.configured ? 'Recevez les sauvegardes dans votre boîte mail, pour tout retrouver si le PC est perdu.'
+            : m.error ? `Envoi impossible : ${m.error}`
+            : m.sentAt ? `Dernier envoi : ${when(m.sentAt)}` : 'Aucun envoi pour l’instant.')),
+      m.configured ? h('button', { class: 'btn btn-sm', type: 'button', onclick: async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        const r = await attempt(() => POST('/backup/email/send', {}), 'Sauvegarde envoyée par e-mail');
+        if (r) draw(announce(r)); else btn.disabled = false;
+      } }, 'Envoyer maintenant') : null,
+      h('button', { class: 'btn btn-sm', type: 'button', onclick: async () => { const r = await setupMailbox(m); if (r) draw(r); } },
+        m.configured ? 'Modifier' : 'Régler ma boîte mail'));
     const others = st.copyTo.filter((x) => !(d && d.letter && x.toUpperCase().startsWith(d.letter)));
-    const copies = others.length || d
+    const copies = others.length || d || (m.sentAt && !m.error)
       ? h('div', { class: 'xs' }, others.length ? ['Copie aussi dans : ', others.join(', ')] : null,
           ...st.copies.filter((c) => !c.ok).map((c) => h('div', { class: 'debt' }, `Échec vers ${c.dir} : ${c.error}`)))
       : h('div', { class: 'backup-warn xs' }, 'Les sauvegardes restent sur ce PC. Téléchargez-en une de temps en temps sur une clé USB ou dans Google Drive : si le PC est perdu, elle sera ailleurs.');
@@ -136,6 +155,7 @@ function backupPanel() {
         h('b', {}, ok ? `Dernière sauvegarde : ${when(st.last)}` : st.error ? `Problème : ${st.error}` : 'Aucune sauvegarde pour l’instant'),
         h('span', { class: 'xs muted' }, `Automatique toutes les 10 minutes si les données changent · ${st.count} gardée${st.count > 1 ? 's' : ''} (${st.keep} jours maximum)`)),
       diskBox,
+      mailBox,
       h('div', { class: 'xs muted' }, 'Dossier sur ce PC : ', h('code', {}, st.dir)),
       copies,
       h('div', { class: 'backup-actions' },

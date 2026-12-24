@@ -1,5 +1,6 @@
 // Disque de sauvegarde : bouton de l'en-tête (gérant) et fenêtre « Choisir le disque de sauvegarde »
 import { h, icon, GET, POST, PUT, attempt, modal, toast } from './core.js';
+import { fileRestoreButton, mailRestoreButton } from './mailbox.js';
 
 // Chaque nouvel état des sauvegardes est diffusé : l'en-tête et Paramètres restent d'accord
 export const announce = (st) => { if (st) window.dispatchEvent(new CustomEvent('backup-status', { detail: st })); return st; };
@@ -97,13 +98,16 @@ const longDate = (iso) => {
 // Fenêtre : liste des sauvegardes (PC et disque) ; un clic, une confirmation, puis Gestion redémarre
 export function restoreBackup() {
   const list = h('div', { class: 'disk-list restore-list' }, h('div', { class: 'xs muted' }, 'Recherche des sauvegardes…'));
+  // Sauvegarde venue d'ailleurs : fichier (clé USB, pièce jointe) ou boîte mail réglée
+  const elsewhere = h('div', { class: 'backup-actions' }, fileRestoreButton('/backup/restore-file'));
+  GET('/backup').then((st) => elsewhere.append(mailRestoreButton(st.mail))).catch(() => {});
   const { close } = modal({
     title: 'Restaurer une sauvegarde', wide: true,
     body: h('div', { class: 'disk-pick' },
       h('p', { class: 'xs muted', style: { margin: 0 } },
         'Les données actuelles seront remplacées par celles de la sauvegarde choisie. ',
         'Une copie des données actuelles est gardée avant (« Avant restauration ») : vous pourrez revenir en arrière.'),
-      list),
+      elsewhere, list),
     actions: [{ label: 'Fermer' }],
   });
   const group = (title, items) => items.length ? [h('div', { class: 'restore-group' }, title), ...items.map(item)] : [];

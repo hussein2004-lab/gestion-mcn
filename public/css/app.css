@@ -1006,6 +1006,7 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .backup-disk { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
 .backup-disk .disk-txt { min-width: 220px; }
 .backup-disk .btn { margin-left: auto; }
+.backup-disk .btn + .btn { margin-left: 0; }
 .backup-body code { word-break: break-all; }
 .backup-disk .disk-txt b { font-size: var(--fs-sm); }
 .restore-list { max-height: 55vh; overflow-y: auto; padding-right: 2px; }

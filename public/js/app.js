@@ -8,6 +8,7 @@ import { renderUsers } from './pages/users.js';
 import { renderSettings } from './pages/settings.js';
 import { renderCalendrier } from './pages/calendrier.js';
 import { diskButton } from './disk.js';
+import { fileRestoreButton, mailRecoverForm } from './mailbox.js';
 import './select-search.js'; // listes déroulantes avec recherche, partout
 import './cell-select.js'; // sélection de cases comme dans Excel, avec la somme
 
@@ -89,7 +90,13 @@ function renderSetup() {
     try { await POST('/setup', Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v.value]))); boot(); }
     catch (x) { err.textContent = x.message; }
   });
-  authLayout('Installation', form);
+  // Nouveau PC : reprendre ses données au lieu de repartir de zéro
+  const recover = h('div', { style: { display: 'grid', gap: '8px', marginTop: '18px', paddingTop: '16px', borderTop: '1px solid var(--line)' } },
+    h('div', { class: 'muted small' }, 'Vous utilisiez déjà Gestion sur un autre PC ?'),
+    h('div', { class: 'backup-actions' },
+      h('button', { class: 'btn', type: 'button', onclick: () => authLayout('Récupérer mes données', mailRecoverForm(renderSetup)) }, icon('mail'), 'Récupérer mes données depuis mon e-mail'),
+      fileRestoreButton('/setup/restore-file', { confirmFirst: false, label: 'Restaurer depuis un fichier' })));
+  authLayout('Installation', h('div', {}, form, recover));
   f.name.focus();
 }
 
