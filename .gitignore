@@ -11,3 +11,6 @@ CLIENT.xlsx
 *.db-shm
 *.db-wal
 vapid.json
+
+# Photos envoyées pour demander de l’aide
+WhatsApp Image*
