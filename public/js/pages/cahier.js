@@ -95,11 +95,11 @@ export async function renderCahier(main, date) {
     const who = h('a', { class: 'who', href: `#/clients/${v.client_id}` }, v.client);
     bubble(who, () => h('div', {},
       h('div', { class: 'b-title' }, v.client), h('div', { class: 'b-sub' }, `${v.is_small ? 'Petit client, ' : ''}${v.city}, saisi à ${v.created_at.slice(11, 16)}`)));
-    return h('div', { class: 'slip-line' }, h('span', { class: 'tag versement' }, 'Versement'), h('span', {}, who, h('span', { class: 'muted' }, ` ${v.designation}`)), h('span'), h('span', { class: 'amount' }, fcfa(v.amount)));
+    return h('div', { class: 'slip-line', 'data-v': v.amount }, h('span', { class: 'tag versement' }, 'Versement'), h('span', {}, who, h('span', { class: 'muted' }, ` ${v.designation}`)), h('span'), h('span', { class: 'amount' }, fcfa(v.amount)));
   });
 
   // ---------- Sorties ----------
-  const expLines = d.expenses.map((x) => h('div', { class: 'slip-line' },
+  const expLines = d.expenses.map((x) => h('div', { class: 'slip-line', 'data-v': x.amount },
     h('span', { class: `tag cat-${x.category}` }, catLabel[x.category]), h('span', {}, x.designation || h('span', { class: 'muted' }, 'Sans désignation')),
     write ? h('span', { class: 'row-actions' },
       iconBtn('edit', 'Modifier la dépense', () => editExpense(x, reload)),
@@ -110,7 +110,7 @@ export async function renderCahier(main, date) {
     h('span', { class: 'amount' }, fcfa(x.amount))));
   const catSums = CATS.map(([k, l]) => [k, l, d.expenses.filter((x) => x.category === k).reduce((a, x) => a + x.amount, 0)]).filter(([, , v]) => v);
 
-  const salLines = d.salaries.map((s) => h('div', { class: `slip-line ${s.red ? 'red' : ''}` },
+  const salLines = d.salaries.map((s) => h('div', { class: `slip-line ${s.red ? 'red' : ''}`, 'data-v': s.amount },
     h('span', { class: 'tag', style: s.red ? { background: 'var(--debt-soft)', color: 'var(--debt)' } : null }, 'Salaire'),
     h('span', { class: 'strong' }, s.designation),
     write ? h('span', { class: 'row-actions' },
@@ -131,7 +131,7 @@ export async function renderCahier(main, date) {
   const bankLabel = (b) => h('span', {}, b.designation || h('span', { class: 'muted' }, 'Versement siège'), b.bank ? h('span', { class: 'muted' }, ` · ${b.bank}`) : null);
   const bankLines = d.bank.map((b) => {
     const moved = b.cahier_date && b.cahier_date !== b.date;
-    return h('div', { class: 'slip-line' },
+    return h('div', { class: 'slip-line', 'data-v': b.amount },
       h('span', { class: 'tag' }, b.payment_type),
       h('span', {}, bankLabel(b), moved ? h('span', { class: 'tag moved-tag' }, `${verb(b)} du ${fdate(b.date)}`) : null),
       write ? h('span', { class: 'row-actions' },
@@ -359,7 +359,7 @@ export async function renderCahierSearch(main) {
         h('b', { class: 'num' }, `${fmt(data.fond_debut)} → ${fcfa(data.fond_fin)}`)));
 
     const total = list.reduce((a, l) => a + signed(l), 0);
-    tbody.replaceChildren(...(list.length ? list.map((l) => h('tr', { class: l.red ? 'sal-red' : '' },
+    tbody.replaceChildren(...(list.length ? list.map((l) => h('tr', { class: l.red ? 'sal-red' : '', 'data-v': signed(l) },
       h('td', { class: 'amount' }, h('a', { href: `#/cahier/${l.date}` }, fdate(l.date))),
       h('td', {}, h('span', { class: `tag ${l.kind === 'depense' ? `cat-${l.category}` : ''}`, style: l.red ? { background: 'var(--debt-soft)', color: 'var(--debt)' } : null }, lineLabel(l))),
       h('td', {}, l.kind === 'versement' ? h('a', { href: `#/clients/${l.client_id}` }, l.designation) : (l.designation || h('span', { class: 'muted' }, 'Sans désignation'))),

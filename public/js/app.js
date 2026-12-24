@@ -9,6 +9,7 @@ import { renderSettings } from './pages/settings.js';
 import { renderCalendrier } from './pages/calendrier.js';
 import { diskButton } from './disk.js';
 import './select-search.js'; // listes déroulantes avec recherche, partout
+import './cell-select.js'; // sélection de cases comme dans Excel, avec la somme
 
 const root = $('#app');
 

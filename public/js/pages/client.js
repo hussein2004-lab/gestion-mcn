@@ -33,7 +33,8 @@ export async function renderClient(main, id) {
         write ? iconBtn('more', `Options de ${client.name}`, (e) => popMenu(e.currentTarget, [
           { label: 'Modifier la fiche', onClick: () => editClient(client, cities, reload) },
           { label: 'Supprimer le client', danger: true, onClick: del },
-        ])) : null),
+        ])) : null,
+        write && client.is_small ? promoteBtn(client, reload) : null),
       h('div', { class: 'client-meta' },
         h('span', {}, icon('store'), client.city),
         client.phone ? h('a', { href: `tel:${client.phone.replace(/\s+/g, '')}` }, client.phone) : null,
@@ -99,7 +100,7 @@ export async function renderClient(main, id) {
       h('div', { class: 'panel-head' }, h('h2', {}, 'Historique'), totals),
       transactions.length ? h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher dans l’historique'), fb.el, summary) : null,
       table),
-    write && transactions.length ? h('p', { class: 'xs muted' }, 'Cliquez sur une ligne pour la corriger. Clic droit sur une cellule pour y ajouter une note (coin jaune).') : null);
+    write && transactions.length ? h('p', { class: 'xs muted' }, 'Cliquez sur une ligne pour la corriger. Cliquez-glissez sur des cases pour voir leur somme. Clic droit sur une cellule pour y ajouter une note (coin jaune).') : null);
   draw();
 }
 
@@ -150,7 +151,7 @@ function txRow(t, write, reload, rnotes = {}) {
   };
   const siegeLinked = t.kind === 'impaye' || t.kind === 'frais_impaye';
   const openSiege = () => { location.hash = `#/siege/${t.date.slice(0, 7)}`; };
-  const tr = h('tr', { class: write || siegeLinked ? 'clickable' : '' },
+  const tr = h('tr', { class: write || siegeLinked ? 'clickable' : '', 'data-v': t.amount * t.sign },
     cell('date', fdate(t.date), 'amount op-date'),
     cell('designation', [opTag(t), ' ', h('span', { class: 'strong' }, t.designation)], 'op-desig'),
     cell('amount', (t.sign < 0 ? '−' : '+') + fmt(t.amount), `r amount strong op-amount ${amountClass(t)}`),
@@ -327,6 +328,16 @@ function notesDialog(t, reload, focusCol) {
     } }],
   });
 }
+
+// Petit client qui a trop d'opérations : en un clic, sa ligne devient une page client (opérations, solde et notes gardés)
+export const promoteBtn = (c, then) => h('button', { type: 'button', class: 'btn btn-sm promote-btn', 'aria-label': `Créer la page de ${c.name}`,
+  title: `Sortir ${c.name} des petits clients et lui créer sa propre page`,
+  onclick: async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    if (await attempt(() => PATCH(`/clients/${c.id}`, { is_small: false }), `${c.name} a maintenant sa propre page client`)) then();
+    else btn.disabled = false;
+  } }, icon('user'), h('span', {}, 'Créer sa page'));
 
 export function editClient(c, cities, reload) {
   const name = h('input', { class: 'input', value: c.name, required: true, autofocus: true });

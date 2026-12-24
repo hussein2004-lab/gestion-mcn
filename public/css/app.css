@@ -1291,3 +1291,17 @@ span.note-btn { cursor: default; border: 0; padding: 0; }
 .cities .note-btn.has { padding: 4px 6px; }
 .cities .note-btn.has svg { display: block; }
 .cities .note-btn.has .note-txt { display: none; }
+
+/* ---------- Sélection de cases comme dans Excel (cell-select.js) ---------- */
+tr[data-v] > td:not(.note-col), .slip-line[data-v] { cursor: cell; user-select: none; }
+tr.row-link[data-v] > td:not(.note-col), tr.clickable[data-v] > td:not(.note-col) { cursor: pointer; }
+table.grid tr[data-v] > td.xsel { box-shadow: inset 0 0 0 2px var(--focus); background: rgba(31,95,168,.08) !important; }
+/* Lignes du cahier de jour : la teinte déborde un peu, le texte touche les bords */
+.slip-line.xsel { background: #DCEBF3; box-shadow: -6px 0 0 #DCEBF3, 6px 0 0 #DCEBF3; }
+/* Pendant un glisser, la barre du bas laisse passer la souris vers les cases qu'elle couvre */
+.cell-drag .sel-bar { pointer-events: none; }
+
+/* Petit client : bouton qui lui crée sa propre page */
+.promote-btn { white-space: nowrap; flex: none; }
+.row-actions .promote-btn { margin-right: 4px; }
+@media (max-width: 640px) { .row-actions .promote-btn span { display: none; } }

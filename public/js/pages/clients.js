@@ -4,7 +4,7 @@ import { mount,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
 import { filterBar, entryHead, filterHead, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
-import { editClient, txFields } from './client.js';
+import { editClient, promoteBtn, txFields } from './client.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 
 export async function renderClients(main) {
@@ -391,7 +391,7 @@ function opsPanel({ rows, truncated, totals }, st, notes = {}) {
         tot('versement', 'Versements', sum('versement')), tot('impaye', 'Impayés et frais', sum('impaye')), tot('autre', 'Autre', sum('autre')))),
     rows.length ? h('div', { class: 'ops-scroll' }, h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Client'), h('th', {}, 'Ville'), h('th', {}, 'Désignation'), h('th', { class: 'r' }, 'Montant (F CFA)'), noteHead())),
-      h('tbody', {}, rows.map((t) => h('tr', { class: 'row-link', onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${t.client_id}`; } },
+      h('tbody', {}, rows.map((t) => h('tr', { class: 'row-link', 'data-v': t.amount * t.sign, onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${t.client_id}`; } },
         h('td', { class: 'amount' }, fdate(t.date)),
         h('td', {}, h('a', { href: `#/clients/${t.client_id}` }, t.client), t.is_small ? h('span', { class: 'tag', style: { marginLeft: '6px' } }, 'Petit') : null),
         h('td', { class: 'muted' }, t.city),
@@ -464,7 +464,7 @@ function cityPanel(city, index, match, write, reload, filtered, pick = null, st 
       menuBtn),
     h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Client'), h('th', { class: 'r' }, pick ? 'Opérations (F CFA)' : 'Montant (F CFA)'), noteHead())),
-      h('tbody', {}, clients.length ? clients.map((c) => h('tr', { class: 'row-link',
+      h('tbody', {}, clients.length ? clients.map((c) => h('tr', { class: 'row-link', 'data-v': val(c),
         onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${c.id}`; } },
         h('td', { title: c.name }, h('a', { href: `#/clients/${c.id}` }, c.name)),
         pick ? moveCell(pick.get(c.id)) : balanceCell(c.balance),
@@ -544,7 +544,7 @@ export async function renderSmallClients(main, cityId) {
     h('div', { class: 'crumbs' }, h('a', { href: '#/clients' }, 'Clients'), ' › ', city.name),
     h('div', { class: 'page-head' },
       h('div', {}, h('h1', {}, `Petits clients · ${city.name}`),
-        h('div', { class: 'sub' }, 'Un client par ligne. Cliquez sur un montant pour le corriger, sur + pour en ajouter un.')),
+        h('div', { class: 'sub' }, 'Un client par ligne. Cliquez sur un montant pour le corriger, sur + pour en ajouter un. Trop d’opérations ? « Créer sa page » en fait un client avec sa propre page.')),
       h('div', { class: `balance-box ${total > 0 ? '' : total < 0 ? 'credit-box' : 'zero-box'}` },
         h('div', { class: 'label' }, total < 0 ? 'Avoir total' : 'Solde des petits clients'),
         h('div', { class: `value ${total > 0 ? 'debt' : total < 0 ? 'credit' : ''}` }, fcfa(Math.abs(total))))),
@@ -618,13 +618,14 @@ function smallRow(c, entries, write, reload, cities, notes = {}) {
       await attempt(() => DEL(`/clients/${c.id}`), 'Petit client supprimé') && reload();
   };
   const actions = write ? h('td', { class: 'r' }, h('div', { class: 'row-actions always' },
+    promoteBtn(c, () => { location.hash = `#/clients/${c.id}`; }),
     iconBtn('edit', `Modifier ${c.name}`, () => editClient(c, cities, reload)),
     iconBtn('trash', `Supprimer ${c.name}`, remove, 'danger'))) : null;
-  return h('tr', {},
+  return h('tr', { 'data-v': c.balance },
     h('td', { class: 'small-name', title: c.name },
       h('a', { href: `#/clients/${c.id}` }, c.name),
       contactLine(c)),
-    h('td', {}, h('div', { class: 'small-entries' }, chips, more, add)),
+    h('td', { 'data-v': entries.reduce((a, t) => a + t.amount * t.sign, 0) }, h('div', { class: 'small-entries' }, chips, more, add)),
     balanceCell(c.balance),
     actions,
     noteCell('client', c.id, notes, write, c.name));
