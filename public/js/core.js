@@ -58,6 +58,8 @@ const ICONS = {
   undo: 'M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
   drive: 'M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01',
   check: 'M20 6 9 17l-5-5',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+  upload: 'M12 21V9M7 14l5-5 5 5M4 3h16',
 };
 export function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

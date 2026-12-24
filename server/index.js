@@ -2,7 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const express = require('express');
 const cookieParser = require('cookie-parser');
-const { db, getSettings, tx, DATA_DIR } = require('./db');
+const { db, getSettings, getPrivate, setPrivate, tx, DATA_DIR } = require('./db');
 const A = require('./auth');
 const mail = require('./mail');
 
@@ -53,6 +53,49 @@ api.post('/setup', wrap((req, res) => {
   setSessionCookie(res, r.lastInsertRowid);
   res.json({ ok: true });
 }));
+
+// Nouveau PC sans données : reprendre une sauvegarde au lieu de créer le gérant.
+// Seulement tant qu'aucun compte n'existe (même droit que créer le premier gérant).
+const backup = require('./backup');
+const mailbackup = require('./mailbackup');
+const rawFile = express.raw({ type: () => true, limit: '500mb' });
+const noUsersYet = (req, res, next) => (db.prepare('SELECT COUNT(*) c FROM users').get().c === 0 ? next()
+  : res.status(400).json({ error: 'Des comptes existent déjà : connectez-vous, puis Paramètres > Sauvegardes.' }));
+// Fichier .db ou .db.gz (pièce jointe téléchargée, clé USB…) → restauration puis redémarrage
+function restoreUploaded(req, res) {
+  if (!Buffer.isBuffer(req.body) || req.body.length < 100) return res.status(400).json({ error: 'Fichier vide ou absent' });
+  let file;
+  try {
+    file = backup.bufferToFile(req.body);
+    const r = backup.prepareRestoreFile(file, str(req.get('x-file-name'), 120) || 'fichier');
+    res.on('finish', () => setTimeout(() => process.exit(0), 300));
+    res.json({ ok: true, ...r });
+  } catch (e) { res.status(400).json({ error: `Restauration impossible : ${/incorrect header|unexpected end/i.test(e.message) ? 'ce fichier n’est pas une sauvegarde Gestion' : e.message}` }); }
+  finally { if (file) fs.rmSync(file, { force: true }); }
+}
+// Dernière sauvegarde de la boîte mail → restauration (la boîte reste réglée pour les prochains envois)
+async function restoreFromMail(acc, res) {
+  let got;
+  try {
+    got = await mailbackup.fetchLatest(acc);
+    const r = backup.prepareRestoreFile(got.file, got.name, { vapid: got.vapid, mailAccount: {
+      mail_user: acc.user, mail_pass: acc.pass, mail_smtp_host: acc.smtpHost, mail_smtp_port: acc.smtpPort, mail_imap_host: acc.imapHostSet } });
+    res.on('finish', () => setTimeout(() => process.exit(0), 300));
+    res.json({ ok: true, ...r, date: got.date });
+  } catch (e) { res.status(400).json({ error: `Récupération impossible : ${e.message}` }); }
+  finally { if (got?.file) fs.rmSync(got.file, { force: true }); }
+}
+// Boîte mail tapée dans un formulaire : adresse, mot de passe d'application, serveurs (facultatifs, sinon d'après l'adresse)
+function accountFromBody(b, keepPass) {
+  const user = str(b.user, 200).toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(user)) throw httpError(400, 'Adresse e-mail invalide');
+  const pass = String(b.pass || '').replace(/\s+/g, '') || keepPass || ''; // Google affiche le mot de passe par groupes de 4
+  if (!pass) throw httpError(400, 'Mot de passe d’application requis');
+  const smtpHost = str(b.smtpHost, 120), smtpPort = Number(b.smtpPort) || '', imapHost = str(b.imapHost, 120);
+  return { ...mail.account({ user, pass, smtpHost, smtpPort, imapHost }), smtpHost, smtpPort, imapHostSet: imapHost };
+}
+api.post('/setup/restore-file', noUsersYet, rawFile, restoreUploaded);
+api.post('/setup/restore-mail', noUsersYet, wrap(async (req, res) => restoreFromMail(accountFromBody(req.body || {}), res)));
 
 // ---------- Connexion ----------
 api.post('/login', wrap((req, res) => {
@@ -206,13 +249,48 @@ api.get('/clients/overview', A.can('clients', 'read'), (req, res) => {
   res.json({ cities: out });
 });
 
+// Sort une ville de sa direction. Si c'est elle qui portait le groupe, la ville suivante prend le relais.
+function leaveDirection(id) {
+  const next = db.prepare('SELECT id FROM cities WHERE direction=? ORDER BY position, name').get(id);
+  if (next) {
+    db.prepare('UPDATE cities SET direction=? WHERE direction=?').run(next.id, id);
+    db.prepare('UPDATE cities SET direction=NULL WHERE id=?').run(next.id);
+  }
+  db.prepare('UPDATE cities SET direction=NULL WHERE id=?').run(id);
+}
+// Met une ville dans la direction d'une autre (target vide : sa propre direction)
+function setDirection(id, target) {
+  const root = (c) => c.direction || c.id;
+  const city = db.prepare('SELECT * FROM cities WHERE id=?').get(Number(id));
+  if (!city) throw httpError(404, 'Ville introuvable');
+  if (!target) return leaveDirection(city.id);
+  const to = db.prepare('SELECT * FROM cities WHERE id=?').get(Number(target));
+  if (!to) throw httpError(400, 'Direction inconnue');
+  if (root(to) === root(city)) return;
+  leaveDirection(city.id);
+  db.prepare('UPDATE cities SET direction=? WHERE id=?').run(root(to), city.id);
+}
+
 api.post('/cities', A.can('clients', 'write'), wrap((req, res) => {
   const name = str(req.body.name, 60);
   if (!name) throw httpError(400, 'Nom de ville requis');
   if (db.prepare('SELECT 1 FROM cities WHERE name=?').get(name)) throw httpError(400, 'Cette ville existe déjà');
   const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 p FROM cities').get().p;
-  const r = db.prepare('INSERT INTO cities(name,position) VALUES (?,?)').run(name, pos);
-  res.json({ id: Number(r.lastInsertRowid) });
+  const id = tx(() => {
+    const newId = Number(db.prepare('INSERT INTO cities(name,position) VALUES (?,?)').run(name, pos).lastInsertRowid);
+    if (req.body.direction) setDirection(newId, req.body.direction);
+    return newId;
+  });
+  res.json({ id });
+}));
+// Ordre des villes : ids de toutes les villes, colonne après colonne
+api.put('/cities/order', A.can('clients', 'write'), wrap((req, res) => {
+  const ids = Array.isArray(req.body.ids) ? req.body.ids.map(Number) : [];
+  const known = db.prepare('SELECT id FROM cities').all().map((c) => c.id);
+  if (ids.length !== known.length || new Set(ids).size !== ids.length || !known.every((id) => ids.includes(id)))
+    throw httpError(400, 'La liste des villes a changé : rechargez la page');
+  tx(() => ids.forEach((id, i) => db.prepare('UPDATE cities SET position=? WHERE id=?').run(i + 1, id)));
+  res.json({ ok: true });
 }));
 api.patch('/cities/:id', A.can('clients', 'write'), wrap((req, res) => {
   if (req.body.name !== undefined) {
@@ -220,13 +298,17 @@ api.patch('/cities/:id', A.can('clients', 'write'), wrap((req, res) => {
     if (!name) throw httpError(400, 'Nom de ville requis');
     db.prepare('UPDATE cities SET name=? WHERE id=?').run(name, req.params.id);
   }
+  if (req.body.direction !== undefined) tx(() => setDirection(req.params.id, req.body.direction));
   if (req.body.position !== undefined) db.prepare('UPDATE cities SET position=? WHERE id=?').run(Number(req.body.position) || 0, req.params.id);
   res.json({ ok: true });
 }));
 api.delete('/cities/:id', A.can('clients', 'write'), wrap((req, res) => {
   const n = db.prepare('SELECT COUNT(*) c FROM clients WHERE city_id=?').get(req.params.id).c;
   if (n) throw httpError(400, `Impossible : ${n} client(s) sont rattachés à cette ville. Déplacez-les ou supprimez-les d'abord.`);
-  db.prepare('DELETE FROM cities WHERE id=?').run(req.params.id);
+  tx(() => {
+    leaveDirection(Number(req.params.id));
+    db.prepare('DELETE FROM cities WHERE id=?').run(req.params.id);
+  });
   res.json({ ok: true });
 }));
 
@@ -798,7 +880,6 @@ api.get('/dashboard', (req, res) => {
 api.use('/calendrier', A.can('calendrier', 'read'), require('./calendrier'));
 
 // ---------- Sauvegardes (gérant uniquement) ----------
-const backup = require('./backup');
 const ownerOnly = (req, res, next) => (req.user && req.user.is_owner ? next() : res.status(403).json({ error: 'Réservé au gérant' }));
 api.get('/backup', ownerOnly, wrap(async (req, res) => { await backup.refreshDisk(); res.json(backup.getStatus()); }));
 api.post('/backup', ownerOnly, wrap(async (req, res) => {
@@ -830,6 +911,48 @@ api.get('/backup/download', ownerOnly, wrap((req, res) => {
   const file = backup.freshCopy();
   res.download(file, `gestion-sauvegarde-${today()}.db`, () => fs.rmSync(file, { force: true }));
 }));
+// Boîte mail des sauvegardes : réglage, essai, envoi immédiat, récupération
+api.get('/backup/email', ownerOnly, (req, res) => res.json({ ...mailbackup.status(),
+  smtpHost: getPrivate('mail_smtp_host') || '', smtpPort: getPrivate('mail_smtp_port') || '', imapHost: getPrivate('mail_imap_host') || '',
+  provider: mail.provider(getPrivate('mail_user'))?.name || null }));
+api.put('/backup/email', ownerOnly, wrap(async (req, res) => {
+  const b = req.body || {};
+  const old = getPrivate('mail_user');
+  const acc = accountFromBody(b, str(b.user, 200).toLowerCase() === old ? getPrivate('mail_pass') : '');
+  const to = str(b.to, 200).toLowerCase() || acc.user;
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw httpError(400, 'Adresse de réception invalide');
+  const every = mailbackup.EVERY.includes(Number(b.every)) ? Number(b.every) : 6;
+  // On vérifie l'envoi ET la lecture : la récupération sur un nouveau PC passe par la lecture
+  try { await mail.verifyAccount(acc); } catch (e) { throw httpError(400, `Envoi impossible : ${e.message}`); }
+  try { await mailbackup.verifyImap(acc); } catch (e) { throw httpError(400, `Lecture de la boîte impossible : ${e.message}`); }
+  tx(() => {
+    setPrivate('mail_user', acc.user); setPrivate('mail_pass', acc.pass);
+    setPrivate('mail_smtp_host', acc.smtpHost); setPrivate('mail_smtp_port', acc.smtpPort); setPrivate('mail_imap_host', acc.imapHostSet);
+    setPrivate('mail_to', to === acc.user ? null : to); setPrivate('mail_every', every); setPrivate('mail_backup', b.on === false ? '0' : null);
+  });
+  // Première sauvegarde envoyée tout de suite : la boîte a de quoi tout restaurer dès maintenant
+  const st = backup.runBackup(true);
+  const m = st.lastFile ? await mailbackup.maybeSend(path.join(st.dir, st.lastFile), true) : mailbackup.status();
+  res.json({ ...backup.getStatus(), mail: m });
+}));
+api.delete('/backup/email', ownerOnly, (req, res) => {
+  tx(() => ['mail_user', 'mail_pass', 'mail_smtp_host', 'mail_smtp_port', 'mail_imap_host', 'mail_to', 'mail_every', 'mail_backup'].forEach((k) => setPrivate(k, null)));
+  res.json(backup.getStatus());
+});
+api.post('/backup/email/send', ownerOnly, wrap(async (req, res) => {
+  if (!mail.savedAccount()) throw httpError(400, 'Réglez d’abord la boîte mail');
+  const st = backup.runBackup(true);
+  if (st.error) throw httpError(500, `Sauvegarde impossible : ${st.error}`);
+  const m = await mailbackup.maybeSend(path.join(st.dir, st.lastFile), true);
+  if (m.error) throw httpError(502, m.error);
+  res.json({ ...backup.getStatus(), mail: m });
+}));
+api.post('/backup/restore-mail', ownerOnly, wrap(async (req, res) => {
+  const acc = mail.savedAccount();
+  if (!acc) throw httpError(400, 'Réglez d’abord la boîte mail');
+  return restoreFromMail({ ...acc, smtpHost: getPrivate('mail_smtp_host'), smtpPort: getPrivate('mail_smtp_port'), imapHostSet: getPrivate('mail_imap_host') }, res);
+}));
+api.post('/backup/restore-file', ownerOnly, rawFile, restoreUploaded);
 backup.start();
 
 // ---------- Erreurs ----------

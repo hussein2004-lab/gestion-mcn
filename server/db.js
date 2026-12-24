@@ -51,6 +51,13 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 
+-- Réglages réservés au gérant, jamais envoyés aux autres comptes (boîte mail des sauvegardes…).
+-- Ils sont dans la base : une sauvegarde restaurée sur un nouveau PC les ramène avec elle.
+CREATE TABLE IF NOT EXISTS private_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS cities (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -177,6 +184,15 @@ if (db.prepare('SELECT COUNT(*) c FROM banks').get().c === 0) {
 const clientCols = db.prepare('PRAGMA table_info(clients)').all().map((c) => c.name);
 if (!clientCols.includes('email')) db.exec('ALTER TABLE clients ADD COLUMN email TEXT');
 if (!clientCols.includes('ncc')) db.exec('ALTER TABLE clients ADD COLUMN ncc TEXT');
+// Direction d'une ville : les villes d'une même direction sont superposées dans une colonne de la page Clients.
+// direction = id de la ville qui porte le groupe ; vide = la ville a sa propre direction.
+if (!db.prepare('PRAGMA table_info(cities)').all().some((c) => c.name === 'direction')) {
+  db.exec('ALTER TABLE cities ADD COLUMN direction INTEGER');
+  // Premier rangement : Issia, Saïoua et Sinfra sont sur la même direction
+  const same = db.prepare('SELECT id, name FROM cities ORDER BY position, name').all()
+    .filter((c) => ['ISSIA', 'SAYWA', 'SAIOUA', 'SINFRA'].includes(c.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase()));
+  for (const c of same.slice(1)) db.prepare('UPDATE cities SET direction=? WHERE id=?').run(same[0].id, c.id);
+}
 // Nomenclature spéciale d'une opération (identifiant pris dans le paramètre special_kinds)
 const txCols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name);
 if (!txCols.includes('kind')) db.exec('ALTER TABLE transactions ADD COLUMN kind TEXT');
@@ -219,6 +235,12 @@ function getSettings() {
   return out;
 }
 
+const getPrivate = (k) => db.prepare('SELECT value FROM private_settings WHERE key=?').get(k)?.value ?? null;
+function setPrivate(k, v) {
+  if (v === null || v === undefined || v === '') db.prepare('DELETE FROM private_settings WHERE key=?').run(k);
+  else db.prepare('INSERT INTO private_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, String(v));
+}
+
 // Transaction utilitaire
 function tx(fn) {
   db.exec('BEGIN');
@@ -232,4 +254,4 @@ function tx(fn) {
   }
 }
 
-module.exports = { db, getSettings, tx, DATA_DIR };
+module.exports = { db, getSettings, getPrivate, setPrivate, tx, DATA_DIR };

@@ -148,7 +148,7 @@ export function restoreBackup() {
 }
 
 // Pendant le redémarrage : un message, puis la page se recharge quand Gestion répond à nouveau
-async function waitRestart(r) {
+export async function waitRestart(r) {
   const msg = h('p', { style: { margin: 0 } }, 'Restauration en cours, Gestion redémarre… (quelques secondes)');
   modal({ title: 'Restauration', body: h('div', { class: 'disk-pick' }, msg,
     h('p', { class: 'xs muted', style: { margin: 0 } }, `${r.clients} clients et ${r.cities} villes dans cette sauvegarde.`)), actions: [] });

@@ -1,5 +1,5 @@
 import { mount,
-  h, GET, POST, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, promptDialog,
+  h, GET, POST, PATCH, PUT, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, promptDialog,
   popMenu, bubble, segmented, amountInput, dateInput, parseAmount, toast, typeLabel, state, kindOf, opTag, opLabel,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
@@ -17,12 +17,22 @@ export async function renderClients(main) {
   const grandEl = h('div');
   const opsEl = h('div');
 
-  const addCity = async () => {
-    const name = await promptDialog('Ajouter une ville', 'Nom de la ville', '', 'Ajouter la ville');
-    if (name && await attempt(() => POST('/cities', { name }), `Ville « ${name} » ajoutée`)) {
-      sessionStorage.setItem('showCity', name); // la nouvelle ville sera amenée à l'écran
-      reload();
-    }
+  const addCity = () => {
+    const input = h('input', { class: 'input', required: true, autofocus: true });
+    const dir = directionSelect(cities);
+    modal({
+      title: 'Ajouter une ville',
+      body: [h('label', { class: 'field' }, h('span', {}, 'Nom de la ville'), input),
+        cities.length ? h('label', { class: 'field' }, h('span', {}, 'Direction'), dir) : null],
+      actions: [{ label: 'Annuler' }, { label: 'Ajouter la ville', class: 'btn-primary', submit: true, onClick: async (close) => {
+        const name = input.value.trim();
+        if (!name) return input.focus();
+        if (await attempt(() => POST('/cities', { name, direction: Number(dir.value) || null }), `Ville « ${name} » ajoutée`)) {
+          sessionStorage.setItem('showCity', name); // la nouvelle ville sera amenée à l'écran
+          close(); reload();
+        }
+      } }],
+    });
   };
 
   const fb = filterBar('clients', ['q', 'city', 'status', 'type', 'period'], () => draw(),
@@ -44,7 +54,13 @@ export async function renderClients(main) {
 
     // Pendant une recherche ou un filtre d'opérations, on ne garde que les villes concernées
     const visible = q || pick ? shown.filter((c) => [...c.clients, ...c.small].some(match)) : shown;
-    grid.replaceChildren(...visible.map((city) => cityPanel(city, cities.indexOf(city), match, write, reload, Boolean(q || st.status || pick), pick, st, notes)));
+    // Une colonne par direction ; le nom de la direction s'affiche dès que des villes sont regroupées
+    const grouped = cities.some((c) => c.direction);
+    const panelOf = (city) => cityPanel(city, cities, match, write, reload, Boolean(q || st.status || pick), pick, st, notes);
+    const names = Object.fromEntries(directionsOf(cities).map((d) => [d.id, d.name]));
+    grid.replaceChildren(...directionsOf(visible).map((d) => h('div', { class: 'direction' },
+      grouped ? h('h2', { class: 'direction-head' }, icon('pin'), h('span', {}, `Direction ${names[d.id]}`)) : null,
+      d.cities.map(panelOf))));
     if ((q || pick) && !visible.length) grid.replaceChildren(h('div', { class: 'panel empty', style: { gridColumn: '1/-1' } },
       h('strong', {}, 'Aucun client ne correspond'), pick ? 'Aucune opération pour ces filtres.' : `« ${st.q} »`));
     if (!cities.length) grid.replaceChildren(h('div', { class: 'panel empty', style: { gridColumn: '1/-1' } },
@@ -106,58 +122,59 @@ export async function renderClients(main) {
       h('div', { class: 'toolbar' }, write ? h('button', { class: 'btn btn-primary', onclick: addCity }, icon('plus'), 'Ajouter une ville') : null)),
     write && cities.length ? quickEntry(cities, reload) : null,
     cities.length ? h('div', { class: 'panel panel-filters standalone filter-zone' }, filterHead(), fb.el) : null,
-    statsEl, opsEl, cityScroller(grid), grid, grandEl);
+    statsEl, opsEl, grid, grandEl);
   draw();
   // Après l'ajout d'une ville : on fait défiler jusqu'à elle
   const added = sessionStorage.getItem('showCity');
   if (added) {
     sessionStorage.removeItem('showCity');
-    const panel = [...grid.children].find((p) => p.getAttribute('aria-label') === added);
-    if (panel) requestAnimationFrame(() => {
-      grid.scrollTo({ left: panel.offsetLeft - grid.offsetLeft - 12, behavior: 'smooth' });
-      grid.previousElementSibling?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    });
+    const panel = [...grid.querySelectorAll('.city')].find((p) => p.getAttribute('aria-label') === added);
+    if (panel) requestAnimationFrame(() => panel.scrollIntoView({ block: 'center', behavior: 'smooth' }));
   }
 }
 
-// Barre de défilement des villes, en haut des tableaux et toujours visible (collée sous la barre du haut),
-// avec des flèches pour passer d'une ville à l'autre. Elle se cache s'il n'y a rien à faire défiler.
-function cityScroller(grid) {
-  const inner = h('div', { class: 'cs-inner' });
-  const track = h('div', { class: 'cs-track', 'aria-hidden': 'true' }, inner);
-  const step = (dir) => {
-    const w = grid.firstElementChild?.getBoundingClientRect().width || 280;
-    grid.scrollBy({ left: dir * (w + 12), behavior: 'smooth' });
-  };
-  const prev = iconBtn('chevL', 'Villes précédentes', () => step(-1), 'cs-btn');
-  const next = iconBtn('chevR', 'Villes suivantes', () => step(1), 'cs-btn');
-  const bar = h('div', { class: 'city-scroller' }, prev, track, next);
-  let syncing = false;
-  const update = () => {
-    const over = grid.scrollWidth - grid.clientWidth > 2 && getComputedStyle(grid).overflowX === 'auto';
-    bar.hidden = !over;
-    if (!over) return;
-    bar.style.top = `${(document.querySelector('.topbar')?.offsetHeight || 0) + 6}px`;
-    inner.style.width = `${grid.scrollWidth * (track.clientWidth / grid.clientWidth)}px`;
-    syncing = true; track.scrollLeft = grid.scrollLeft * (track.scrollWidth - track.clientWidth) / Math.max(1, grid.scrollWidth - grid.clientWidth);
-    prev.disabled = grid.scrollLeft <= 2;
-    next.disabled = grid.scrollLeft >= grid.scrollWidth - grid.clientWidth - 2;
-  };
-  grid.addEventListener('scroll', update, { passive: true });
-  track.addEventListener('scroll', () => {
-    if (syncing) { syncing = false; return; }
-    grid.scrollLeft = track.scrollLeft * (grid.scrollWidth - grid.clientWidth) / Math.max(1, track.scrollWidth - track.clientWidth);
-  }, { passive: true });
-  // La molette sur la barre fait défiler les villes de gauche à droite
-  bar.addEventListener('wheel', (e) => {
-    if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-    e.preventDefault(); grid.scrollLeft += e.deltaY;
-  }, { passive: false });
-  new ResizeObserver(update).observe(grid);
-  new MutationObserver(update).observe(grid, { childList: true });
-  addEventListener('resize', update);
-  requestAnimationFrame(update);
-  return bar;
+// ---------- Directions : une colonne par direction, ses villes superposées ----------
+// Les colonnes suivent l'ordre des villes ; une direction porte le nom de sa première ville.
+function directionsOf(cities) {
+  const groups = new Map();
+  for (const c of cities) {
+    const k = c.direction || c.id;
+    groups.set(k, [...(groups.get(k) || []), c]);
+  }
+  return [...groups].map(([id, list]) => ({ id, name: list[0].name, cities: list }));
+}
+const directionSelect = (cities, city = null) => h('select', { class: 'select input', 'aria-label': 'Direction' },
+  h('option', { value: '' }, 'Seule, dans sa propre colonne'),
+  directionsOf(cities).map((d) => ({ ...d, others: d.cities.filter((c) => c.id !== city?.id) })).filter((d) => d.others.length)
+    .map((d) => h('option', { value: d.others[0].id, selected: Boolean(city) && d.cities.some((c) => c.id === city.id) },
+      `Avec ${d.others.map((c) => c.name).join(', ')}`)));
+
+function directionDialog(city, cities, reload) {
+  const sel = directionSelect(cities, city);
+  modal({
+    title: `Direction de ${city.name}`,
+    body: [h('label', { class: 'field' }, h('span', {}, 'Placer cette ville'), sel),
+      h('p', { class: 'xs muted', style: { margin: 0 } }, 'Les villes d’une même direction sont superposées dans la même colonne.')],
+    actions: [{ label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
+      if (await attempt(() => PATCH(`/cities/${city.id}`, { direction: Number(sel.value) || null }), 'Direction enregistrée')) { close(); reload(); }
+    } }],
+  });
+}
+
+// Déplacements proposés dans le menu d'une ville : monter / descendre dans sa colonne, colonne à gauche / à droite
+function moveItems(city, cities, reload) {
+  const dirs = directionsOf(cities);
+  const d = dirs.findIndex((x) => x.cities.includes(city));
+  const i = dirs[d].cities.indexOf(city);
+  const swap = (list, a, b) => { const l = [...list]; [l[a], l[b]] = [l[b], l[a]]; return l; };
+  const save = (list) => attempt(() => PUT('/cities/order', { ids: list.flatMap((x) => x.cities.map((c) => c.id)) })).then(reload);
+  const inside = (to) => save(dirs.map((x, k) => (k === d ? { cities: swap(x.cities, i, to) } : x)));
+  return [
+    i > 0 ? { label: 'Monter', onClick: () => inside(i - 1) } : null,
+    i < dirs[d].cities.length - 1 ? { label: 'Descendre', onClick: () => inside(i + 1) } : null,
+    d > 0 ? { label: 'Colonne vers la gauche', onClick: () => save(swap(dirs, d, d - 1)) } : null,
+    d < dirs.length - 1 ? { label: 'Colonne vers la droite', onClick: () => save(swap(dirs, d, d + 1)) } : null,
+  ];
 }
 
 // ---------- Saisie rapide depuis la page Clients ----------
@@ -418,7 +435,7 @@ function balanceCell(b) {
   return h('td', { class: 'r amount muted' }, '0', h('span', { class: 'pill solde' }, 'Soldé'));
 }
 
-function cityPanel(city, index, match, write, reload, filtered, pick = null, st = {}, notes = {}) {
+function cityPanel(city, cities, match, write, reload, filtered, pick = null, st = {}, notes = {}) {
   const clients = city.clients.filter(match);
   const smallMatch = city.small.filter(match);
   // Avec un filtre d'opérations, les montants sont ceux des opérations retenues (et non les soldes)
@@ -430,7 +447,8 @@ function cityPanel(city, index, match, write, reload, filtered, pick = null, st 
       const name = await promptDialog('Renommer la ville', 'Nouveau nom', city.name);
       if (name && name !== city.name) await attempt(() => PATCH(`/cities/${city.id}`, { name }), 'Ville renommée') && reload();
     } },
-    { label: 'Déplacer vers la gauche', onClick: () => attempt(() => PATCH(`/cities/${city.id}`, { position: city.position - 1.5 })).then(reload) },
+    cities.length > 1 ? { label: 'Changer de direction', onClick: () => directionDialog(city, cities, reload) } : null,
+    ...moveItems(city, cities, reload),
     { label: 'Supprimer la ville', danger: true, onClick: async () => {
       if (await confirmDialog('Supprimer la ville', `Supprimer « ${city.name} » ? Seule une ville sans client peut être supprimée.`))
         await attempt(() => DEL(`/cities/${city.id}`), 'Ville supprimée') && reload();

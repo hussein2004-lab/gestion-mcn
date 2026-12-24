@@ -14,6 +14,7 @@ const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const { execFile } = require('child_process');
 const { db, DATA_DIR } = require('./db');
+const mailbackup = require('./mailbackup');
 
 const ROOT = path.join(__dirname, '..');
 const PREFIX = 'gestion-';
@@ -211,6 +212,8 @@ function runBackup(force = false) {
     if (dt) status.diskOkAt = status.copies.every((c) => c.ok) ? Date.now() : 0;
     const st = fs.statSync(file);
     Object.assign(status, { last: st.mtime.toISOString(), lastFile: name, error: null });
+    // Copie dans la boîte mail du gérant (si elle est réglée) : en arrière-plan, sans bloquer
+    mailbackup.maybeSend(file).catch((e) => console.error('Sauvegarde par e-mail :', e.message));
   } catch (e) {
     status.error = e.message;
     console.error('Sauvegarde impossible :', e.message);
@@ -232,7 +235,7 @@ function getStatus() {
     diskState = { serial: want.serial, label: want.label, letter: disk.letter, connected: Boolean(disk.letter), synced, pending,
       error: disk.letter ? (status.copies.find((c) => !c.ok)?.error || null) : null };
   }
-  return { ...status, disk: diskState, dir, count: files.length, keep: keep(), copyTo: copyDirs(),
+  return { ...status, disk: diskState, mail: mailbackup.status(), dir, count: files.length, keep: keep(), copyTo: copyDirs(),
     files: files.slice(-10).reverse().map((f) => ({ name: f, size: fs.statSync(path.join(dir, f)).size })) };
 }
 
@@ -349,6 +352,12 @@ function prepareRestore(source, name) {
   if (!dir) throw new Error('Le disque de sauvegarde n’est pas branché');
   const file = path.join(dir, name);
   if (!fs.existsSync(file)) throw new Error('Sauvegarde introuvable');
+  return prepareRestoreFile(file, name);
+}
+
+// Même chose pour un fichier venu d'ailleurs (téléchargé, reçu par e-mail).
+// mailAccount : boîte mail à garder dans la sauvegarde restaurée (celle qui vient de servir à la récupérer).
+function prepareRestoreFile(file, name, { vapid, mailAccount } = {}) {
   const info = checkBackup(file);
   const now = new Date();
   const p2 = (n) => String(n).padStart(2, '0');
@@ -359,8 +368,19 @@ function prepareRestore(source, name) {
   for (const f of olds.slice(0, Math.max(0, olds.length - 10))) fs.rmSync(path.join(backupDir(), f), { force: true });
   const pending = path.join(DATA_DIR, 'restauration.db');
   fs.copyFileSync(file, pending + '.tmp');
+  if (mailAccount) {
+    const w = new DatabaseSync(pending + '.tmp');
+    try {
+      w.exec('CREATE TABLE IF NOT EXISTS private_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      const up = w.prepare('INSERT INTO private_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+      for (const [k, v] of Object.entries(mailAccount)) if (v) up.run(k, String(v));
+      // Les envois repartent vers la boîte qui vient de servir, jamais vers une autre adresse lue dans le fichier
+      w.prepare("DELETE FROM private_settings WHERE key='mail_to'").run();
+    } finally { w.close(); }
+  }
   checkBackup(pending + '.tmp'); // la copie aussi doit être bonne
   fs.renameSync(pending + '.tmp', pending);
+  if (vapid) fs.writeFileSync(path.join(DATA_DIR, 'vapid.json'), vapid);
   return { ...info, name, safety };
 }
 
@@ -377,4 +397,12 @@ SANS INTERNET / SANS GITHUB
   Suivre RESTAURER.txt dans le dossier « Sauvegardes ».
 `;
 
-module.exports = { start, runBackup, getStatus, freshCopy, listDisks, refreshDisk, setDisk, listRestorable, prepareRestore };
+// Fichier reçu (téléversé ou lu dans la boîte mail) : .db ou .db.gz → fichier .db temporaire dans data/
+function bufferToFile(buf) {
+  if (buf[0] === 0x1f && buf[1] === 0x8b) buf = require('zlib').gunzipSync(buf);
+  const file = path.join(DATA_DIR, `fichier-${Date.now()}.db`);
+  fs.writeFileSync(file, buf);
+  return file;
+}
+
+module.exports = { start, runBackup, getStatus, freshCopy, listDisks, refreshDisk, setDisk, listRestorable, prepareRestore, prepareRestoreFile, bufferToFile };

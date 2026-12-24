@@ -890,16 +890,14 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .slip-line.moved-out .amount { text-decoration: line-through; }
 .nature-cell { display: inline-flex; align-items: center; gap: 0; white-space: nowrap; }
 .nature-cell .moved-tag { margin-left: 6px; }
-/* Toutes les villes sur une seule ligne (défilement horizontal s'il y en a trop) */
-.cities {
-  grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(270px, 1fr);
-  overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x proximity;
-}
-.cities > * { scroll-snap-align: start; }
-@media (max-width: 640px) {
-  .cities { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: 1fr; overflow-x: visible; }
-}
-/* Cartes de ville sur une ligne : rien de coupé */
+/* Une colonne par direction, ses villes superposées ; les colonnes passent à la ligne, sans défilement de côté */
+.cities { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.direction { display: grid; gap: 12px; align-content: start; }
+.direction > * { min-width: 0; }
+.direction-head { display: flex; align-items: center; gap: 6px; padding: 2px 4px; font-size: var(--fs-sm); font-weight: 700; color: var(--ink-2); }
+.direction-head svg { flex: none; width: 16px; height: 16px; color: var(--primary); }
+.direction-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Cartes de ville : rien de coupé */
 .cities { gap: 12px; }
 .cities .city-head { gap: 8px; padding: 10px 8px 10px 10px; }
 .cities .city-icon { width: 30px; height: 30px; }
@@ -1265,27 +1263,7 @@ span.note-btn { cursor: default; border: 0; padding: 0; }
   .note-btn { max-width: 100%; }
 }
 
-/* ---------- Défilement des villes : barre en haut, collée sous la barre du haut ---------- */
-.city-scroller {
-  position: sticky; z-index: 6; display: flex; align-items: center; gap: 8px;
-  margin: 0 0 8px; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line);
-  border-radius: 12px; box-shadow: 0 2px 8px rgba(20, 40, 60, .06);
-}
-.city-scroller[hidden] { display: none; }
-.city-scroller .cs-btn { flex: none; }
-.city-scroller .cs-btn:disabled { opacity: .35; cursor: default; }
-.cs-track { flex: 1; overflow-x: auto; overflow-y: hidden; height: 16px; scrollbar-width: auto; }
-.cs-inner { height: 1px; }
-.cs-track::-webkit-scrollbar { height: 12px; }
-.cs-track::-webkit-scrollbar-thumb { background: var(--tint, #8aa); border-radius: 8px; }
-.cs-track::-webkit-scrollbar-track { background: var(--steel-2); border-radius: 8px; }
-/* L'ancienne barre du bas reste, plus discrète */
-.cities { scrollbar-width: thin; }
-@media (max-width: 640px) { .city-scroller { display: none; } }
-/* Cartes de ville un peu plus larges depuis la colonne Note : les noms ne se coupent plus en plein mot */
-.cities { grid-auto-columns: minmax(330px, 1fr); }
 .cities .city table.grid td:first-child { overflow-wrap: break-word; }
-@media (max-width: 640px) { .cities { grid-auto-columns: auto; } }
 /* Note remplie : texte dans les tableaux larges ; dans les cartes de ville, une icône jaune (texte au survol) */
 .note-btn.has svg { display: none; }
 .cities .note-btn.has { padding: 4px 6px; }
