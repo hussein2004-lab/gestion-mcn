@@ -3,7 +3,7 @@ import { mount,
   segmented, amountInput, dateInput, parseAmount, toast, localToday, state,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
-import { filterBar, entryHead, filterHead, isActive, norm } from '../filters.js';
+import { filterBar, entryHead, filterHead, isActive, hasPeriod, periodLabel, seedFilter, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
 const COLS = [
@@ -86,7 +86,9 @@ export async function renderSiege(main, ym, part) {
   const page = part === 'fin' ? parts[parts.length - 1]
     : parts[Number(part) - 1] || (ym === thisMonth ? partOf(today, inventories) : parts[0]);
   const reload = () => renderSiege(main, ym, String(page.idx));
-  const goHref = (href) => { location.hash = href; };
+  // Changer de mois ou de partie : la période choisie dans les filtres ne s'applique plus
+  const clearPeriod = () => seedFilter('siegeMois', { from: '', to: '' });
+  const goHref = (href) => { clearPeriod(); if (location.hash === href) renderSiege(main, ym, part); else location.hash = href; };
   const goDate = (date) => goHref(partOf(date, inventories).href);
 
   // Partie précédente : dans le même mois, ou la dernière partie du mois d'avant
@@ -99,25 +101,38 @@ export async function renderSiege(main, ym, part) {
   const report = all.filter((e) => e.date < page.from).reduce((a, e) => a + signed(e), 0);
   const entries = all.filter((e) => e.date >= page.from && e.date <= page.to);
   const solde = report + entries.reduce((a, e) => a + signed(e), 0);
-  const ctx = { page, prev, report, solde };
+  const monthView = { page, prev, report, solde, entries };
+  // Période choisie dans les filtres : toutes les lignes de ces dates, quel que soit le mois affiché.
+  // Le solde reporté est alors celui de la veille du premier jour.
+  const viewOf = (st) => {
+    if (!hasPeriod(st)) return monthView;
+    const from = st.from || [all[0]?.date || today, st.to].sort()[0];
+    const to = st.to || [all[all.length - 1]?.date || today, today, from].sort()[2];
+    const before = all.filter((e) => e.date < from).reduce((a, e) => a + signed(e), 0);
+    const inside = all.filter((e) => e.date >= from && e.date <= to);
+    return {
+      period: true, entries: inside, report: before, solde: before + inside.reduce((a, e) => a + signed(e), 0),
+      page: { from, to, label: periodLabel({ from, to }), end: fdate(to) }, prev: { label: fdate(dayBefore(from)) },
+    };
+  };
 
   // Valeurs proposées : celles des listes et celles déjà utilisées
   const uniq = (arr) => [...new Set(arr.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
   const ptypes = uniq([...opts.payment_types.map((p) => p.name), ...all.map((e) => e.payment_type)]);
   const banks = uniq([...opts.banks.map((b) => b.name), ...all.map((e) => e.bank)]);
 
-  const fb = filterBar('siegeMois', ['q'], () => draw(), {
+  const fb = filterBar('siegeMois', ['q', 'period'], () => draw(), {
     placeholder: 'N° de facture, désignation, n° de chèque, banque, montant…',
     selects: [
       { key: 'nature', label: 'Nature', options: [['', 'Toutes les natures'], ['facture', 'Factures'], ['ciment', 'Factures ciment'], ['avoir', 'Avoirs'], ['retour', 'Retours'], ['versement', 'Versements (tous)'], ['paye', 'Versements payés'], ['impaye', 'Versements impayés']] },
       { key: 'ptype', label: 'Type de paiement', options: [['', 'Tous les paiements'], ...ptypes.map((p) => [p, p])] },
       { key: 'bank', label: 'Banque', options: [['', 'Toutes les banques'], ...banks.map((b) => [b, b])] },
     ],
-    onReport: (st) => printSiege(filterList(st), st, ctx),
+    onReport: (st) => printSiege(filterList(st), st, viewOf(st)),
   });
   const filterList = (st) => {
     const q = norm(st.q);
-    return entries.filter((r) => matchNature(r, st.nature)
+    return viewOf(st).entries.filter((r) => matchNature(r, st.nature)
       && (!st.ptype || r.payment_type === st.ptype) && (!st.bank || r.bank === st.bank) && hit(r, q));
   };
 
@@ -128,21 +143,24 @@ export async function renderSiege(main, ym, part) {
 
   function draw() {
     const st = fb.state;
+    const view = viewOf(st);
+    // Avec seulement une période, le calcul du solde reste complet
+    const partial = isActive({ ...st, from: '', to: '' });
     const list = filterList(st);
     const tot = totals(list);
-    const sheet = buildSheet(list, write, reload, { ...ctx, rnotes });
+    const sheet = buildSheet(list, write, reload, { ...view, rnotes });
     barSlot.replaceChildren(sheet.bar);
     tableSlot.replaceChildren(sheet.table);
     // Le calcul du solde, terme par terme : solde reporté + factures − avoirs − versements + impayés + frais = solde
     const sign = (v) => (v > 0 ? 'debt' : 'credit');
-    const terms = calcTerms(tot, isActive(st) ? null : { report, solde, prevLabel: prev.label, label: page.label });
+    const terms = calcTerms(tot, partial ? null : { report: view.report, solde: view.solde, prevLabel: view.prev.label, label: view.page.end || view.page.label });
     totalsEl.replaceChildren(
       ...terms.map(([op, label, v, cls], i) => h('div', { class: `calc-term ${op === '=' ? 'calc-result' : ''}` },
         op && (i > 0 || op === '=') ? h('span', { class: 'calc-op', 'aria-hidden': 'true' }, op) : null,
-        h('div', {}, h('div', { class: 'muted xs' }, label), h('span', { class: `num ${cls ?? (op === '=' || i === 0 && !isActive(st) ? sign(v) : '')}` }, fcfa(v))))),
-      tot.cheque ? h('div', { class: 'calc-note muted xs' }, 'Dont chèques : ', h('b', { class: 'num' }, fcfa(tot.cheque))) : null);
+        h('div', {}, h('div', { class: 'muted xs' }, label), h('span', { class: `num ${cls ?? (op === '=' || i === 0 && !partial ? sign(v) : '')}` }, fcfa(v))))),
+      tot.cheque ? h('div', { class: 'calc-note muted xs' }, 'Dont chèques : ', h('b', { class: 'num' }, fcfa(tot.cheque))) : '');
     summary.hidden = !isActive(st);
-    summary.replaceChildren(h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''} sur ${entries.length}, ${page.label.toLowerCase()}. Solde de fin (toutes les lignes) : `, h('b', { class: 'num' }, fcfa(solde))));
+    summary.replaceChildren(h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''} sur ${view.entries.length}, ${view.page.label.toLowerCase()}${view.period && view.page.from !== view.page.to ? ' (tous les mois compris)' : ''}. Solde de fin (toutes les lignes) : `, h('b', { class: 'num' }, fcfa(view.solde))));
   }
 
   const monthInput = h('input', { type: 'month', class: 'input', value: ym, 'aria-label': 'Mois affiché' });
@@ -152,7 +170,7 @@ export async function renderSiege(main, ym, part) {
 
   // Inventaire : onglets avant / après et durée de l'inventaire qui les sépare
   const invBar = parts.length > 1 ? h('div', { class: 'inv-parts' },
-    parts.map((pt) => h('a', { class: `inv-part ${pt.idx === page.idx ? 'on' : ''}`, href: pt.href },
+    parts.map((pt) => h('a', { class: `inv-part ${pt.idx === page.idx ? 'on' : ''}`, href: pt.href, onclick: (e) => { e.preventDefault(); goHref(pt.href); } },
       h('b', {}, pt.short.replace(/^./, (c) => c.toUpperCase())), h('span', {}, `du ${ddmm(pt.from)} au ${ddmm(pt.to)}`))),
     page.inv || parts[1]?.inv ? h('div', { class: 'inv-note' }, icon('flag'),
       ...parts.filter((pt) => pt.inv).map((pt) => h('span', {}, `Inventaire du ${fdate(pt.inv.start)} au ${fdate(pt.inv.end)}`, pt.inv.note ? ` : ${pt.inv.note}` : '', '. '))) : null) : null;
@@ -168,7 +186,7 @@ export async function renderSiege(main, ym, part) {
         write ? h('button', { class: 'btn btn-sm', onclick: () => inventoryDialog(inventories, ym, reload) }, 'Inventaire') : null,
         write ? h('button', { class: 'btn btn-sm', onclick: () => listsDialog(opts, reload) }, 'Gérer les listes') : null)),
     invBar,
-    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, facture ciment, avoir, retour ou versement au siège.'), entryForm(opts, (v) => (v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate)) : null,
+    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, facture ciment, avoir, retour ou versement au siège.'), entryForm(opts, (v) => (hasPeriod(fb.state) || v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate)) : null,
     barSlot,
     h('div', { class: 'panel' },
       h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher dans le compte siège'), fb.el, summary),
@@ -250,7 +268,7 @@ function printSiege(list, st, { page, prev, report, solde }) {
     filters: [`Du ${fdate(page.from)} au ${fdate(page.to)}`, base, ...parts].filter(Boolean).join('   ·   '),
     summary: [
       ['Lignes', String(list.length)],
-      ...calcTerms(tot, { report, solde, prevLabel: prev.label, label: page.label })
+      ...calcTerms(tot, { report, solde, prevLabel: prev.label, label: page.end || page.label })
         .map(([op, label, v, cls]) => [`${op ? `${op} ` : ''}${label}`, fmt(v), cls ?? sign(v)]),
       ['Dont chèques', fmt(tot.cheque)],
     ],
@@ -270,7 +288,7 @@ function printSiege(list, st, { page, prev, report, solde }) {
         { text: fmt(shownAmount(r)), cls: r.unpaid ? 'debt' : adds(r) ? '' : 'credit', ...col(r, 'amount') },
       ], ...(feeOf(r) ? [[{ text: fdate(r.date) }, { text: r.payment_type }, { text: r.bank || '' }, { text: 'Frais d’impayé' },
         { text: `Frais du versement impayé${r.designation ? ` ${r.designation}` : ''}` }, { text: fmt(-feeOf(r)), cls: 'debt' }]] : [])])],
-      foot: calcTerms(tot, { report, solde, prevLabel: prev.label, label: page.label })
+      foot: calcTerms(tot, { report, solde, prevLabel: prev.label, label: page.end || page.label })
         .map(([op, label, v, cls]) => ['', '', '', '', `${op ? `${op} ` : ''}${label}`, { text: fmt(v), cls: cls ?? '' }]),
     }],
   });
@@ -603,7 +621,7 @@ function buildSheet(entries, write, reload, { page, prev, report, rnotes = {} })
       h('tr', { class: 'report-row' }, h('td'),
         h('td', { class: 'amount' }, fdate(page.from)), h('td'), h('td'),
         h('td', {}, h('span', { class: 'tag report' }, 'Solde reporté')),
-        h('td', { class: 'desig' }, h('a', { href: prev.href }, `Solde fin ${prev.label.toLowerCase()}`)),
+        h('td', { class: 'desig' }, prev.href ? h('a', { href: prev.href }, `Solde fin ${prev.label.toLowerCase()}`) : `Solde fin ${prev.label}`),
         h('td', { class: `r amount strong ${report > 0 ? '' : 'credit'}` }, fmt(report)),
         write ? h('td') : null, h('td', { class: 'note-col' })),
       entries.length ? entries.flatMap((r) => [rowEl(`e${r.id}`, {},

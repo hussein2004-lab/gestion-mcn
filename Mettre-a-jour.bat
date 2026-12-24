@@ -12,20 +12,43 @@ $ErrorActionPreference = 'Stop'
 try {
   Write-Host 'MISE À JOUR DE GESTION' -ForegroundColor Green
   $before = (git rev-parse HEAD).Trim()
-  git pull --ff-only
-  if ($LASTEXITCODE -ne 0) {
-    throw "La mise à jour a échoué. Soit pas d'internet, soit des fichiers du programme ont été modifiés directement sur ce PC (voir « git status »)."
+
+  # npm modifie parfois package-lock.json tout seul, ce qui bloquait la mise à jour : on remet la version d'origine.
+  # Pareil pour ce fichier-ci, s'il a été copié à la main depuis un autre PC.
+  cmd /c "git checkout -- package-lock.json Mettre-a-jour.bat >nul 2>&1"
+
+  # (par cmd : sinon PowerShell prend les messages ordinaires de git pour des erreurs)
+  $env:LC_ALL = 'C'
+  $out = (cmd /c "git pull --ff-only 2>&1" | Out-String).Trim()
+  $code = $LASTEXITCODE
+  Write-Host $out
+  if ($code -ne 0) {
+    if ($out -match 'would be overwritten|unmerged|not concluded your merge') {
+      throw "Des fichiers du programme ont été modifiés ou ajoutés sur ce PC (leurs noms sont ci-dessus). Envoyez une photo de cette fenêtre."
+    } elseif ($out -match 'Could not resolve host|Failed to connect|timed out|Could not connect|Connection was reset|unable to access') {
+      throw "Impossible de joindre GitHub. Vérifiez la connexion internet puis relancez."
+    } elseif ($out -match 'Repository not found|Authentication failed|could not read Username|Permission denied') {
+      throw "Ce PC n'est pas connecté au bon compte GitHub. Relancez et connectez-vous dans la fenêtre GitHub."
+    } elseif ($out -match 'fast-forward|diverg') {
+      throw "Des modifications ont été enregistrées sur ce PC sans être publiées. N'effacez rien et envoyez une photo de cette fenêtre."
+    }
+    throw "La mise à jour a échoué. Envoyez une photo de cette fenêtre."
   }
   $after = (git rev-parse HEAD).Trim()
-  if ($before -eq $after) { Write-Host 'Gestion est déjà à jour.' -ForegroundColor Green; return }
+  # Composants manquants (installation interrompue la dernière fois) : on les installe même sans nouveauté
+  cmd /c "npm ls --omit=dev >nul 2>&1"
+  $missing = $LASTEXITCODE -ne 0
+  if ($before -eq $after -and -not $missing) { Write-Host 'Gestion est déjà à jour.' -ForegroundColor Green; return }
 
-  Write-Host ''
-  Write-Host 'Nouveautés :' -ForegroundColor Cyan
-  git log --pretty=format:'  - %s' "$before..$after"
-  Write-Host ''
+  if ($before -ne $after) {
+    Write-Host ''
+    Write-Host 'Nouveautés :' -ForegroundColor Cyan
+    git log --pretty=format:'  - %s' "$before..$after"
+    Write-Host ''
+  }
 
   $changed = git diff --name-only $before $after
-  if ($changed -match '^package(-lock)?\.json$') {
+  if ($missing -or $changed -match '^package(-lock)?\.json$') {
     Write-Host 'Installation des nouveaux composants...'
     npm install --no-audit --no-fund
     if ($LASTEXITCODE -ne 0) { throw 'npm install a échoué (vérifiez la connexion internet).' }

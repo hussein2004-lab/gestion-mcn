@@ -4,7 +4,7 @@ import { mount,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
-import { filterBar, entryHead, filterHead, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel } from '../filters.js';
+import { filterBar, entryHead, filterHead, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel, seedFilter } from '../filters.js';
 
 const COLS = { date: 'Date', designation: 'Désignation', amount: 'Montant' };
 
@@ -150,7 +150,7 @@ function txRow(t, write, reload, rnotes = {}) {
       await attempt(() => DEL(`/transactions/${t.id}`), 'Opération supprimée') && reload();
   };
   const siegeLinked = t.kind === 'impaye' || t.kind === 'frais_impaye';
-  const openSiege = () => { location.hash = `#/siege/${t.date.slice(0, 7)}`; };
+  const openSiege = () => { seedFilter('siegeMois', { from: '', to: '' }); location.hash = `#/siege/${t.date.slice(0, 7)}`; };
   const tr = h('tr', { class: write || siegeLinked ? 'clickable' : '', 'data-v': t.amount * t.sign },
     cell('date', fdate(t.date), 'amount op-date'),
     cell('designation', [opTag(t), ' ', h('span', { class: 'strong' }, t.designation)], 'op-desig'),

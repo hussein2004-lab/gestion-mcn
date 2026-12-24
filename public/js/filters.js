@@ -67,12 +67,29 @@ export function filterBar(key, fields, onChange, opts = {}) {
   const from = h('input', { type: 'date', class: 'input', value: st.from, 'aria-label': 'Du' });
   const to = h('input', { type: 'date', class: 'input', value: st.to, 'aria-label': 'Au' });
   const preset = h('select', { class: 'select input', 'aria-label': 'Période rapide' },
-    h('option', { value: '' }, 'Période…'), presets().map(([v, l]) => h('option', { value: v }, l)),
+    h('option', { value: '' }, 'Date ou période…'), h('option', { value: 'day' }, 'Un jour précis…'), presets().map(([v, l]) => h('option', { value: v }, l)),
     h('option', { value: 'all' }, 'Toutes les dates'));
+  // « Un jour précis » : une seule date à choisir, la case « au » disparaît
+  let oneDay = false;
+  const fromLabel = h('span', {}, 'Du');
+  const toField = h('label', { class: 'filters-date' }, h('span', {}, 'au'), to);
+  const showDay = (on) => { oneDay = on; fromLabel.textContent = on ? 'Le' : 'Du'; toField.hidden = on; };
   const syncPreset = () => { preset.value = presets().find(([, , a, b]) => a === st.from && b === st.to)?.[0] || ''; };
-  from.addEventListener('change', () => { st.from = from.value; if (st.to && st.from > st.to) { st.to = st.from; to.value = st.to; } syncPreset(); fire(); });
+  from.addEventListener('change', () => {
+    st.from = from.value;
+    if (oneDay) { st.to = to.value = st.from; fire(); return; }
+    if (st.to && st.from > st.to) { st.to = st.from; to.value = st.to; }
+    syncPreset(); fire();
+  });
   to.addEventListener('change', () => { st.to = to.value; if (st.from && st.to < st.from) { st.from = st.to; from.value = st.from; } syncPreset(); fire(); });
   preset.addEventListener('change', () => {
+    if (preset.value === 'day') {
+      st.from = st.to = st.from || localToday();
+      from.value = to.value = st.from;
+      showDay(true); from.focus(); fire();
+      return;
+    }
+    showDay(false);
     const p = presets().find(([v]) => v === preset.value);
     st.from = p ? p[2] : ''; st.to = p ? p[3] : '';
     from.value = st.from; to.value = st.to;
@@ -80,11 +97,13 @@ export function filterBar(key, fields, onChange, opts = {}) {
     fire();
   });
   syncPreset();
+  if (!preset.value && st.from && st.from === st.to) { preset.value = 'day'; showDay(true); }
 
   const resetBtn = h('button', { type: 'button', class: 'btn btn-sm filters-reset', hidden: !isActive(st), onclick: () => {
     for (const k of Object.keys(st)) st[k] = '';
     bar.querySelectorAll('input').forEach((i) => { i.value = ''; });
     bar.querySelectorAll('select').forEach((s) => { s.selectedIndex = 0; });
+    showDay(false);
     fire();
   } }, 'Effacer les filtres');
 
@@ -96,8 +115,8 @@ export function filterBar(key, fields, onChange, opts = {}) {
     (opts.selects || []).map((c) => sel(c.options, c.key, c.label)),
     has('period') ? h('div', { class: 'filters-period' },
       preset,
-      h('label', { class: 'filters-date' }, h('span', {}, 'Du'), from),
-      h('label', { class: 'filters-date' }, h('span', {}, 'au'), to)) : null,
+      h('label', { class: 'filters-date' }, fromLabel, from),
+      toField) : null,
     resetBtn,
     opts.onReport ? reportButtons(() => opts.onReport(st)) : null);
   return { el: bar, state: st };

@@ -81,6 +81,8 @@ try {
   Write-Step "Téléchargement du programme dans $Dest"
   if (Test-Path (Join-Path $Dest '.git')) {
     Write-Host 'Gestion est déjà installé ici : mise à jour à la place.'
+    # npm modifie parfois ce fichier tout seul, ce qui bloquerait la mise à jour
+    git -C $Dest checkout -- package-lock.json
     git -C $Dest pull --ff-only
   } elseif (Test-Path $Dest) {
     throw "Le dossier $Dest existe déjà mais ne vient pas de GitHub. Renommez-le (ex. Gestion-Mcn-ancien) puis relancez."
