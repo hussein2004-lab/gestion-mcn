@@ -45,6 +45,7 @@ api.get('/setup', (req, res) => {
 });
 api.post('/setup', wrap((req, res) => {
   if (db.prepare('SELECT COUNT(*) c FROM users').get().c > 0) throw httpError(400, 'Le gérant existe déjà');
+  if (fs.existsSync(path.join(DATA_DIR, 'restauration.db'))) throw httpError(409, 'Restauration en cours : Gestion redémarre, rechargez la page dans quelques secondes');
   const name = str(req.body.name, 100), email = str(req.body.email, 200).toLowerCase(), pw = String(req.body.password || '');
   if (!name || !email.includes('@')) throw httpError(400, 'Nom et e-mail valides requis');
   if (pw.length < 6) throw httpError(400, 'Le mot de passe doit faire au moins 6 caractères');
@@ -68,6 +69,13 @@ const noUsersYet = (req, res, next) => {
   req.setupOnly = true; // revérifié juste avant de restaurer : un compte a pu être créé pendant l'envoi ou la lecture de la boîte
   next();
 };
+// Restauration prête : on redémarre toujours, même si le navigateur a coupé avant de recevoir la réponse.
+// Sinon elle resterait en attente et remplacerait plus tard des données plus récentes.
+function restartAfter(res) {
+  const stop = () => setTimeout(() => process.exit(0), 300);
+  res.once('finish', stop);
+  setTimeout(() => process.exit(0), 3000);
+}
 const stillAllowed = (setupOnly) => { if (setupOnly && hasUsers()) throw new Error(NOT_EMPTY); };
 // Fichier .db ou .db.gz (pièce jointe téléchargée, clé USB…) → restauration puis redémarrage
 function restoreUploaded(req, res) {
@@ -77,7 +85,7 @@ function restoreUploaded(req, res) {
     stillAllowed(req.setupOnly);
     file = backup.bufferToFile(req.body);
     const r = backup.prepareRestoreFile(file, str(req.get('x-file-name'), 120) || 'fichier');
-    res.on('finish', () => setTimeout(() => process.exit(0), 300));
+    restartAfter(res);
     res.json({ ok: true, ...r });
   } catch (e) { res.status(400).json({ error: `Restauration impossible : ${/incorrect header|unexpected end/i.test(e.message) ? 'ce fichier n’est pas une sauvegarde Gestion' : e.message}` }); }
   finally { if (file) fs.rmSync(file, { force: true }); }
@@ -90,7 +98,7 @@ async function restoreFromMail(acc, res, setupOnly = false) {
     stillAllowed(setupOnly);
     const r = backup.prepareRestoreFile(got.file, got.name, { vapid: got.vapid, mailAccount: {
       mail_user: acc.user, mail_pass: acc.pass, mail_smtp_host: acc.smtpHost, mail_smtp_port: acc.smtpPort, mail_imap_host: acc.imapHostSet } });
-    res.on('finish', () => setTimeout(() => process.exit(0), 300));
+    restartAfter(res);
     res.json({ ok: true, ...r, date: got.date });
   } catch (e) { res.status(400).json({ error: `Récupération impossible : ${e.message}` }); }
   finally { if (got?.file) fs.rmSync(got.file, { force: true }); }
@@ -914,7 +922,7 @@ api.post('/backup/restore', ownerOnly, wrap(async (req, res) => {
   let r;
   try { r = backup.prepareRestore(req.body?.source === 'disque' ? 'disque' : 'pc', String(req.body?.name || '')); }
   catch (e) { return res.status(400).json({ error: `Restauration impossible : ${e.message}` }); }
-  res.on('finish', () => setTimeout(() => process.exit(0), 300));
+  restartAfter(res);
   res.json({ ok: true, ...r });
 }));
 api.get('/backup/download', ownerOnly, wrap((req, res) => {
