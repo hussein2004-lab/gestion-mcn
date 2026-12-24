@@ -57,6 +57,7 @@ function isConfigured() {
 }
 
 const transport = (c) => nodemailer.createTransport({ host: c.host, port: c.port, secure: c.secure, auth: { user: c.user, pass: c.pass },
+  requireTLS: !c.secure && !/^(localhost|127\.0\.0\.1|::1)$/i.test(c.host), // jamais de mot de passe en clair sur le réseau
   connectionTimeout: 20000, greetingTimeout: 20000, socketTimeout: 60000 });
 
 // Message d'erreur compréhensible pour une connexion refusée

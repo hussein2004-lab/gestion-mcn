@@ -58,14 +58,23 @@ api.post('/setup', wrap((req, res) => {
 // Seulement tant qu'aucun compte n'existe (même droit que créer le premier gérant).
 const backup = require('./backup');
 const mailbackup = require('./mailbackup');
-const rawFile = express.raw({ type: () => true, limit: '500mb' });
-const noUsersYet = (req, res, next) => (db.prepare('SELECT COUNT(*) c FROM users').get().c === 0 ? next()
-  : res.status(400).json({ error: 'Des comptes existent déjà : connectez-vous, puis Paramètres > Sauvegardes.' }));
+// X-File-Name obligatoire : une autre page web ne peut pas envoyer cet en-tête à notre place
+const parseRaw = express.raw({ type: 'application/octet-stream', limit: '500mb' });
+const rawFile = (req, res, next) => (req.get('x-file-name') ? parseRaw(req, res, next) : res.status(400).json({ error: 'Envoi de fichier refusé' }));
+const NOT_EMPTY = 'Des comptes existent déjà : connectez-vous, puis Paramètres > Sauvegardes.';
+const hasUsers = () => db.prepare('SELECT COUNT(*) c FROM users').get().c > 0;
+const noUsersYet = (req, res, next) => {
+  if (hasUsers()) return res.status(400).json({ error: NOT_EMPTY });
+  req.setupOnly = true; // revérifié juste avant de restaurer : un compte a pu être créé pendant l'envoi ou la lecture de la boîte
+  next();
+};
+const stillAllowed = (setupOnly) => { if (setupOnly && hasUsers()) throw new Error(NOT_EMPTY); };
 // Fichier .db ou .db.gz (pièce jointe téléchargée, clé USB…) → restauration puis redémarrage
 function restoreUploaded(req, res) {
   if (!Buffer.isBuffer(req.body) || req.body.length < 100) return res.status(400).json({ error: 'Fichier vide ou absent' });
   let file;
   try {
+    stillAllowed(req.setupOnly);
     file = backup.bufferToFile(req.body);
     const r = backup.prepareRestoreFile(file, str(req.get('x-file-name'), 120) || 'fichier');
     res.on('finish', () => setTimeout(() => process.exit(0), 300));
@@ -74,10 +83,11 @@ function restoreUploaded(req, res) {
   finally { if (file) fs.rmSync(file, { force: true }); }
 }
 // Dernière sauvegarde de la boîte mail → restauration (la boîte reste réglée pour les prochains envois)
-async function restoreFromMail(acc, res) {
+async function restoreFromMail(acc, res, setupOnly = false) {
   let got;
   try {
     got = await mailbackup.fetchLatest(acc);
+    stillAllowed(setupOnly);
     const r = backup.prepareRestoreFile(got.file, got.name, { vapid: got.vapid, mailAccount: {
       mail_user: acc.user, mail_pass: acc.pass, mail_smtp_host: acc.smtpHost, mail_smtp_port: acc.smtpPort, mail_imap_host: acc.imapHostSet } });
     res.on('finish', () => setTimeout(() => process.exit(0), 300));
@@ -95,7 +105,7 @@ function accountFromBody(b, keepPass) {
   return { ...mail.account({ user, pass, smtpHost, smtpPort, imapHost }), smtpHost, smtpPort, imapHostSet: imapHost };
 }
 api.post('/setup/restore-file', noUsersYet, rawFile, restoreUploaded);
-api.post('/setup/restore-mail', noUsersYet, wrap(async (req, res) => restoreFromMail(accountFromBody(req.body || {}), res)));
+api.post('/setup/restore-mail', noUsersYet, wrap(async (req, res) => restoreFromMail(accountFromBody(req.body || {}), res, true)));
 
 // ---------- Connexion ----------
 api.post('/login', wrap((req, res) => {

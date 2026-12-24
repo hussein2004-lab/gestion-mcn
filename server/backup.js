@@ -362,6 +362,7 @@ function prepareRestoreFile(file, name, { vapid, mailAccount } = {}) {
   const now = new Date();
   const p2 = (n) => String(n).padStart(2, '0');
   const safety = `${SAFETY}${day(now)}-${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}.db`;
+  fs.mkdirSync(backupDir(), { recursive: true }); // nouveau PC : aucune sauvegarde n'a encore été faite
   snapshot(path.join(backupDir(), safety));
   // on garde les 10 dernières copies « avant-restauration »
   const olds = fs.readdirSync(backupDir()).filter((f) => f.startsWith(SAFETY) && f.endsWith('.db')).sort();
@@ -399,7 +400,7 @@ SANS INTERNET / SANS GITHUB
 
 // Fichier reçu (téléversé ou lu dans la boîte mail) : .db ou .db.gz → fichier .db temporaire dans data/
 function bufferToFile(buf) {
-  if (buf[0] === 0x1f && buf[1] === 0x8b) buf = require('zlib').gunzipSync(buf);
+  if (buf[0] === 0x1f && buf[1] === 0x8b) buf = require('zlib').gunzipSync(buf, { maxOutputLength: mailbackup.MAX_RESTORE });
   const file = path.join(DATA_DIR, `fichier-${Date.now()}.db`);
   fs.writeFileSync(file, buf);
   return file;

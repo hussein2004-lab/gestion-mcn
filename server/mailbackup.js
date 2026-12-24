@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const { DatabaseSync } = require('node:sqlite');
 const { DATA_DIR, getPrivate } = require('./db');
 const mail = require('./mail');
 
@@ -13,6 +14,7 @@ const SUBJECT = 'Sauvegarde Gestion';
 const HEADER = 'X-Gestion-Backup';
 const STATE = path.join(DATA_DIR, 'mail-backup.json');
 const EVERY = [1, 6, 24];
+const MAX_RESTORE = 500 * 1024 * 1024; // taille maximale d'une sauvegarde reçue : un petit fichier compressé ne doit pas remplir la mémoire
 
 const readState = () => { try { return JSON.parse(fs.readFileSync(STATE, 'utf8')); } catch { return {}; } };
 const writeState = (s) => { fs.writeFileSync(STATE + '.tmp', JSON.stringify(s, null, 2)); fs.renameSync(STATE + '.tmp', STATE); };
@@ -45,10 +47,22 @@ function maybeSend(file, force = false) {
   return sending;
 }
 
+// Contenu à envoyer : la sauvegarde sans le mot de passe de la boîte mail ni les connexions ouvertes.
+// VACUUM : les valeurs effacées ne restent pas dans les pages libres du fichier.
+function forMail(file) {
+  const tmp = path.join(DATA_DIR, `envoi-mail-${Date.now()}.db`);
+  try {
+    fs.copyFileSync(file, tmp);
+    const c = new DatabaseSync(tmp);
+    try { c.exec("PRAGMA journal_mode = DELETE; DELETE FROM private_settings WHERE key = 'mail_pass'; DELETE FROM sessions; VACUUM;"); } finally { c.close(); }
+    return fs.readFileSync(tmp);
+  } finally { fs.rmSync(tmp, { force: true }); }
+}
+
 async function send(file, s, mtime) {
   const st = readState();
   const now = new Date(mtime);
-  const gz = zlib.gzipSync(fs.readFileSync(file), { level: 9 });
+  const gz = zlib.gzipSync(forMail(file), { level: 9 });
   const attachments = [{ filename: `gestion-${stamp(now)}.db.gz`, content: gz, contentType: 'application/gzip' }];
   const vapid = path.join(DATA_DIR, 'vapid.json');
   if (fs.existsSync(vapid)) attachments.push({ filename: 'vapid.json', content: fs.readFileSync(vapid), contentType: 'application/json' });
@@ -144,11 +158,16 @@ async function fetchLatest(acc) {
       const read = async (part) => {
         const { content } = await client.download(String(best.uid), part, { uid: true });
         const chunks = [];
-        for await (const c of content) chunks.push(c);
+        let size = 0;
+        for await (const c of content) {
+          size += c.length;
+          if (size > MAX_RESTORE) throw new Error('sauvegarde trop volumineuse');
+          chunks.push(c);
+        }
         return Buffer.concat(chunks);
       };
       let buf = await read(best.part);
-      if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf);
+      if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf, { maxOutputLength: MAX_RESTORE });
       const file = path.join(DATA_DIR, `depuis-mail-${Date.now()}.db`);
       fs.writeFileSync(file, buf);
       const vapid = best.vapidPart ? await read(best.vapidPart).catch(() => null) : null;
@@ -157,4 +176,4 @@ async function fetchLatest(acc) {
   } finally { await client.logout().catch(() => {}); }
 }
 
-module.exports = { maybeSend, status, fetchLatest, verifyImap, EVERY, SUBJECT };
+module.exports = { maybeSend, status, fetchLatest, verifyImap, forMail, EVERY, MAX_RESTORE, SUBJECT };
