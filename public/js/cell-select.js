@@ -169,8 +169,8 @@ document.addEventListener('keydown', (e) => {
 const cellText = (c) => {
   if (c.matches('td.r') && !c.matches('.op-bal')) return rowOf(c).dataset.v;
   const txt = c.innerText.replace(/\s+/g, ' ').trim();
-  // Un nom ou une désignation qui commence par = + - @ ne doit pas devenir une formule une fois collé dans Excel
-  return /^[=+\-@]/.test(txt) && !/^[+-]?[\d ]+$/.test(txt) ? `'${txt}` : txt;
+  // Un nom ou une désignation qui commence par = + - @ (même derrière un guillemet, qu'Excel retire) ne doit pas devenir une formule une fois collé dans Excel
+  return /^["=+\-@＝＋－＠]/.test(txt) && !/^[+-]?[\d ]+$/.test(txt) ? `'${txt}` : txt;
 };
 document.addEventListener('copy', (e) => {
   if (!sel.size || !getSelection().isCollapsed || document.activeElement?.matches('input, textarea, select')) return;
