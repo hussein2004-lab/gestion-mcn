@@ -33,22 +33,15 @@ window.addEventListener('auth:lost', () => { state.me = null; boot(); });
 window.addEventListener('auth:mustchange', () => { state.me = null; renderForcedPassword(); });
 
 // ---------- Écrans d'accès ----------
-const BRAND = () => [h('img', { class: 'brand-mark', src: '/img/logo-192.png', alt: '' }),
-  h('div', { class: 'brand-text' }, h('div', { class: 'brand-name' }, 'Gestion'), h('div', { class: 'brand-sub' }, 'Clients, dettes et caisse'))];
+const BRAND = (sub) => [h('img', { class: 'brand-mark', src: '/img/logo-192.png', alt: '' }),
+  h('div', { class: 'brand-text' }, h('div', { class: 'brand-name' }, 'Gestion'), sub ? h('div', { class: 'brand-sub' }, sub) : null)];
 
 function authLayout(title, form) {
-  const feat = (cls, ico, k, v) => h('li', { class: `feat ${cls}` }, h('span', { class: 'ico' }, icon(ico)), h('span', {}, h('b', {}, k), h('small', {}, v)));
+  // Page visible sans mot de passe : rien sur l'activité ni sur le contenu de l'application
   root.replaceChildren(h('div', { class: 'auth' },
     h('div', { class: 'auth-side' },
       h('div', { class: 'brand' }, BRAND()),
-      h('div', { class: 'auth-copy' },
-        h('h1', {}, 'Clients, caisse et compte siège, au même endroit.'),
-        h('p', {}, 'Les dettes par ville, les versements du jour et le fond de caisse se calculent tout seuls.')),
-      h('figure', { class: 'auth-hero' }, h('img', { src: '/img/hero.jpg', alt: '' })),
-      h('ul', { class: 'auth-feats', 'aria-label': 'Ce que fait l’application' },
-        feat('debt-card', 'coins', 'Dettes clients', 'Classées par ville'),
-        feat('credit-card', 'cash', 'Versements', 'Saisis au jour le jour'),
-        feat('amber-card', 'book', 'Fond de caisse', 'Calcul automatique'))),
+      h('figure', { class: 'auth-hero' }, h('img', { src: '/img/hero.jpg', alt: '' }))),
     h('div', { class: 'auth-form' },
       h('div', { class: 'auth-card' },
         h('img', { class: 'auth-logo', src: '/img/logo-192.png', alt: '' }),
@@ -153,7 +146,7 @@ function renderShell() {
     { label: 'Se déconnecter', onClick: logout },
   ]));
   root.replaceChildren(h('div', { class: 'shell' },
-    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND()), navEl, chip),
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND('Clients, dettes et caisse')), navEl, chip),
     mainEl,
     state.me.is_owner ? diskButton() : null)); // en bas à gauche de l'écran
   buildNav();

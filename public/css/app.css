@@ -468,32 +468,14 @@ a.stat:hover { text-decoration: none; border-color: var(--line-strong); }
 .auth-side .brand { border: 0; padding: 0; }
 .auth-side > * { width: 100%; max-width: 620px; margin-inline: auto; }
 .auth-side { justify-content: center; }
-.auth-copy { max-width: 620px; }
-.auth-side h1 {
-  font-size: clamp(1.9rem, 2.9vw, 2.75rem); font-weight: 800; letter-spacing: -.025em; line-height: 1.1;
-  max-width: 20ch; text-wrap: balance; overflow-wrap: break-word;
-}
-.auth-side p { color: var(--ink-2); max-width: 46ch; font-size: var(--fs-lg); margin: 14px 0 0; text-wrap: pretty; }
 .auth-hero {
   margin: 0 auto; flex: 1 1 auto; min-height: 0; max-width: 620px; border-radius: 24px; overflow: hidden;
   background: #fff; box-shadow: 0 24px 48px -24px rgba(14, 138, 154, .35), 0 2px 6px rgba(31, 42, 55, .06);
   border: 1px solid color-mix(in srgb, var(--primary) 14%, var(--line));
 }
 .auth-hero { flex: 0 1 auto; }
-.auth-hero img { display: block; width: 100%; height: clamp(200px, calc(100vh - 430px), 420px); object-fit: cover; object-position: 50% 12%; }
-.auth-feats { list-style: none; margin: 0 auto; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; max-width: 620px; }
-.feat {
-  display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-width: 0;
-  background: rgba(255, 255, 255, .85); border: 1px solid var(--line); border-radius: var(--r-md);
-}
-.feat .ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; }
-.feat .ico svg { width: 18px; height: 18px; }
-.feat.debt-card .ico { background: var(--debt-soft); color: var(--debt); }
-.feat.credit-card .ico { background: var(--credit-soft); color: var(--credit); }
-.feat.amber-card .ico { background: var(--yellow-soft); color: #B26F00; }
-.feat > span:last-child { min-width: 0; line-height: 1.2; }
-.feat b { display: block; font-size: var(--fs-sm); }
-.feat small { display: block; color: var(--muted); font-size: var(--fs-xs); }
+.auth-hero img { display: block; width: 100%; aspect-ratio: 960 / 395; object-fit: cover; object-position: 50% 0; } /* cadrage : la caisse et les pièces restent hors de l'image */
+.auth-side .brand-name { color: var(--ink); }
 .auth-form { background: var(--surface); padding: 48px clamp(24px, 4vw, 56px); display: grid; place-items: center; border-left: 1px solid var(--line); }
 .auth-card { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 14px; }
 .auth-logo { width: 72px; height: 72px; border-radius: 20px; box-shadow: 0 10px 24px -12px rgba(14, 138, 154, .5); }
@@ -502,12 +484,9 @@ a.stat:hover { text-decoration: none; border-color: var(--line-strong); }
 .auth-form .btn { height: 48px; font-size: var(--fs-md); }
 .form-error { color: var(--debt); font-size: var(--fs-sm); min-height: 1.2em; }
 img.brand-mark { object-fit: cover; background: #fff; }
-@media (max-width: 1100px) { .auth-feats { grid-template-columns: 1fr; } }
 @media (max-width: 860px) {
   .auth { grid-template-columns: 1fr; }
   .auth-side { padding: 24px 20px; gap: 18px; }
-  .auth-hero img { height: 220px; }
-  .auth-feats { display: none; }
   .auth-form { padding: 28px 20px 40px; border: 0; place-items: start center; }
   .auth-logo { display: none; }
 }
