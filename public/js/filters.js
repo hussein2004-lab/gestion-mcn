@@ -3,6 +3,7 @@
 import { h, icon, localToday, addDays, fdate, toast, specialKinds } from './core.js';
 import { printReport } from './print.js';
 import { downloadPdf } from './pdf.js';
+import { downloadXlsx } from './xlsx.js';
 
 // En-têtes qui distinguent la zone de saisie (bleu canard) de la zone de filtres (ardoise)
 export const entryHead = (hint) => h('div', { class: 'zone-head' },
@@ -122,16 +123,17 @@ export function filterBar(key, fields, onChange, opts = {}) {
   return { el: bar, state: st };
 }
 
-// Boutons « PDF » et « Imprimer » : getReport() construit le rapport (voir print.js) au moment du clic
+// Boutons « Excel », « PDF » et « Imprimer » (même document dans les trois) : getReport() construit le rapport (voir print.js) au moment du clic
 export function reportButtons(getReport, cls = 'btn-sm') {
   async function output(kind) {
     try {
       const report = await getReport();
       if (!report) return;
-      if (kind === 'pdf') { downloadPdf(report); toast('PDF téléchargé'); } else printReport(report);
+      if (kind === 'pdf') { downloadPdf(report); toast('PDF téléchargé'); } else if (kind === 'excel') { downloadXlsx(report); toast('Fichier Excel téléchargé'); } else printReport(report);
     } catch (e) { toast(e.message || 'Impossible de créer le document', 'error'); }
   }
   return h('div', { class: 'filters-out' },
+    h('button', { type: 'button', class: `btn ${cls}`, title: 'Télécharger en fichier Excel', onclick: () => output('excel') }, icon('sheet'), 'Excel'),
     h('button', { type: 'button', class: `btn ${cls}`, title: 'Télécharger en fichier PDF', onclick: () => output('pdf') }, icon('download'), 'PDF'),
     h('button', { type: 'button', class: `btn ${cls}`, title: 'Imprimer', onclick: () => output('print') }, icon('printer'), 'Imprimer'));
 }

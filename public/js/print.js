@@ -3,6 +3,10 @@
 import { fmt, fdate, localToday } from './core.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// Couleurs communes aux trois sorties (Excel, PDF, impression). Une colonne peut avoir sa teinte : columns[].tint = [claire, soutenue].
+export const PAPER = { banner: '#3D5A80', head: '#0E8A9A', zebra: '#EEF5F9', foot: '#CFE8EC', footLast: '#3D5A80', soft: '#DCE6F2', line: '#B9C7D3' };
+// Fond d'une case : surlignage, sinon teinte de la colonne, sinon une ligne sur deux
+export const cellFill = (c, col, i) => c?.bg || (col.tint ? col.tint[i % 2] : i % 2 ? PAPER.zebra : '');
 export const money = (n) => fmt(n);
 
 /**
@@ -17,7 +21,8 @@ export function printReport(report) {
   const cell = (c, tag, col) => {
     const o = typeof c === 'object' && c !== null ? c : { text: c };
     const cls = [col?.align === 'r' ? 'r' : '', o.cls || ''].join(' ').trim();
-    const bg = /^#[0-9a-f]{3,8}$/i.test(o.bg || '') ? ` style="background:${o.bg}"` : '';
+    const fill = o.bg || o.fill;
+    const bg = /^#[0-9a-f]{3,8}$/i.test(fill || '') ? ` style="background:${fill}"` : '';
     return `<${tag}${cls ? ` class="${cls}"` : ''}${bg}>${esc(o.text)}</${tag}>`;
   };
   const sections = report.sections.map((s) => `
@@ -25,7 +30,7 @@ export function printReport(report) {
       ${s.heading ? `<h2>${esc(s.heading)}</h2>` : ''}
       ${s.rows.length ? `<table>
         <thead><tr>${s.columns.map((c) => cell(c.label, 'th', c)).join('')}</tr></thead>
-        <tbody>${s.rows.map((r) => `<tr>${r.map((c, i) => cell(c, 'td', s.columns[i])).join('')}</tr>`).join('')}</tbody>
+        <tbody>${s.rows.map((r, n) => `<tr>${r.map((c, i) => cell({ ...(typeof c === 'object' && c !== null ? c : { text: c }), fill: cellFill(c, s.columns[i], n) }, 'td', s.columns[i])).join('')}</tr>`).join('')}</tbody>
         ${s.foot?.length ? `<tfoot>${s.foot.map((r) => `<tr>${r.map((c, i) => cell(c, 'td', s.columns[i])).join('')}</tr>`).join('')}</tfoot>` : ''}
       </table>` : '<p class="empty">Aucune ligne.</p>'}
       ${s.note ? `<p class="note">${esc(s.note)}</p>` : ''}
@@ -39,24 +44,25 @@ export function printReport(report) {
   * { box-sizing: border-box; }
   html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body { font-family: "Segoe UI", system-ui, sans-serif; color: #1F2A37; font-size: 10.5pt; margin: 0; }
-  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 2px solid #0E8A9A; padding-bottom: 8px; margin-bottom: 12px; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; background: #3D5A80; color: #fff; border-radius: 6px; padding: 12px 14px; margin-bottom: 12px; }
   h1 { font-size: 17pt; margin: 0; }
-  .printed { font-size: 8.5pt; color: #6B7685; text-align: right; white-space: nowrap; }
+  .printed { font-size: 8.5pt; color: #fff; text-align: right; white-space: nowrap; }
   .info { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 0 0 8px; font-size: 9.5pt; }
   .info b { color: #6B7685; font-weight: 600; margin-right: 4px; }
-  .filters { font-size: 9pt; color: #3B4756; background: #F5F7F9; border-radius: 6px; padding: 6px 10px; margin-bottom: 12px; }
+  .filters { font-size: 9pt; color: #3B4756; background: #DCE6F2; border-radius: 6px; padding: 6px 10px; margin-bottom: 12px; }
   .summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
   .summary div { border: 1px solid #E3E8ED; border-radius: 6px; padding: 5px 10px; font-size: 9pt; }
   .summary b { display: block; font-size: 11.5pt; font-variant-numeric: tabular-nums; }
   section { margin-bottom: 16px; }
   h2 { font-size: 12pt; margin: 0 0 6px; }
   table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .03em; color: #6B7685; border-bottom: 1.5px solid #CBD4DC; padding: 5px 6px; }
-  td { padding: 5px 6px; border-bottom: 1px solid #E3E8ED; vertical-align: top; white-space: pre-line; }
+  th { text-align: left; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .03em; color: #fff; background: #0E8A9A; border: 1px solid #B9C7D3; padding: 8px; }
+  td { padding: 7px 8px; border: 1px solid #B9C7D3; vertical-align: top; white-space: pre-line; }
   tr { page-break-inside: avoid; }
   thead { display: table-header-group; }
   tfoot { display: table-row-group; } /* totaux une seule fois, à la fin */
-  tfoot td { font-weight: 700; border-top: 1.5px solid #CBD4DC; border-bottom: 0; background: #F5F7F9; }
+  tfoot td { font-weight: 700; background: #CFE8EC; }
+  tfoot tr:last-child td { background: #3D5A80; color: #fff; }
   .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .debt { color: #D1302F; } .credit { color: #1E8A4C; } .muted { color: #6B7685; } .strong { font-weight: 700; }
   .empty, .note { color: #6B7685; font-size: 9pt; }

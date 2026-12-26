@@ -342,7 +342,7 @@ function printSiege(list, st, { page, prev, report, solde }) {
     filename: fileName('Compte siege', page.label),
     filters: [`Du ${fdate(page.from)} au ${fdate(page.to)}`, base, ...parts].filter(Boolean).join('   ·   '),
     sections: [{
-      columns: [{ label: 'Date' }, { label: 'Désignation' }, { label: 'Facture (F CFA)', align: 'r' }, { label: 'Versement (F CFA)', align: 'r' }],
+      columns: [{ label: 'Date' }, { label: 'Désignation' }, { label: 'Facture (F CFA)', align: 'r', tint: ['#FFF6E3', '#FFECC7'] }, { label: 'Versement (F CFA)', align: 'r', tint: ['#E9F7EE', '#D6EFDF'] }],
       rows: list.flatMap((r) => [row(r),
         ...(feeOf(r) ? [[fdate(r.date), `Frais d’impayé${r.designation ? ` · ${r.designation}` : ''}`, fmt(feeOf(r)), '']] : [])]),
       foot: [

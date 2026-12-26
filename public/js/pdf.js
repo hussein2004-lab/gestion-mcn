@@ -1,6 +1,8 @@
 // Générateur PDF minimal, sans bibliothèque : police Helvetica standard (encodage WinAnsi, accents français),
 // tableaux avec en-tête répété, cellules colorées, numéros de page. Même format de rapport que print.js.
 
+import { PAPER, cellFill } from './print.js';
+
 // ---------- Largeurs des caractères Helvetica (pour 1000 unités), codes 32 à 126 ----------
 const W_REG = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
 const W_BOLD = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
@@ -96,11 +98,12 @@ export function buildPdf(report) {
   // En-tête
   const now = new Date();
   const printed = `Édité le ${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()} à ${String(now.getHours()).padStart(2, '0')}h${String(now.getMinutes()).padStart(2, '0')}`;
-  for (const [i, l] of wrap(report.title, CW - 150, 16, true).entries()) { text(l, M, y - 16 - i * 19, { size: 16, bold: true }); }
-  text(printed, M, y - 14, { size: 8, color: COL.muted, align: 'r', w: CW });
-  y -= 16 + 19 * (wrap(report.title, CW - 150, 16, true).length - 1) + 8;
-  hline(M, M + CW, y, COL.primary, 1.5);
-  y -= 14;
+  const titles = wrap(report.title, CW - 170, 16, true);
+  const bandH = titles.length * 19 + 17;
+  rect(M, y - bandH, CW, bandH, PAPER.banner);
+  titles.forEach((l, i) => text(l, M + 12, y - 23 - i * 19, { size: 16, bold: true, color: '#FFFFFF' }));
+  text(printed, M, y - 22, { size: 8, color: '#FFFFFF', align: 'r', w: CW - 12 });
+  y -= bandH + 16;
 
   // Informations
   const info = (report.info || []).filter(([, v]) => v);
@@ -120,7 +123,7 @@ export function buildPdf(report) {
   if (report.filters) {
     const lines = wrap(report.filters, CW - 16, 8.5, false);
     const h = lines.length * 11 + 8;
-    rect(M, y - h + 8, CW, h, COL.soft);
+    rect(M, y - h + 8, CW, h, PAPER.soft);
     lines.forEach((l, i) => text(l, M + 8, y - 3 - i * 11, { size: 8.5, color: '#3B4756' }));
     y -= h + 8;
   }
@@ -148,10 +151,10 @@ export function buildPdf(report) {
     const cols = s.columns;
     const norm = (c) => (typeof c === 'object' && c !== null ? c : { text: c });
     const all = [...s.rows, ...(s.foot || [])].map((r) => r.map(norm));
-    const size = 8.5, pad = 4;
+    const size = 9.5, pad = 7;
     // Largeur naturelle de chaque colonne, puis ajustement à la page
-    const natural = cols.map((c, i) => Math.max(textWidth(clean(c.label).toUpperCase(), 7, true),
-      ...all.map((r) => Math.max(...clean(r[i]?.text).split('\n').map((l) => textWidth(l, size, false))))) + 2 * pad);
+    const natural = cols.map((c, i) => Math.max(textWidth(clean(c.label).toUpperCase(), 7.5, true),
+      ...all.map((r) => Math.max(...clean(r[i]?.text).split('\n').map((l) => textWidth(l, size, true))))) + 2 * pad);
     const fixed = cols.map((c) => c.align === 'r');
     let widths = natural.map((w, i) => (fixed[i] ? Math.min(w, 130) : Math.min(w, 260)));
     const total = widths.reduce((a, b) => a + b, 0);
@@ -165,24 +168,27 @@ export function buildPdf(report) {
     }
     const xs = widths.map((_, i) => M + widths.slice(0, i).reduce((a, b) => a + b, 0));
 
+    // Quadrillage, comme dans le fichier Excel
+    const grid = (top, h) => cols.forEach((c, i) => rect(xs[i], top - h, widths[i], h, null, PAPER.line));
     const header = () => {
-      cols.forEach((c, i) => text(clean(c.label).toUpperCase(), xs[i] + pad, y - 9, { size: 7, bold: true, color: COL.muted, align: c.align === 'r' ? 'r' : 'l', w: widths[i] - 2 * pad }));
-      y -= 14; hline(M, M + CW, y, COL.strong, 1);
+      rect(M, y - 22, CW, 22, PAPER.head);
+      cols.forEach((c, i) => text(clean(c.label).toUpperCase(), xs[i] + pad, y - 14, { size: 7.5, bold: true, color: '#FFFFFF', align: c.align === 'r' ? 'r' : 'l', w: widths[i] - 2 * pad }));
+      grid(y, 22); y -= 22;
     };
     header();
-    const drawRow = (r, foot) => {
+    const drawRow = (r, n, foot = false, last = false) => {
       const cells = r.map(norm);
       const lines = cells.map((c, i) => (fixed[i] ? clean(c.text).split('\n') : wrap(c.text, widths[i] - 2 * pad, size, foot)));
-      const h = Math.max(...lines.map((l) => l.length)) * 11 + 6;
+      const h = Math.max(...lines.map((l) => l.length)) * 12 + 11;
       if (ensure(h)) header();
-      if (foot) rect(M, y - h, CW, h, COL.soft);
-      cells.forEach((c, i) => { const bg = hex(c.bg) && c.bg; if (bg) rect(xs[i], y - h, widths[i], h, bg); });
-      cells.forEach((c, i) => lines[i].forEach((l, j) => text(l, xs[i] + pad, y - 11 - j * 11,
-        { size, bold: foot || /strong/.test(c.cls || ''), color: clsColor(c.cls), align: fixed[i] ? 'r' : 'l', w: widths[i] - 2 * pad })));
-      y -= h; hline(M, M + CW, y, foot ? COL.strong : COL.line);
+      if (foot) rect(M, y - h, CW, h, last ? PAPER.footLast : PAPER.foot);
+      cells.forEach((c, i) => { const fill = foot ? c.bg : cellFill(c, cols[i], n); const bg = hex(fill) && fill; if (bg) rect(xs[i], y - h, widths[i], h, bg); });
+      cells.forEach((c, i) => lines[i].forEach((l, j) => text(l, xs[i] + pad, y - 15 - j * 12,
+        { size, bold: foot || /strong/.test(c.cls || ''), color: last ? '#FFFFFF' : clsColor(c.cls), align: fixed[i] ? 'r' : 'l', w: widths[i] - 2 * pad })));
+      grid(y, h); y -= h;
     };
-    s.rows.forEach((r) => drawRow(r, false));
-    (s.foot || []).forEach((r) => drawRow(r, true));
+    s.rows.forEach((r, n) => drawRow(r, n));
+    (s.foot || []).forEach((r, n, list) => drawRow(r, n, true, n === list.length - 1));
     if (s.note) { y -= 4; wrap(s.note, CW, 8, false).forEach((l) => { ensure(12); text(l, M, y - 8, { size: 8, color: COL.muted }); y -= 11; }); }
     y -= 14;
   }
