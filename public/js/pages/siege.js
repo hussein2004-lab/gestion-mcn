@@ -304,46 +304,55 @@ function totals(list) {
   return tot;
 }
 
-// Impression / PDF des lignes affichées (le surlignage est conservé)
+// Impression / PDF des lignes affichées, en 4 colonnes : date, désignation (avec nature, paiement et banque), facture, versement.
+// Colonne facture : factures, factures ciment, frais d'impayé ; avoirs et retours en négatif ; marge (montrée mais hors du total).
+// Colonne versement : versements, consommation interne, dépenses ; versements impayés en négatif.
+// Ainsi : solde = solde précédent + total factures + marge − total versements. Le surlignage est conservé.
 function printSiege(list, st, { page, prev, report, solde }) {
-  const tot = totals(list);
   const parts = [];
   if (st.nature) parts.push({ versement: 'Versements (tous)', paye: 'Versements normaux', impaye: 'Versements impayés' }[st.nature] || natureLabel[st.nature]);
   if (st.ptype) parts.push(`Paiement : ${st.ptype}`);
   if (st.bank) parts.push(`Banque : ${st.bank}`);
   const base = st.q ? filtersText({ q: st.q }) : '';
-  const col = (r, c) => ({ bg: r.highlights?.[c] });
-  const sign = (v) => (v > 0 ? 'debt' : 'credit');
-  return ({
+  const partial = isActive({ ...st, from: '', to: '' });
+  const inVersements = (e) => e.nature === 'versement' || isSub(e.nature);
+  const amountOf = (e) => (e.nature === 'avoir' || e.nature === 'retour' ? -e.amount : shownAmount(e));
+  // Le nom de la nature n'est pas répété quand la désignation le dit déjà (marge, consommation interne, dépenses)
+  const describe = (r) => {
+    const label = entryLabel(r);
+    const same = r.unpaid && r.client && norm(r.designation) === norm(r.client);
+    return [norm(r.designation).startsWith(norm(label)) ? '' : label, same ? '' : r.designation, r.payment_type, r.bank,
+      r.unpaid && r.client_id ? `Client : ${r.client || 'supprimé'}` : '',
+      r.orig_date ? `impayé du versement du ${fdate(r.orig_date)}` : '',
+      moved(r) ? `${moved(r).toLowerCase()} au cahier le ${fdate(r.cahier_date)}` : ''].filter(Boolean).join(' · ');
+  };
+  const add = (rows) => rows.reduce((t, e) => t + amountOf(e), 0);
+  const marges = list.filter((e) => e.nature === 'marge');
+  const facture = add(list.filter((e) => !inVersements(e) && e.nature !== 'marge')) + list.reduce((t, e) => t + feeOf(e), 0);
+  const versement = add(list.filter(inVersements));
+  const row = (r) => {
+    const hl = r.highlights || {};
+    const cell = { text: fmt(amountOf(r)), bg: hl.amount, cls: amountOf(r) < 0 ? 'debt' : '' };
+    return [{ text: fdate(r.date), bg: hl.date }, { text: describe(r), bg: hl.designation || hl.nature || hl.payment_type || hl.bank },
+      inVersements(r) ? '' : cell, inVersements(r) ? cell : ''];
+  };
+  const label = page.end || page.label;
+  return {
     title: `Compte siège : ${page.label}`,
     filename: fileName('Compte siege', page.label),
     filters: [`Du ${fdate(page.from)} au ${fdate(page.to)}`, base, ...parts].filter(Boolean).join('   ·   '),
-    summary: [
-      ['Lignes', String(list.length)],
-      ...calcTerms(tot, { report, solde, prevLabel: prev.label, label: page.end || page.label })
-        .map(([op, label, v, cls]) => [`${op ? `${op} ` : ''}${label}`, fmt(v), cls ?? sign(v)]),
-      ['Dont chèques', fmt(tot.cheque)],
-    ],
     sections: [{
-      columns: COLS.map(([c, label]) => ({ label, align: c === 'amount' ? 'r' : '' })),
-      rows: [[
-        { text: fdate(page.from) }, { text: '' }, { text: '' },
-        { text: 'Solde reporté' }, { text: `Solde fin ${prev.label.toLowerCase()}` },
-        { text: fmt(report), cls: report > 0 ? '' : 'credit' },
-      ], ...list.flatMap((r) => [[
-        { text: fdate(r.date), ...col(r, 'date') },
-        { text: r.payment_type, ...col(r, 'payment_type') },
-        { text: r.bank || '', ...col(r, 'bank') },
-        { text: (natureLabel[r.nature] || r.nature) + (moved(r) ? ` (${moved(r).toLowerCase()} au cahier le ${fdate(r.cahier_date)})` : ''), ...col(r, 'nature') },
-        { text: [r.unpaid && r.client && norm(r.designation) === norm(r.client) ? '' : r.designation, r.unpaid ? (r.client_id ? `Client : ${r.client || 'supprimé'}` : 'Pas de page client') : '',
-          r.orig_date ? `impayé du versement du ${fdate(r.orig_date)}` : ''].filter(Boolean).join(' · '), ...col(r, 'designation') },
-        { text: fmt(shownAmount(r)), cls: r.unpaid ? 'debt' : adds(r) ? '' : 'credit', ...col(r, 'amount') },
-      ], ...(feeOf(r) ? [[{ text: fdate(r.date) }, { text: r.payment_type }, { text: r.bank || '' }, { text: 'Frais d’impayé' },
-        { text: `Frais du versement impayé${r.designation ? ` ${r.designation}` : ''}` }, { text: fmt(-feeOf(r)), cls: 'debt' }]] : [])])],
-      foot: calcTerms(tot, { report, solde, prevLabel: prev.label, label: page.end || page.label })
-        .map(([op, label, v, cls]) => ['', '', '', '', `${op ? `${op} ` : ''}${label}`, { text: fmt(v), cls: cls ?? '' }]),
+      columns: [{ label: 'Date' }, { label: 'Désignation' }, { label: 'Facture (F CFA)', align: 'r' }, { label: 'Versement (F CFA)', align: 'r' }],
+      rows: list.flatMap((r) => [row(r),
+        ...(feeOf(r) ? [[fdate(r.date), `Frais d’impayé${r.designation ? ` · ${r.designation}` : ''}`, fmt(feeOf(r)), '']] : [])]),
+      foot: [
+        ['', 'Totaux', fmt(facture), fmt(versement)],
+        ...(marges.length ? [['', 'Marge (non comprise dans le total des factures)', fmt(add(marges)), '']] : []),
+        ...(partial ? [] : [['', `Solde fin ${prev.label.toLowerCase()}`, '', fmt(report)], ['', `Solde fin ${label.toLowerCase()}`, '', fmt(solde)]]),
+      ],
+      note: partial ? '' : `Solde = solde précédent + total des factures${marges.length ? ' + marge' : ''} − total des versements.`,
     }],
-  });
+  };
 }
 
 // ---------- Liste déroulante avec « Autre… » mémorisé ----------

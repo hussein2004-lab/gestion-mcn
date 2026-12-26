@@ -55,6 +55,7 @@ export function printReport(report) {
   td { padding: 5px 6px; border-bottom: 1px solid #E3E8ED; vertical-align: top; white-space: pre-line; }
   tr { page-break-inside: avoid; }
   thead { display: table-header-group; }
+  tfoot { display: table-row-group; } /* totaux une seule fois, à la fin */
   tfoot td { font-weight: 700; border-top: 1.5px solid #CBD4DC; border-bottom: 0; background: #F5F7F9; }
   .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .debt { color: #D1302F; } .credit { color: #1E8A4C; } .muted { color: #6B7685; } .strong { font-weight: 700; }
