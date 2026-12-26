@@ -3,6 +3,7 @@ import { renderDashboard } from './pages/dashboard.js';
 import { renderClients, renderSmallClients } from './pages/clients.js';
 import { renderClient } from './pages/client.js';
 import { renderSiege } from './pages/siege.js';
+import { renderBilan } from './pages/bilan.js';
 import { renderCahier, renderCahierSearch } from './pages/cahier.js';
 import { renderUsers } from './pages/users.js';
 import { renderSettings } from './pages/settings.js';
@@ -195,6 +196,7 @@ const ROUTES = [
   [/^#\/clients\/petits\/(\d+)$/, (m) => renderSmallClients(mainEl, Number(m[1]))],
   [/^#\/clients\/(\d+)$/, (m) => renderClient(mainEl, Number(m[1]))],
   [/^#\/siege(?:\/(\d{4}-\d{2})(?:\/(\d+|fin))?)?\/?$/, (m) => renderSiege(mainEl, m[1], m[2])],
+  [/^#\/siege\/bilan(?:\/(\d{4}|inventaire(?:-\d+)?))?\/?$/, (m) => renderBilan(mainEl, m[1])],
   [/^#\/cahier\/recherche$/, () => renderCahierSearch(mainEl)],
   [/^#\/cahier(?:\/(\d{4}-\d{2}-\d{2}))?$/, (m) => renderCahier(mainEl, m[1])],
   [/^#\/calendrier\/?$/, () => renderCalendrier(mainEl)],

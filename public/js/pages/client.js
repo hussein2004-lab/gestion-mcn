@@ -89,7 +89,7 @@ export async function renderClient(main, id) {
 
   const table = h('table', { class: 'grid client-ops' },
     h('thead', {}, h('tr', {},
-      h('th', {}, 'Date'), h('th', {}, 'Désignation'),
+      h('th', { class: 'op-date-h' }, 'Date'), h('th', {}, 'Désignation'),
       h('th', { class: 'r' }, 'Montant (F CFA)'), h('th', { class: 'r' }, 'Solde'),
       write ? h('th', {}, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
     tbody);
@@ -100,7 +100,7 @@ export async function renderClient(main, id) {
       h('div', { class: 'panel-head' }, h('h2', {}, 'Historique'), totals),
       transactions.length ? h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher dans l’historique'), fb.el, summary) : null,
       table),
-    write && transactions.length ? h('p', { class: 'xs muted' }, 'Cliquez sur une ligne pour la corriger. Cliquez-glissez sur des cases pour voir leur somme. Clic droit sur une cellule pour y ajouter une note (coin jaune).') : null);
+    write && transactions.length ? h('p', { class: 'xs muted' }, 'Cliquez sur une ligne pour la corriger. Pour additionner, cochez les cases au début des lignes ou cliquez-glissez sur des cases. Clic droit sur une cellule pour y ajouter une note (coin jaune).') : null);
   draw();
 }
 

@@ -543,7 +543,9 @@ function siegeFromBody(b, id = 0) {
   // mais absentes du cahier de jour (qui ne lit que nature='versement').
   // Seul un versement normal a un type de paiement ; la banque accompagne un chèque ou un virement
   if (nature !== 'versement') {
-    return { date: dateOr(b.date), payment_type: '', bank: null, nature, designation: str(b.designation, 200), amount: toAmount(b.amount), unpaid: 0, client_id: null, orig_id: null, fee: 0 };
+    // Consommation interne et dépenses : la désignation est le nom de la sous-catégorie
+    const designation = { conso: 'Consommation interne', depense: 'Dépenses' }[nature] || str(b.designation, 200);
+    return { date: dateOr(b.date), payment_type: '', bank: null, nature, designation, amount: toAmount(b.amount), unpaid: 0, client_id: null, orig_id: null, fee: 0 };
   }
   const payment_type = str(b.payment_type, 60);
   if (!payment_type) throw httpError(400, 'Type de paiement requis');

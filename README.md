@@ -69,6 +69,9 @@ Sans SMTP, le mot de passe s'affiche au gérant à la création du compte et le 
 - **Compte siège** : un versement est normal, « consommation interne » ou « dépenses ». Les trois se déduisent du solde,
   mais seul le versement normal a un type de paiement et sort de la caisse du cahier de jour ; la banque se choisit pour un chèque ou un virement.
   La **marge**, saisie une fois par mois, compte comme une facture : positive elle s'ajoute au solde, négative elle s'en déduit.
+- **Bilan du compte siège** (bouton « Bilan »), par année ou d'un inventaire au suivant : marge = somme des marges des mois ;
+  chiffre d'affaires = versements (impayés retirés) + consommation interne + dépenses − marge (une marge négative s'ajoute donc).
+  Une période d'inventaire va du premier jour d'un inventaire à la veille du suivant ; une marge y compte à sa date.
 - **Versements à la banque** : lignes « versement » du compte siège à cette date, sauf les chèques.
 - **Fond de caisse du jour** = factures du jour + versements clients − dépenses − retraits de salaires − versements à la banque + fond de caisse précédent.
   Le fond précédent est le fond du dernier jour saisi (ou le fond initial défini dans Paramètres).

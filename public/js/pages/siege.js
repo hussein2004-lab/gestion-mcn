@@ -55,14 +55,14 @@ const hit = (r, q) => !q || [r.designation, r.payment_type, r.bank].some((v) => 
 // Un inventaire coupe le mois en deux à son premier jour : « avant inventaire » jusqu'à la veille,
 // « après inventaire » à partir du premier jour d'inventaire. Le solde continue d'une partie à l'autre.
 const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
-const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
-const shiftMonth = (ym, n) => {
+export const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+export const shiftMonth = (ym, n) => {
   const [y, m] = ym.split('-').map(Number);
   const d = new Date(y, m - 1 + n, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
-const dayBefore = (iso) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); };
-const ddmm = (iso) => fdate(iso).slice(0, 5);
+export const dayBefore = (iso) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); };
+export const ddmm = (iso) => fdate(iso).slice(0, 5);
 // Ce que la ligne ajoute au solde dû au siège : factures et factures ciment en plus, le reste en moins
 const signed = (e) => (adds(e) || e.nature === 'marge' ? e.amount : -e.amount) + feeOf(e);
 
@@ -80,7 +80,7 @@ function monthParts(ym, inventories) {
   parts.push({ from, to: dayBefore(end), short: last ? (cuts.length > 1 ? `après inventaire du ${ddmm(last.start)}` : 'après inventaire') : '', inv: last || null });
   return parts.map((pt, i) => ({ ...pt, ym, idx: i + 1, label: `${monthLabel(ym)}${pt.short ? ` ${pt.short}` : ''}`, href: parts.length > 1 ? `#/siege/${ym}/${i + 1}` : `#/siege/${ym}` }));
 }
-const partOf = (date, inventories) => monthParts(date.slice(0, 7), inventories).find((pt) => date >= pt.from && date <= pt.to);
+export const partOf = (date, inventories) => monthParts(date.slice(0, 7), inventories).find((pt) => date >= pt.from && date <= pt.to);
 
 export async function renderSiege(main, ym, part) {
   const today = localToday();
@@ -192,6 +192,7 @@ export async function renderSiege(main, ym, part) {
         monthInput,
         iconBtn('chevR', `Suivant : ${next.label}`, () => goHref(next.href)),
         ym !== thisMonth ? h('button', { class: 'btn btn-sm', onclick: () => goHref(`#/siege/${thisMonth}`) }, 'Ce mois-ci') : null,
+        h('a', { class: 'btn btn-sm btn-primary', href: '#/siege/bilan', title: 'Marge et chiffre d’affaires, par année ou par inventaire' }, icon('scale'), 'Bilan'),
         h('button', { class: 'btn btn-sm', onclick: () => margesDialog(all.filter((e) => e.nature === 'marge'), goDate) }, 'Marges'),
         write ? h('button', { class: 'btn btn-sm', onclick: () => inventoryDialog(inventories, ym, reload) }, 'Inventaire') : null,
         write ? h('button', { class: 'btn btn-sm', onclick: () => listsDialog(opts, reload) }, 'Gérer les listes') : null)),
@@ -218,7 +219,7 @@ function margesDialog(marges, goDate) {
   const draw = () => {
     const shown = list.filter((m) => (!from.value || m.date.slice(0, 7) >= from.value) && (!to.value || m.date.slice(0, 7) <= to.value));
     const sum = shown.reduce((a, m) => a + m.amount, 0);
-    body.replaceChildren(...(shown.length ? shown.map((m) => h('tr', {},
+    body.replaceChildren(...(shown.length ? shown.map((m) => h('tr', { 'data-v': m.amount },
       h('td', {}, h('a', { href: `#/siege/${m.date.slice(0, 7)}`, title: 'Ouvrir ce mois', onclick: (e) => { e.preventDefault(); dlg.close(); goDate(m.date); } }, monthLabel(m.date.slice(0, 7)))),
       h('td', { class: `r amount strong ${tone(m.amount)}` }, fmt(m.amount))))
       : [h('tr', {}, h('td', { colspan: 2 }, h('div', { class: 'empty' }, list.length ? 'Aucune marge pour ces mois.' : 'Aucune marge saisie. Choisissez « Marge » dans la nouvelle ligne, à la fin du mois.')))]));
@@ -451,14 +452,15 @@ function siegeFields(opts, init = {}) {
     if (reset) prefix.value = sitePrefix(nature.get(), date.value);
     versementRow.hidden = !inVersement();
     unpaidBtn.hidden = !isVersement();
-    designation.placeholder = isVersement() ? 'Nom du client ou de la personne, n° de chèque…' : 'Ex. : carburant';
+    // Consommation interne et dépenses : la désignation est le nom de la sous-catégorie, rien à saisir
+    desigField.hidden = inVersement() && !isVersement();
     unpaidBtn.classList.toggle('on', isUnpaid());
     unpaidBtn.setAttribute('aria-pressed', String(isUnpaid()));
     desigLabel.textContent = isMarge() ? `Marge de tout le mois : ${monthLabel(date.value || localToday()).toLowerCase()}`
       : isUnpaid() ? 'Versement d’origine, page client et désignation de l’impayé'
       : { facture: 'N° de facture', ciment: 'N° de facture ciment', avoir: 'N° d’avoir', retour: 'N° de retour' }[nature.get()] || 'Désignation';
     if (isUnpaid()) unpaidPick.replaceChildren(origSel, clientSel, designation, feeField, namesList);
-    desigField.replaceChildren(desigLabel, ...(isMarge() ? [margeSign] : hasNum() ? [numberGroup] : isUnpaid() ? [unpaidPick] : isVersement() ? [designation, namesList] : [designation]));
+    desigField.replaceChildren(desigLabel, ...(isMarge() ? [margeSign] : hasNum() ? [numberGroup] : isUnpaid() ? [unpaidPick] : [designation, namesList]));
     desigField.classList.toggle('is-unpaid', isUnpaid());
   }
   // Changer la date change l'année du préfixe (26 → 27), sauf si on l'a écrit soi-même
@@ -471,7 +473,7 @@ function siegeFields(opts, init = {}) {
     if (n === 'marge') { /* désignation automatique */ }
     else if (hasNum() && m) { prefix.value = m[1]; number.value = m[2]; }
     else if (hasNum()) { prefix.value = ''; number.value = init.designation; }
-    else designation.value = init.designation;
+    else if (isVersement()) designation.value = init.designation;
   }
   syncDesig(false);
   const amount = amountInput({ value: init.amount ? fmt(Math.abs(init.amount)) : '', 'aria-label': 'Montant' });
@@ -496,7 +498,7 @@ function siegeFields(opts, init = {}) {
       if (isVersement() && !pt) throw new Error('Saisissez le type de paiement');
       const bk = needsBank(pt) ? bank.value() : '';
       if (needsBank(pt) && !bk) throw new Error('Saisissez la banque du chèque ou du virement');
-      const des = hasNum() ? (number.value.trim() ? prefix.value.trim() + number.value.trim() : '') : designation.value.trim();
+      const des = hasNum() ? (number.value.trim() ? prefix.value.trim() + number.value.trim() : '') : isVersement() ? designation.value.trim() : natureLabel[subcat.get()];
       if (hasNum() && !des) throw new Error('Saisissez le numéro');
       if (isUnpaid() && isCash(pt)) throw new Error('Un versement impayé est toujours bancaire : choisissez chèque ou un autre paiement bancaire');
       return { date: date.value, payment_type: pt, bank: bk, nature: inVersement() ? subcat.get() : nature.get(), designation: des, amount: n,

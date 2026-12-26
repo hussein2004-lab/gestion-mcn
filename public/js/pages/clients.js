@@ -484,7 +484,7 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
       h('thead', {}, h('tr', {}, h('th', {}, 'Client'), h('th', { class: 'r' }, pick ? 'Opérations (F CFA)' : 'Montant (F CFA)'), noteHead())),
       h('tbody', {}, clients.length ? clients.map((c) => h('tr', { class: 'row-link', 'data-v': val(c),
         onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${c.id}`; } },
-        h('td', { title: c.name }, h('a', { href: `#/clients/${c.id}` }, c.name)),
+        h('td', { class: 'c-name', title: c.name }, h('a', { href: `#/clients/${c.id}` }, c.name)),
         pick ? moveCell(pick.get(c.id)) : balanceCell(c.balance),
         noteCell('client', c.id, notes, write, c.name)))
         : h('tr', {}, h('td', { colspan: 3, class: 'muted xs' }, filtered ? 'Aucun client ne correspond.' : 'Aucun client dans cette ville.')))),
