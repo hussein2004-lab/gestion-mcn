@@ -105,9 +105,9 @@ CREATE TABLE IF NOT EXISTS siege_entries (
   date TEXT NOT NULL,
   payment_type TEXT NOT NULL,
   bank TEXT,
-  nature TEXT NOT NULL CHECK (nature IN ('facture','ciment','avoir','retour','versement')),
+  nature TEXT NOT NULL CHECK (nature IN ('facture','ciment','avoir','retour','versement','marge')),
   designation TEXT NOT NULL DEFAULT '',
-  amount INTEGER NOT NULL CHECK (amount >= 0),
+  amount INTEGER NOT NULL CHECK (amount >= 0 OR nature = 'marge'),
   highlights TEXT NOT NULL DEFAULT '{}',
   notes TEXT NOT NULL DEFAULT '{}',
   created_by INTEGER,
@@ -174,7 +174,7 @@ const insSetting = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES 
 for (const [k, v] of Object.entries(defaults)) insSetting.run(k, v);
 
 const insPT = db.prepare('INSERT OR IGNORE INTO payment_types(name,builtin) VALUES (?,1)');
-['Espèce', 'Chèque'].forEach((n) => insPT.run(n));
+['Espèce', 'Chèque', 'Virement'].forEach((n) => insPT.run(n));
 if (db.prepare('SELECT COUNT(*) c FROM banks').get().c === 0) {
   const insBank = db.prepare('INSERT OR IGNORE INTO banks(name) VALUES (?)');
   ['BACI', 'SGCI', 'SIB', 'NSIA', 'Ecobank', 'BOA', 'BICICI', 'UBA'].forEach((n) => insBank.run(n));
@@ -208,21 +208,31 @@ if (!siegeCols.includes('orig_id')) db.exec('ALTER TABLE siege_entries ADD COLUM
 // Frais d'un versement impayé : s'ajoutent au solde du siège (et à la dette du client s'il a une page, ligne fee_tx_id)
 if (!siegeCols.includes('fee')) db.exec('ALTER TABLE siege_entries ADD COLUMN fee INTEGER NOT NULL DEFAULT 0');
 if (!siegeCols.includes('fee_tx_id')) db.exec('ALTER TABLE siege_entries ADD COLUMN fee_tx_id INTEGER');
-// Compte siège : factures de ciment, avoirs et retours en plus des factures et versements.
+// Compte siège : factures de ciment, avoirs, retours et marge (seul montant qui peut être négatif) en plus des factures et versements.
 // SQLite ne sait pas modifier une contrainte CHECK : on reconstruit la table en gardant toutes les lignes.
 {
   const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='siege_entries'").get().sql;
-  if (!sql.includes("'ciment'")) {
+  if (!sql.includes("'marge'")) {
     const cols = db.prepare('PRAGMA table_info(siege_entries)').all().map((c) => c.name).join(',');
     const before = db.prepare('SELECT COUNT(*) n FROM siege_entries').get().n;
+    // Le compteur d'identifiants est gardé : une nouvelle ligne ne reprend jamais la note d'une ligne supprimée
+    const seq = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='siege_entries'").get()?.seq;
+    const newSql = sql
+      .replace(/CHECK \(nature IN \([^)]*\)\)/, "CHECK (nature IN ('facture','ciment','avoir','retour','versement','marge'))")
+      .replace(/CHECK \(amount >= 0\)/, "CHECK (amount >= 0 OR nature = 'marge')");
+    if (!newSql.includes("'marge'))") || !newSql.includes("OR nature = 'marge'")) throw new Error('Migration du compte siège : table inattendue');
     db.exec('BEGIN');
     try {
       db.exec('ALTER TABLE siege_entries RENAME TO siege_entries_old');
-      db.exec(sql.replace("CHECK (nature IN ('facture','versement'))", "CHECK (nature IN ('facture','ciment','avoir','retour','versement'))"));
+      db.exec(newSql);
       if (!db.prepare('PRAGMA table_info(siege_entries)').all().some((c) => c.name === 'cahier_date')) db.exec('ALTER TABLE siege_entries ADD COLUMN cahier_date TEXT');
       db.exec(`INSERT INTO siege_entries(${cols}) SELECT ${cols} FROM siege_entries_old`);
       if (db.prepare('SELECT COUNT(*) n FROM siege_entries').get().n !== before) throw new Error('Migration du compte siège : nombre de lignes différent');
       db.exec('DROP TABLE siege_entries_old');
+      if (seq) {
+        db.exec("DELETE FROM sqlite_sequence WHERE name='siege_entries'");
+        db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES ('siege_entries',?)").run(seq);
+      }
       db.exec('CREATE INDEX IF NOT EXISTS idx_siege_date ON siege_entries(date)');
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }

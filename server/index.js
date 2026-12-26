@@ -522,21 +522,39 @@ api.delete('/siege/inventaires/:id', A.can('siege', 'write'), wrap((req, res) =>
   res.json({ ok: true });
 }));
 
-function siegeFromBody(b) {
+const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+// Marge : une seule par mois, positive (comme une facture) ou négative (se déduit)
+function margeFromBody(b, id) {
+  const date = dateOr(b.date);
+  const mois = `${MOIS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
+  if (db.prepare("SELECT 1 FROM siege_entries WHERE nature='marge' AND substr(date,1,7)=? AND id<>?").get(date.slice(0, 7), id)) {
+    throw httpError(400, `La marge de ${mois} est déjà saisie : modifiez-la dans le tableau`);
+  }
+  const raw = String(b.amount ?? '').trim();
+  const abs = toAmount(raw.replace(/^[-−]/, ''));
+  if (!abs) throw httpError(400, 'Saisissez le montant de la marge');
+  return { date, payment_type: '', bank: null, nature: 'marge', designation: `Marge ${mois}`, amount: /^[-−]/.test(raw) ? -abs : abs, unpaid: 0, client_id: null, orig_id: null, fee: 0 };
+}
+function siegeFromBody(b, id = 0) {
+  const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'marge'].includes(b.nature) ? b.nature : null;
+  if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement ou marge');
+  if (nature === 'marge') return margeFromBody(b, id);
+  // Seul un versement a un type de paiement ; la banque accompagne un chèque ou un virement
+  if (nature !== 'versement') {
+    return { date: dateOr(b.date), payment_type: '', bank: null, nature, designation: str(b.designation, 200), amount: toAmount(b.amount), unpaid: 0, client_id: null, orig_id: null, fee: 0 };
+  }
   const payment_type = str(b.payment_type, 60);
   if (!payment_type) throw httpError(400, 'Type de paiement requis');
-  const isCheque = payment_type.toLowerCase() === 'chèque' || payment_type.toLowerCase() === 'cheque';
-  const bank = isCheque ? str(b.bank, 60) : '';
-  if (isCheque && !bank) throw httpError(400, 'Choisissez la banque du chèque');
-  const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement'].includes(b.nature) ? b.nature : null;
-  if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour ou versement');
+  const needsBank = /^(ch[eè]que|virement)/i.test(payment_type);
+  const bank = needsBank ? str(b.bank, 60) : '';
+  if (needsBank && !bank) throw httpError(400, 'Choisissez la banque du chèque ou du virement');
   // Les nouvelles valeurs « Autre » sont mémorisées de façon permanente
   db.prepare('INSERT OR IGNORE INTO payment_types(name) VALUES (?)').run(payment_type);
   if (bank) db.prepare('INSERT OR IGNORE INTO banks(name) VALUES (?)').run(bank);
   const canonical = db.prepare('SELECT name FROM payment_types WHERE name=?').get(payment_type).name;
   const bankName = bank ? db.prepare('SELECT name FROM banks WHERE name=?').get(bank).name : null;
   // Versement impayé : le client est facultatif (seulement s'il a une page client)
-  const unpaid = nature === 'versement' && (b.unpaid === true || b.unpaid === 1 || b.unpaid === '1') ? 1 : 0;
+  const unpaid = (b.unpaid === true || b.unpaid === 1 || b.unpaid === '1') ? 1 : 0;
   const client_id = unpaid ? Number(b.client_id) || null : null;
   if (client_id && !db.prepare('SELECT 1 FROM clients WHERE id=?').get(client_id)) throw httpError(400, 'Client introuvable');
   if (unpaid && isCash(payment_type)) throw httpError(400, 'Un versement impayé est toujours un versement bancaire, jamais en espèces');
@@ -597,7 +615,7 @@ api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
   }
   if (req.body.amount !== undefined) {
     tx(() => {
-      const e = siegeFromBody({ ...old, ...req.body });
+      const e = siegeFromBody({ ...old, ...req.body }, old.id);
       clientsGuard(req, e.client_id, old.client_id, old.tx_id, old.fee_tx_id);
       db.prepare('UPDATE siege_entries SET date=?,payment_type=?,bank=?,nature=?,designation=?,amount=?,unpaid=?,client_id=?,orig_id=?,fee=? WHERE id=?')
         .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, e.unpaid, e.client_id, e.orig_id, e.fee, old.id);

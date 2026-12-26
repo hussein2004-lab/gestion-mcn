@@ -17,7 +17,7 @@ let namesSeq = 0;
 // Natures du compte siège et leur préfixe. « 26 » = l'année de l'opération : 27SMF en 2027, etc.
 const NATURES = [
   ['facture', 'Facture', 'SMF'], ['ciment', 'Facture ciment', 'CTF'],
-  ['avoir', 'Avoir', 'SMA'], ['retour', 'Retour', 'SMR'], ['versement', 'Versement', ''],
+  ['avoir', 'Avoir', 'SMA'], ['retour', 'Retour', 'SMR'], ['versement', 'Versement', ''], ['marge', 'Marge', ''],
 ];
 const natureLabel = Object.fromEntries(NATURES.map(([k, l]) => [k, l]));
 const natureCode = Object.fromEntries(NATURES.map(([k, , c]) => [k, c]));
@@ -25,7 +25,8 @@ const sitePrefix = (nature, date) => (natureCode[nature] ? String(date || localT
 // Ce qui augmente ce qu'on doit au siège / ce qui le diminue.
 // Un versement impayé est l'inverse d'un versement : il s'ajoute au solde (et à la dette du client).
 const isDebit = (n) => n === 'facture' || n === 'ciment';
-const adds = (e) => isDebit(e.nature) || Boolean(e.unpaid);
+// La marge du mois compte comme une facture : positive elle s'ajoute, négative (montant < 0) elle se déduit.
+const adds = (e) => isDebit(e.nature) || Boolean(e.unpaid) || (e.nature === 'marge' && e.amount >= 0);
 const kindOfEntry = (e) => (e.nature === 'versement' && e.unpaid ? 'impaye' : e.nature);
 // Filtre Nature : un impayé reste un versement, avec le type « impayé »
 const matchNature = (e, n) => !n || (n === 'versement' ? e.nature === 'versement'
@@ -34,6 +35,8 @@ const matchNature = (e, n) => !n || (n === 'versement' ? e.nature === 'versement
 const shownAmount = (e) => (e.nature === 'versement' && e.unpaid ? -e.amount : e.amount);
 const entryLabel = (e) => (kindOfEntry(e) === 'impaye' ? 'Versement impayé' : natureLabel[e.nature] || e.nature);
 const isCheque = (s) => /^ch[eè]que$/i.test(String(s || '').trim());
+// La banque se choisit pour un chèque ou un virement
+const needsBank = (s) => /^(ch[eè]que|virement)/i.test(String(s || '').trim());
 // Un versement impayé est toujours bancaire, jamais en espèces
 const isCash = (s) => /^esp[eè]ces?$/i.test(String(s || '').trim());
 // Frais d'un versement impayé : s'ajoutent au solde (ligne automatique sous l'impayé)
@@ -57,7 +60,7 @@ const shiftMonth = (ym, n) => {
 const dayBefore = (iso) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); };
 const ddmm = (iso) => fdate(iso).slice(0, 5);
 // Ce que la ligne ajoute au solde dû au siège : factures et factures ciment en plus, le reste en moins
-const signed = (e) => (adds(e) ? e.amount : -e.amount) + feeOf(e);
+const signed = (e) => (adds(e) || e.nature === 'marge' ? e.amount : -e.amount) + feeOf(e);
 
 // Les parties d'un mois : une seule sans inventaire, sinon avant / après chaque inventaire
 function monthParts(ym, inventories) {
@@ -79,7 +82,9 @@ export async function renderSiege(main, ym, part) {
   const today = localToday();
   const thisMonth = today.slice(0, 7);
   ym = ym || thisMonth;
-  const [{ entries: all, inventories }, opts, rnotes] = await Promise.all([GET('/siege'), GET('/siege/options'), rowNotes('siege')]);
+  const [{ entries: rows, inventories }, opts, rnotes] = await Promise.all([GET('/siege'), GET('/siege/options'), rowNotes('siege')]);
+  // Seuls les versements ont un type de paiement et une banque (d'anciennes factures en avaient un)
+  const all = rows.map((e) => (e.nature === 'versement' ? e : { ...e, payment_type: '', bank: '' }));
   const write = canWrite('siege');
   const parts = monthParts(ym, inventories);
   // Partie affichée : celle demandée, sinon celle d'aujourd'hui pour le mois en cours, sinon la première
@@ -124,7 +129,7 @@ export async function renderSiege(main, ym, part) {
   const fb = filterBar('siegeMois', ['q', 'period'], () => draw(), {
     placeholder: 'N° de facture, désignation, n° de chèque, banque, montant…',
     selects: [
-      { key: 'nature', label: 'Nature', options: [['', 'Toutes les natures'], ['facture', 'Factures'], ['ciment', 'Factures ciment'], ['avoir', 'Avoirs'], ['retour', 'Retours'], ['versement', 'Versements (tous)'], ['paye', 'Versements payés'], ['impaye', 'Versements impayés']] },
+      { key: 'nature', label: 'Nature', options: [['', 'Toutes les natures'], ['facture', 'Factures'], ['ciment', 'Factures ciment'], ['avoir', 'Avoirs'], ['retour', 'Retours'], ['versement', 'Versements (tous)'], ['paye', 'Versements payés'], ['impaye', 'Versements impayés'], ['marge', 'Marges']] },
       { key: 'ptype', label: 'Type de paiement', options: [['', 'Tous les paiements'], ...ptypes.map((p) => [p, p])] },
       { key: 'bank', label: 'Banque', options: [['', 'Toutes les banques'], ...banks.map((b) => [b, b])] },
     ],
@@ -177,16 +182,17 @@ export async function renderSiege(main, ym, part) {
 
   mount(main,
     h('div', { class: 'page-head' },
-      h('div', {}, h('h1', {}, 'Compte siège'), h('div', { class: 'sub' }, `${page.label}${parts.length > 1 ? ` (du ${fdate(page.from)} au ${fdate(page.to)})` : ''}. Le solde précédent est repris automatiquement. Factures et factures ciment s’ajoutent ; avoirs, retours et versements se déduisent.`)),
+      h('div', {}, h('h1', {}, 'Compte siège'), h('div', { class: 'sub' }, `${page.label}${parts.length > 1 ? ` (du ${fdate(page.from)} au ${fdate(page.to)})` : ''}. Le solde précédent est repris automatiquement. Factures et factures ciment s’ajoutent ; avoirs, retours et versements se déduisent. La marge du mois s’ajoute si elle est positive, se déduit si elle est négative.`)),
       h('div', { class: 'day-nav' },
         iconBtn('chevL', `Précédent : ${prev.label}`, () => goHref(prevParts.length > 1 && page.idx === 1 ? `#/siege/${prevYm}/fin` : prev.href)),
         monthInput,
         iconBtn('chevR', `Suivant : ${next.label}`, () => goHref(next.href)),
         ym !== thisMonth ? h('button', { class: 'btn btn-sm', onclick: () => goHref(`#/siege/${thisMonth}`) }, 'Ce mois-ci') : null,
+        h('button', { class: 'btn btn-sm', onclick: () => margesDialog(all.filter((e) => e.nature === 'marge'), goDate) }, 'Marges'),
         write ? h('button', { class: 'btn btn-sm', onclick: () => inventoryDialog(inventories, ym, reload) }, 'Inventaire') : null,
         write ? h('button', { class: 'btn btn-sm', onclick: () => listsDialog(opts, reload) }, 'Gérer les listes') : null)),
     invBar,
-    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, facture ciment, avoir, retour ou versement au siège.'), entryForm(opts, (v) => (hasPeriod(fb.state) || v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate)) : null,
+    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, facture ciment, avoir, retour, versement au siège ou marge du mois.'), entryForm(opts, (v) => (hasPeriod(fb.state) || v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate)) : null,
     barSlot,
     h('div', { class: 'panel' },
       h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher dans le compte siège'), fb.el, summary),
@@ -194,6 +200,44 @@ export async function renderSiege(main, ym, part) {
       totalsEl),
     h('p', { class: 'xs muted' }, `Pour additionner${write ? ' ou surligner' : ''} : cochez les cases au début des lignes (plusieurs à la fois, glissez sur les cases pour une suite, Maj+clic pour une plage, la case du haut pour tout). On peut aussi cliquer-glisser sur des cases du tableau ou cliquer un en-tête pour toute la colonne. La moyenne, le nombre et la somme s’affichent en bas de l’écran.`));
   draw();
+}
+
+// Marges de tous les mois : liste, et total / moyenne de la période choisie
+function margesDialog(marges, goDate) {
+  const list = [...marges].sort((x, y) => y.date.localeCompare(x.date));
+  const months = list.map((m) => m.date.slice(0, 7));
+  const from = h('input', { type: 'month', class: 'input', value: months[months.length - 1] || '' });
+  const to = h('input', { type: 'month', class: 'input', value: months[0] || '' });
+  const tone = (v) => (v < 0 ? 'debt' : 'credit');
+  const body = h('tbody');
+  const result = h('div', { class: 'totals-strip marge-total', 'aria-live': 'polite' });
+  const draw = () => {
+    const shown = list.filter((m) => (!from.value || m.date.slice(0, 7) >= from.value) && (!to.value || m.date.slice(0, 7) <= to.value));
+    const sum = shown.reduce((a, m) => a + m.amount, 0);
+    body.replaceChildren(...(shown.length ? shown.map((m) => h('tr', {},
+      h('td', {}, h('a', { href: `#/siege/${m.date.slice(0, 7)}`, title: 'Ouvrir ce mois', onclick: (e) => { e.preventDefault(); dlg.close(); goDate(m.date); } }, monthLabel(m.date.slice(0, 7)))),
+      h('td', { class: `r amount strong ${tone(m.amount)}` }, fmt(m.amount))))
+      : [h('tr', {}, h('td', { colspan: 2 }, h('div', { class: 'empty' }, list.length ? 'Aucune marge pour ces mois.' : 'Aucune marge saisie. Choisissez « Marge » dans la nouvelle ligne, à la fin du mois.')))]));
+    const stat = (label, v, cls = '') => h('div', {}, h('div', { class: 'muted xs' }, label), h('b', { class: `num ${cls}` }, v));
+    result.replaceChildren(
+      stat('Mois', String(shown.length)),
+      stat('Moyenne par mois', shown.length ? fcfa(Math.round(sum / shown.length)) : '–', shown.length ? tone(sum) : ''),
+      stat('Total des marges', fcfa(sum), shown.length ? tone(sum) : ''));
+  };
+  [from, to].forEach((i) => i.addEventListener('change', draw));
+  draw();
+  const dlg = modal({
+    title: 'Marges par mois',
+    body: [
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
+        h('label', { class: 'field' }, h('span', {}, 'Du mois de'), from),
+        h('label', { class: 'field' }, h('span', {}, 'Au mois de'), to)),
+      h('div', { style: { maxHeight: '45vh', overflowY: 'auto' } }, h('table', { class: 'grid' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Mois'), h('th', { class: 'r' }, 'Marge (F CFA)'))), body)),
+      result,
+    ],
+    actions: [{ label: 'Fermer', class: 'btn-primary' }],
+  });
 }
 
 // Inventaires : un inventaire coupe son mois en « avant » et « après »
@@ -237,6 +281,7 @@ function calcTerms(tot, ctx) {
   if (ctx) t.push([null, `Solde fin ${ctx.prevLabel.toLowerCase()}`, ctx.report]);
   t.push(['+', 'Factures', tot.facture, '']);
   if (tot.ciment) t.push(['+', 'Factures ciment', tot.ciment, '']);
+  if (tot.marge) t.push([tot.marge < 0 ? '−' : '+', 'Marge', Math.abs(tot.marge), tot.marge < 0 ? 'credit' : '']);
   if (tot.avoir + tot.retour) t.push(['−', 'Avoirs et retours', tot.avoir + tot.retour, 'credit']);
   t.push(['−', 'Versements reçus', tot.versement, 'credit']);
   if (tot.impaye) t.push(['+', 'Versements impayés', tot.impaye, 'debt']);
@@ -246,9 +291,9 @@ function calcTerms(tot, ctx) {
 }
 
 function totals(list) {
-  const tot = { facture: 0, ciment: 0, avoir: 0, retour: 0, versement: 0, impaye: 0, frais: 0, cheque: 0 };
+  const tot = { facture: 0, ciment: 0, marge: 0, avoir: 0, retour: 0, versement: 0, impaye: 0, frais: 0, cheque: 0 };
   list.forEach((e) => { tot[kindOfEntry(e)] += e.amount; tot.frais += feeOf(e); if (isCheque(e.payment_type)) tot.cheque += e.amount; });
-  tot.ecart = tot.facture + tot.ciment + tot.impaye + tot.frais - tot.avoir - tot.retour - tot.versement;
+  tot.ecart = tot.facture + tot.ciment + tot.marge + tot.impaye + tot.frais - tot.avoir - tot.retour - tot.versement;
   return tot;
 }
 
@@ -317,8 +362,9 @@ function siegeFields(opts, init = {}) {
   const date = dateInput(init.date);
   const ptype = selectWithOther(types, init.payment_type || last.payment_type || types[0], 'Type de paiement');
   const bank = selectWithOther(banks, init.bank || last.bank || banks[0], 'Banque');
+  const ptypeField = h('div', { class: 'field' }, h('span', {}, 'Type de paiement'), ptype);
   const bankField = h('label', { class: 'field' }, h('span', {}, 'Banque'), bank);
-  const nature = segmented(NATURES.map(([k, l]) => [k, l]), init.nature || last.nature || 'versement', () => syncDesig(true));
+  const nature = segmented(NATURES.map(([k, l]) => [k, l]), init.nature || last.nature || 'versement', () => { syncMargeDate(); syncDesig(true); syncBank(); });
   const designation = h('input', { class: 'input', placeholder: 'Nom du client ou de la personne, n° de chèque…', 'aria-label': 'Désignation', autocomplete: 'off' });
   // Versement : en tapant, les clients et les personnes déjà saisies sont proposés. Un nom nouveau est accepté
   // et apparaît dans la liste dès qu'il a été enregistré une fois.
@@ -336,7 +382,16 @@ function siegeFields(opts, init = {}) {
   const numberGroup = h('div', { class: 'input-group' }, prefix, number);
   const desigLabel = h('span', {});
   const desigField = h('div', { class: 'field siege-desig' }, desigLabel, designation);
-  const hasNum = () => nature.get() !== 'versement';
+  const isMarge = () => nature.get() === 'marge';
+  const isVersement = () => nature.get() === 'versement';
+  const hasNum = () => !isVersement() && !isMarge();
+  // Marge : positive ou négative, datée du dernier jour du mois
+  const margeSign = segmented([['1', 'Positive (+)'], ['-1', 'Négative (−)']], init.amount < 0 ? '-1' : '1');
+  let dateBefore = null;
+  const syncMargeDate = () => {
+    if (isMarge() && !dateBefore) { dateBefore = date.value; date.value = dayBefore(`${shiftMonth(date.value.slice(0, 7), 1)}-01`); }
+    else if (!isMarge() && dateBefore) { date.value = dateBefore; dateBefore = null; }
+  };
   // Versement impayé : bouton sous « Versement », puis le client à qui il appartient
   let unpaid = Boolean(init.unpaid);
   const unpaidBtn = h('button', { type: 'button', class: 'btn btn-sm unpaid-toggle', 'aria-pressed': 'false', title: 'Versement impayé : s’ajoute au solde et à la dette du client' },
@@ -379,45 +434,54 @@ function siegeFields(opts, init = {}) {
   syncClientHint();
   const unpaidPick = h('div', { class: 'unpaid-pick' }, clientSel);
   const natureField = h('div', { class: 'field siege-nature' }, h('span', {}, 'Nature'), nature, unpaidBtn);
-  const isUnpaid = () => !hasNum() && unpaid;
+  const isUnpaid = () => isVersement() && unpaid;
   function syncDesig(reset) {
     if (reset) prefix.value = sitePrefix(nature.get(), date.value);
-    unpaidBtn.hidden = hasNum();
+    unpaidBtn.hidden = !isVersement();
     unpaidBtn.classList.toggle('on', isUnpaid());
     unpaidBtn.setAttribute('aria-pressed', String(isUnpaid()));
-    desigLabel.textContent = isUnpaid() ? 'Versement d’origine, page client et désignation de l’impayé'
+    desigLabel.textContent = isMarge() ? `Marge de tout le mois : ${monthLabel(date.value || localToday()).toLowerCase()}`
+      : isUnpaid() ? 'Versement d’origine, page client et désignation de l’impayé'
       : { facture: 'N° de facture', ciment: 'N° de facture ciment', avoir: 'N° d’avoir', retour: 'N° de retour' }[nature.get()] || 'Désignation';
     if (isUnpaid()) unpaidPick.replaceChildren(origSel, clientSel, designation, feeField, namesList);
-    desigField.replaceChildren(desigLabel, ...(hasNum() ? [numberGroup] : isUnpaid() ? [unpaidPick] : [designation, namesList]));
+    desigField.replaceChildren(desigLabel, ...(isMarge() ? [margeSign] : hasNum() ? [numberGroup] : isUnpaid() ? [unpaidPick] : [designation, namesList]));
     desigField.classList.toggle('is-unpaid', isUnpaid());
   }
   // Changer la date change l'année du préfixe (26 → 27), sauf si on l'a écrit soi-même
+  date.addEventListener('change', () => { if (isMarge()) { dateBefore = date.value || dateBefore; syncDesig(false); } });
   date.addEventListener('change', () => { if (hasNum() && /^\d{2}/.test(prefix.value) && prefix.value.slice(2) === natureCode[nature.get()]) prefix.value = sitePrefix(nature.get(), date.value); });
   prefix.value = sitePrefix(nature.get(), date.value);
   if (init.designation) {
     const n = init.nature;
     const m = init.designation.match(/^(\D*\d{2}[A-Za-z]+|\D*?)\s*(\d[\s\S]*)$/);
-    if (n !== 'versement' && m) { prefix.value = m[1]; number.value = m[2]; }
+    if (n === 'marge') { /* désignation automatique */ }
+    else if (n !== 'versement' && m) { prefix.value = m[1]; number.value = m[2]; }
     else if (n !== 'versement') { prefix.value = ''; number.value = init.designation; }
     else designation.value = init.designation;
   }
   syncDesig(false);
-  const amount = amountInput({ value: init.amount ? fmt(init.amount) : '', 'aria-label': 'Montant' });
-  const syncBank = () => { bankField.hidden = !isCheque(ptype.value()); };
+  const amount = amountInput({ value: init.amount ? fmt(Math.abs(init.amount)) : '', 'aria-label': 'Montant' });
+  // Type de paiement : versements seulement ; banque : chèque ou virement
+  const syncBank = () => { ptypeField.hidden = !isVersement(); bankField.hidden = !isVersement() || !needsBank(ptype.value()); };
   ptype.addEventListener('change', syncBank);
   ptype.select.addEventListener('change', syncBank);
   ptype.querySelector('input').addEventListener('input', syncBank);
   ptype.set(init.payment_type || last.payment_type || types[0]);
   syncBank();
   return {
-    date, ptype, bank, bankField, nature, natureField, designation, amount, desigField, number,
+    date, ptypeField, bankField, nature, natureField, designation, amount, desigField, number,
     values() {
       const n = parseAmount(amount.value);
+      if (isMarge()) {
+        if (!n) throw new Error('Saisissez le montant de la marge');
+        // Le signe « − » tapé dans le montant compte aussi
+        return { date: date.value, nature: 'marge', amount: n < 0 || margeSign.get() === '-1' ? -Math.abs(n) : n };
+      }
       if (!n || n < 0) throw new Error('Saisissez un montant');
-      const pt = ptype.value();
-      if (!pt) throw new Error('Saisissez le type de paiement');
-      const bk = isCheque(pt) ? bank.value() : '';
-      if (isCheque(pt) && !bk) throw new Error('Saisissez la banque du chèque');
+      const pt = isVersement() ? ptype.value() : '';
+      if (isVersement() && !pt) throw new Error('Saisissez le type de paiement');
+      const bk = needsBank(pt) ? bank.value() : '';
+      if (needsBank(pt) && !bk) throw new Error('Saisissez la banque du chèque ou du virement');
       const des = hasNum() ? (number.value.trim() ? prefix.value.trim() + number.value.trim() : '') : designation.value.trim();
       if (hasNum() && !des) throw new Error('Saisissez le numéro');
       if (isUnpaid() && isCash(pt)) throw new Error('Un versement impayé est toujours bancaire : choisissez chèque ou un autre paiement bancaire');
@@ -433,9 +497,9 @@ function entryForm(opts, afterAdd, date) {
   const f = siegeFields(opts, { date });
   const form = h('form', { class: 'entry siege-entry', 'aria-label': 'Nouvelle ligne du compte siège' },
     h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
-    h('div', { class: 'field' }, h('span', {}, 'Type de paiement'), f.ptype),
-    f.bankField,
     f.natureField,
+    f.ptypeField,
+    f.bankField,
     f.desigField,
     h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount),
     h('button', { class: 'btn btn-accent', type: 'submit', style: { alignSelf: 'end' } }, icon('plus'), 'Ajouter'));
@@ -443,7 +507,12 @@ function entryForm(opts, afterAdd, date) {
     e.preventDefault();
     let v; try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
     if (await attempt(() => POST('/siege', v), 'Ligne ajoutée au compte siège')) {
-      localStorage.setItem('siegeLast', JSON.stringify({ payment_type: v.payment_type, bank: v.bank, nature: v.nature }));
+      // Une facture n'efface pas le dernier paiement utilisé ; la marge, une fois par mois, n'est pas proposée à la ligne suivante
+      const last = JSON.parse(localStorage.getItem('siegeLast') || '{}');
+      if (v.nature !== 'marge') last.nature = v.nature;
+      if (v.payment_type) last.payment_type = v.payment_type;
+      if (v.bank) last.bank = v.bank;
+      localStorage.setItem('siegeLast', JSON.stringify(last));
       await afterAdd(v);
       document.querySelector('.siege-entry input[aria-label="Montant"]')?.focus();
     }
@@ -664,7 +733,7 @@ async function editEntry(r, reload) {
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
         h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
         f.natureField,
-        h('div', { class: 'field' }, h('span', {}, 'Type de paiement'), f.ptype), f.bankField,
+        f.ptypeField, f.bankField,
         f.desigField,
         h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
     ],

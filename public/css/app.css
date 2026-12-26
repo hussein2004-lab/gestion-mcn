@@ -225,6 +225,7 @@ tr:hover .row-actions, tr:focus-within .row-actions { opacity: 1; }
 .tag.versement { background: var(--credit-soft); color: var(--credit); }
 .tag.ciment { background: #ECEAE4; color: #5B5446; }
 .tag.avoir { background: #FFF1D6; color: #8A5A00; }
+.tag.marge { background: #DDF3F0; color: #0F5F57; }
 .tag.report { background: var(--steel-2); color: var(--ink); font-weight: 600; }
 /* Compte siège : ligne du solde reporté du mois précédent, toujours en tête */
 tr.report-row td { background: var(--steel); border-bottom: 2px solid var(--line); }
@@ -325,7 +326,7 @@ td.has-note::after {
 }
 
 /* ---------- Compte siège ---------- */
-.siege-entry { grid-template-columns: 228px 170px 160px auto minmax(140px, 1fr) 160px auto; }
+.siege-entry { grid-template-columns: 228px auto 170px 160px minmax(140px, 1fr) 160px auto; }
 @media (max-width: 1250px) { .siege-entry { grid-template-columns: repeat(3, 1fr); } }
 table.sheet td { cursor: cell; user-select: none; }
 table.sheet th.col-select { cursor: pointer; }
@@ -972,11 +973,12 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 @media (min-width: 1251px) {
   .siege-entry { display: flex; flex-wrap: wrap; align-items: flex-end; }
   .siege-entry > :nth-child(1) { flex: 0 0 232px; }
-  .siege-entry > :nth-child(2) { flex: 0 0 160px; }
+  .siege-entry > :nth-child(2) { flex: 1 1 560px; }
   .siege-entry > :nth-child(3) { flex: 0 0 160px; }
-  .siege-entry > :nth-child(4) { flex: 1 1 480px; }
-  .siege-entry > :nth-child(4) .seg { flex-wrap: nowrap; }
-  .siege-entry > :nth-child(5) { flex: 1 1 520px; min-width: 0; }
+  .siege-entry > :nth-child(4) { flex: 0 0 160px; }
+  .siege-entry > :nth-child(2) .seg { flex-wrap: nowrap; }
+  .siege-entry > :nth-child(5) { flex: 1 1 200px; min-width: 0; }
+  .siege-entry > .is-unpaid:nth-child(5) { flex-basis: 520px; }
   .siege-entry > :nth-child(6) { flex: 0 0 170px; }
   .siege-entry > :nth-child(7) { flex: none; }
 }
