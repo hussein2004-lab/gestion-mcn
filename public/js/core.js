@@ -59,6 +59,8 @@ const ICONS = {
   drive: 'M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01',
   check: 'M20 6 9 17l-5-5',
   mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+  eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  eyeOff: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 4l16 16',
   upload: 'M12 21V9M7 14l5-5 5 5M4 3h16',
 };
 export function icon(name) {
@@ -71,6 +73,12 @@ export function icon(name) {
   p.setAttribute('d', ICONS[name] || '');
   s.append(p);
   return s;
+}
+// La colline du logo (bleu bordé d'orange), décor de la connexion et de l'accueil
+export function hill() {
+  const el = h('div', { class: 'hill', 'aria-hidden': 'true' });
+  el.innerHTML = '<svg viewBox="0 0 1440 90" preserveAspectRatio="none"><path class="hill-fill" d="M0 70C380-10 980-10 1440 60V91H0Z"/><path class="hill-line" d="M0 70C380-10 980-10 1440 60"/></svg>';
+  return el;
 }
 export const iconBtn = (name, label, onClick, cls = '') =>
   h('button', { type: 'button', class: `btn-icon ${cls}`, 'aria-label': label, title: label, onclick: onClick }, icon(name));

@@ -66,7 +66,8 @@ Sans SMTP, le mot de passe s'affiche au gérant à la création du compte et le 
 
 - **Solde client** = factures − retours − versements (± « autre »). Un solde négatif signifie que le client est en avoir.
 - **Versements clients du cahier** : tous les versements saisis dans les fiches clients à cette date.
-- **Compte siège** : seuls les versements ont un type de paiement ; la banque se choisit pour un chèque ou un virement.
+- **Compte siège** : un versement est normal, « consommation interne » ou « dépenses ». Les trois se déduisent du solde,
+  mais seul le versement normal a un type de paiement et sort de la caisse du cahier de jour ; la banque se choisit pour un chèque ou un virement.
   La **marge**, saisie une fois par mois, compte comme une facture : positive elle s'ajoute au solde, négative elle s'en déduit.
 - **Versements à la banque** : lignes « versement » du compte siège à cette date, sauf les chèques.
 - **Fond de caisse du jour** = factures du jour + versements clients − dépenses − retraits de salaires − versements à la banque + fond de caisse précédent.

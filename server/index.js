@@ -536,10 +536,12 @@ function margeFromBody(b, id) {
   return { date, payment_type: '', bank: null, nature: 'marge', designation: `Marge ${mois}`, amount: /^[-−]/.test(raw) ? -abs : abs, unpaid: 0, client_id: null, orig_id: null, fee: 0 };
 }
 function siegeFromBody(b, id = 0) {
-  const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'marge'].includes(b.nature) ? b.nature : null;
-  if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement ou marge');
+  const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'conso', 'depense', 'marge'].includes(b.nature) ? b.nature : null;
+  if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement, consommation interne, dépense ou marge');
   if (nature === 'marge') return margeFromBody(b, id);
-  // Seul un versement a un type de paiement ; la banque accompagne un chèque ou un virement
+  // Consommation interne et dépenses : sous-catégories de « Versement », déduites du solde du siège
+  // mais absentes du cahier de jour (qui ne lit que nature='versement').
+  // Seul un versement normal a un type de paiement ; la banque accompagne un chèque ou un virement
   if (nature !== 'versement') {
     return { date: dateOr(b.date), payment_type: '', bank: null, nature, designation: str(b.designation, 200), amount: toAmount(b.amount), unpaid: 0, client_id: null, orig_id: null, fee: 0 };
   }

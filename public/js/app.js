@@ -1,4 +1,4 @@
-import { h, $, icon, state, GET, POST, toast, canRead, popMenu } from './core.js';
+import { h, $, hill, icon, state, GET, POST, toast, canRead, popMenu } from './core.js';
 import { renderDashboard } from './pages/dashboard.js';
 import { renderClients, renderSmallClients } from './pages/clients.js';
 import { renderClient } from './pages/client.js';
@@ -38,45 +38,68 @@ const BRAND = (sub) => [h('img', { class: 'brand-mark', src: '/img/logo-192.png'
 
 function authLayout(title, form) {
   // Page visible sans mot de passe : rien sur l'activité ni sur le contenu de l'application
-  root.replaceChildren(h('div', { class: 'auth' },
-    h('div', { class: 'auth-side' },
-      h('div', { class: 'brand' }, BRAND()),
-      h('figure', { class: 'auth-hero' }, h('img', { src: '/img/hero.jpg', alt: '' }))),
-    h('div', { class: 'auth-form' },
-      h('div', { class: 'auth-card' },
-        h('img', { class: 'auth-logo', src: '/img/logo-192.png', alt: '' }),
-        h('h2', {}, title), form))));
+  // Le décor (personnage derrière la colline) reste fixe ; seul le formulaire défile s'il est long
+  root.replaceChildren(h('main', { class: 'auth' },
+    h('div', { class: 'auth-scene', 'aria-hidden': 'true' },
+      h('img', { class: 'auth-hero', src: '/img/personnage.webp', alt: '' }), hill()),
+    h('div', { class: 'auth-card' },
+      h('div', { class: 'auth-name' }, 'Gestion'),
+      h('h1', {}, title), form)));
+}
+
+// Champ mot de passe avec un bouton pour l'afficher
+function passwordField(attrs) {
+  const input = h('input', { class: 'input', type: 'password', required: true, ...attrs });
+  // Les deux icônes restent en place et se fondent l'une dans l'autre
+  const eye = h('button', { type: 'button', class: 'pw-eye' }, icon('eye'), icon('eyeOff'));
+  const caps = h('div', { class: 'pw-caps', role: 'status' });
+  const onKey = (e) => { caps.textContent = e.getModifierState?.('CapsLock') ? 'La touche Verr. Maj est activée.' : ''; };
+  input.addEventListener('keydown', onKey); input.addEventListener('keyup', onKey);
+  input.addEventListener('blur', () => { caps.textContent = ''; });
+  const sync = () => {
+    const shown = input.type === 'text';
+    const label = shown ? 'Masquer le mot de passe' : 'Afficher le mot de passe';
+    eye.setAttribute('aria-label', label); eye.title = label;
+    eye.classList.toggle('shown', shown);
+  };
+  eye.addEventListener('click', () => { input.type = input.type === 'password' ? 'text' : 'password'; sync(); input.focus(); });
+  sync();
+  return { input, el: h('div', { class: 'pw-wrap' }, h('div', { class: 'pw-field' }, input, eye), caps) };
 }
 
 function renderLogin() {
   const err = h('div', { class: 'form-error', role: 'alert' });
   const email = h('input', { class: 'input', type: 'email', autocomplete: 'username', required: true, autofocus: true });
-  const pw = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', required: true });
+  const { input: pw, el: pwEl } = passwordField({ id: 'login-pw', autocomplete: 'current-password' });
   const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Se connecter');
   const form = h('form', { style: { display: 'grid', gap: '14px' } },
     h('label', { class: 'field' }, h('span', {}, 'E-mail'), email),
-    h('label', { class: 'field' }, h('span', {}, 'Mot de passe'), pw), err, btn);
+    h('div', { class: 'field' }, h('label', { for: 'login-pw' }, 'Mot de passe'), pwEl), err, btn);
+  // Après une erreur, les deux champs sont marqués jusqu'à la prochaine frappe
+  const mark = (bad) => [email, pw].forEach((i) => (bad ? i.setAttribute('aria-invalid', 'true') : i.removeAttribute('aria-invalid')));
+  form.addEventListener('input', () => { mark(false); err.textContent = ''; });
   form.addEventListener('submit', async (e) => {
-    e.preventDefault(); err.textContent = ''; btn.disabled = true;
+    e.preventDefault(); err.textContent = ''; mark(false); btn.disabled = true; btn.textContent = 'Connexion en cours…';
     try { await POST('/login', { email: email.value, password: pw.value }); boot(); }
-    catch (x) { err.textContent = x.message; btn.disabled = false; pw.select(); }
+    catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = 'Se connecter'; if (x.status === 401) mark(true); pw.select(); }
   });
   authLayout('Connexion', form);
   email.focus();
 }
 
 function renderSetup() {
+  const setupPw = passwordField({ id: 'setup-pw', minlength: 6, autocomplete: 'new-password' });
   const err = h('div', { class: 'form-error', role: 'alert' });
   const f = {
     name: h('input', { class: 'input', required: true, autocomplete: 'name' }),
     email: h('input', { class: 'input', type: 'email', required: true, autocomplete: 'username' }),
-    password: h('input', { class: 'input', type: 'password', minlength: 6, required: true, autocomplete: 'new-password' }),
+    password: setupPw.input,
   };
   const form = h('form', { style: { display: 'grid', gap: '14px' } },
     h('p', { class: 'muted small', style: { margin: 0 } }, 'Première ouverture : créez le compte du gérant. Il aura tous les droits.'),
     h('label', { class: 'field' }, h('span', {}, 'Votre nom'), f.name),
     h('label', { class: 'field' }, h('span', {}, 'E-mail'), f.email),
-    h('label', { class: 'field' }, h('span', {}, 'Mot de passe (6 caractères minimum)'), f.password),
+    h('div', { class: 'field' }, h('label', { for: 'setup-pw' }, 'Mot de passe (6 caractères minimum)'), setupPw.el),
     err, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Créer le compte gérant'));
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); err.textContent = '';
@@ -95,12 +118,12 @@ function renderSetup() {
 
 function renderForcedPassword() {
   const err = h('div', { class: 'form-error', role: 'alert' });
-  const a = h('input', { class: 'input', type: 'password', minlength: 6, required: true, autocomplete: 'new-password' });
-  const b = h('input', { class: 'input', type: 'password', minlength: 6, required: true, autocomplete: 'new-password' });
+  const { input: a, el: aEl } = passwordField({ id: 'new-pw', minlength: 6, autocomplete: 'new-password' });
+  const { input: b, el: bEl } = passwordField({ id: 'new-pw2', minlength: 6, autocomplete: 'new-password' });
   const form = h('form', { style: { display: 'grid', gap: '14px' } },
     h('p', { class: 'muted small', style: { margin: 0 } }, 'Le gérant demande que vous choisissiez votre propre mot de passe avant de continuer.'),
-    h('label', { class: 'field' }, h('span', {}, 'Nouveau mot de passe'), a),
-    h('label', { class: 'field' }, h('span', {}, 'Confirmer le mot de passe'), b),
+    h('div', { class: 'field' }, h('label', { for: 'new-pw' }, 'Nouveau mot de passe (6 caractères minimum)'), aEl),
+    h('div', { class: 'field' }, h('label', { for: 'new-pw2' }, 'Confirmer le mot de passe'), bEl),
     err, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Enregistrer et continuer'),
     h('button', { class: 'btn btn-ghost', type: 'button', onclick: logout }, 'Se déconnecter'));
   form.addEventListener('submit', async (e) => {
