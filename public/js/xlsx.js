@@ -27,6 +27,15 @@ function value(text, numeric) {
   return { t: s };
 }
 
+// Largeur de colonne Excel nécessaire pour un texte sur une seule ligne (mesuré en gras, la taille des totaux ; Excel s'arrête à 255)
+let pen;
+const fit = (text) => {
+  pen ||= document.createElement('canvas').getContext('2d');
+  pen.font = 'bold 17.4px Calibri, Carlito, Arial, sans-serif';
+  return Math.max(...String(text ?? '').split('\n').map((l) => pen.measureText(l).width)) / 7 + 5;
+};
+const wide = (w) => Math.min(Math.max(w || 0, 14), 250);
+
 export function buildXlsx(report) {
   // ---------- Styles, créés à la demande ----------
   const fonts = [], fills = ['<fill><patternFill patternType="none"/></fill>', '<fill><patternFill patternType="gray125"/></fill>'], xfs = [];
@@ -48,41 +57,43 @@ export function buildXlsx(report) {
   const heights = [];
   const merges = [];
   const span = Math.max(2, ...report.sections.map((s) => s.columns.length));
-  const push = (cells, height = 24) => { heights.push(height); rows.push(cells); };
-  // Bandeau coloré sur toute la largeur du tableau
-  const band = (t, st, height) => push(Array.from({ length: span }, (_, i) => ({ t: i ? '' : t, st })), height);
+  const push = (cells, height = 21) => { heights.push(height); rows.push(cells); };
+  // Titres, période, notes : une seule grande case fusionnée sur toute la largeur du tableau
+  const merge = (from) => merges.push(`<mergeCell ref="${colName(from)}${rows.length}:${colName(span - 1)}${rows.length}"/>`);
+  const band = (t, st, height) => { push(Array.from({ length: span }, (_, i) => ({ t: i ? '' : t, st: { ...st, border: true } })), height); merge(0); };
   const plain = (text, st) => ({ ...value(text, true), st });
-  band(report.title, { size: 20, bold: true, color: '#FFFFFF', fill: PAPER.banner }, 46);
-  if (report.filters) band(report.filters, { bold: true, color: PAPER.banner, fill: PAPER.soft }, 28);
-  (report.info || []).filter(([, v]) => v).forEach(([k, v]) => push([{ t: k, st: { bold: true, fill: PAPER.zebra, border: true } }, { t: v, st: { border: true } }]));
+  band(report.title, { size: 20, bold: true, color: '#FFFFFF', fill: PAPER.banner }, 34);
+  if (report.filters) band(report.filters, { bold: true, color: PAPER.banner, fill: PAPER.soft }, 21);
+  (report.info || []).filter(([, v]) => v).forEach(([k, v]) => {
+    push(Array.from({ length: span }, (_, i) => (i ? { t: i === 1 ? v : '', st: { border: true } } : { t: k, st: { bold: true, fill: PAPER.foot, border: true } })));
+    if (span > 2) merge(1);
+  });
   if (report.summary?.length) {
-    push([], 12);
+    push([], 15);
     report.summary.forEach(([k, v, cls]) => push([{ t: k, st: { bold: true, fill: PAPER.foot, border: true } }, plain(v, { size: 13, bold: true, color: clsColor(cls), fill: PAPER.zebra, border: true, right: true })]));
   }
   for (const s of report.sections) {
-    push([], 12);
-    if (s.heading) push([{ t: s.heading, st: { size: 15, bold: true, color: PAPER.banner } }], 30);
-    push(s.columns.map((c) => ({ t: c.label, st: { bold: true, color: '#FFFFFF', fill: PAPER.head, border: true, right: c.align === 'r' } })), 34);
+    push([], 15);
+    if (s.heading) band(s.heading, { size: 15, bold: true, color: PAPER.banner, fill: PAPER.soft }, 24);
+    push(s.columns.map((c) => ({ t: c.label, st: { bold: true, color: '#FFFFFF', fill: PAPER.head, border: true, right: c.align === 'r' } })), 24);
     if (report.sections.length === 1) freeze = rows.length;
     const line = (r, n, foot = false, last = false) => {
-      let lines = 1; // un texte long passe à la ligne : la ligne du tableau grandit d'autant
+      let lines = 1; // seules les cases qui ont vraiment plusieurs lignes (montants d'un petit client) sont plus hautes
       const cells = s.columns.map((col, i) => {
       const c = typeof r[i] === 'object' && r[i] !== null ? r[i] : { text: r[i] };
       const val = value(c.text, col.align === 'r');
-      const len = Math.max(...String(c.text ?? '').split('\n').map((l) => l.length));
-      widths[i] = Math.max(widths[i] || 0, col.label.length * 1.25 + 5, len * 1.2 + 5);
-      lines = Math.max(lines, String(c.text ?? '').split('\n').reduce((a, l) => a + Math.max(1, Math.ceil(l.length / 58)), 0));
-      return { ...val, st: { size: foot ? 13 : 12, bold: foot || /strong/.test(c.cls || ''), color: last ? '#FFFFFF' : clsColor(c.cls), fill: foot ? (last ? PAPER.footLast : PAPER.foot) : cellFill(c, col, n), border: true, right: col.align === 'r', wrap: !('v' in val) && (len > 58 || /\n/.test(c.text || '')) } };
+      widths[i] = Math.max(widths[i] || 0, fit(col.label), fit(c.text));
+      lines = Math.max(lines, String(c.text ?? '').split('\n').length);
+      return { ...val, st: { size: foot ? 13 : 12, bold: foot || /strong/.test(c.cls || ''), color: last ? '#FFFFFF' : clsColor(c.cls), fill: foot ? (last ? PAPER.footLast : PAPER.foot) : cellFill(c, col, n), border: true, right: col.align === 'r', wrap: /\n/.test(c.text || '') } };
       });
-      push(cells, Math.min(400, (foot ? 32 : 27) + (lines - 1) * 17));
+      push(cells, Math.min(400, (foot ? 22 : 20) + (lines - 1) * 16));
     };
     s.rows.forEach((r, n) => line(r, n));
     if (!s.rows.length) push([{ t: 'Aucune ligne.', st: { color: '#6B7685' } }]);
     else (s.foot || []).forEach((r, n, list) => line(r, n, true, n === list.length - 1));
     if (s.note) { // sur toute la largeur du tableau, à la ligne si elle est longue
-      const room = widths.reduce((a, w) => a + Math.min(Math.max(w, 18), 76), 0);
-      band(s.note, { color: '#6B7685', size: 11, wrap: true }, 12 + 16 * Math.ceil(s.note.length / room));
-      merges.push(`<mergeCell ref="A${rows.length}:${colName(span - 1)}${rows.length}"/>`);
+      const room = widths.reduce((a, w) => a + wide(w), 0);
+      band(s.note, { color: '#6B7685', size: 11, wrap: true }, 6 + 15 * Math.ceil(s.note.length / room));
     }
   }
 
@@ -93,9 +104,11 @@ export function buildXlsx(report) {
     return c.t ? `<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${xml(c.t)}</t></is></c>` : `<c r="${ref}" s="${st}"/>`;
   }).join('')}</row>`).join('');
   // Les libellés du haut (synthèse, coordonnées) restent lisibles dans la première colonne
-  const labels = [...(report.info || []), ...(report.summary || [])].map(([k]) => String(k).length * 1.25 + 4);
+  const labels = [...(report.info || []), ...(report.summary || [])].map(([k]) => fit(k));
   if (labels.length) widths[0] = Math.max(widths[0] || 0, ...labels);
-  const cols = widths.length ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${Math.min(Math.max(w, 18), 76).toFixed(1)}" customWidth="1"/>`).join('')}</cols>` : '';
+  const cols = widths.length ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${wide(w).toFixed(1)}" customWidth="1"/>`).join('')}</cols>` : '';
+  // Tableau large : la feuille s'imprime en largeur
+  const landscape = widths.reduce((a, w) => a + wide(w), 0) > 125;
   // Titres figés seulement s'ils sont près du haut : sinon ils prendraient tout l'écran
   const pane = freeze && freeze <= 8 ? `<pane ySplit="${freeze}" topLeftCell="A${freeze + 1}" activePane="bottomLeft" state="frozen"/>` : '';
   const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -110,7 +123,7 @@ export function buildXlsx(report) {
     // Les titres des colonnes se répètent sur chaque page imprimée
     'xl/workbook.xml': `<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="${sheetName}" sheetId="1" r:id="rId1"/></sheets>${freeze ? `<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'${sheetName.replace(/'/g, "''")}'!$${freeze}:$${freeze}</definedName></definedNames>` : ''}</workbook>`,
     'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${pkg}/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
-    'xl/worksheets/sheet1.xml': `<worksheet xmlns="${main}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0" workbookViewId="0">${pane}</sheetView></sheetViews>${cols}<sheetData>${body}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.join('')}</mergeCells>` : ''}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" fitToWidth="1" fitToHeight="0"/></worksheet>`,
+    'xl/worksheets/sheet1.xml': `<worksheet xmlns="${main}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="1" workbookViewId="0">${pane}</sheetView></sheetViews>${cols}<sheetData>${body}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.join('')}</mergeCells>` : ''}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${landscape ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/></worksheet>`,
     'xl/styles.xml': `<styleSheet xmlns="${main}"><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map(side).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
   };
   return zip(Object.entries(files).map(([name, s]) => [name, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${s}`]));

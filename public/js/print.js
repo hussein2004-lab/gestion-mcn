@@ -4,7 +4,7 @@ import { fmt, fdate, localToday } from './core.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // Couleurs communes aux trois sorties (Excel, PDF, impression). Une colonne peut avoir sa teinte : columns[].tint = [claire, soutenue].
-export const PAPER = { banner: '#3D5A80', head: '#0E8A9A', zebra: '#EEF5F9', foot: '#CFE8EC', footLast: '#3D5A80', soft: '#DCE6F2', line: '#B9C7D3' };
+export const PAPER = { banner: '#3D5A80', head: '#0E8A9A', zebra: '#EEF5F9', foot: '#CFE8EC', footLast: '#3D5A80', soft: '#DCE6F2', line: '#8C9DAB' };
 // Fond d'une case : surlignage, sinon teinte de la colonne, sinon une ligne sur deux
 export const cellFill = (c, col, i) => c?.bg || (col.tint ? col.tint[i % 2] : i % 2 ? PAPER.zebra : '');
 export const money = (n) => fmt(n);
@@ -56,8 +56,8 @@ export function printReport(report) {
   section { margin-bottom: 16px; }
   h2 { font-size: 12pt; margin: 0 0 6px; }
   table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .03em; color: #fff; background: #0E8A9A; border: 1px solid #B9C7D3; padding: 8px; }
-  td { padding: 7px 8px; border: 1px solid #B9C7D3; vertical-align: top; white-space: pre-line; }
+  th { text-align: left; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .03em; color: #fff; background: #0E8A9A; border: 1px solid #8C9DAB; padding: 8px; }
+  td { padding: 7px 8px; border: 1px solid #8C9DAB; vertical-align: top; white-space: pre-line; }
   tr { page-break-inside: avoid; }
   thead { display: table-header-group; }
   tfoot { display: table-row-group; } /* totaux une seule fois, à la fin */

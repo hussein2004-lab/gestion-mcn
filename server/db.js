@@ -124,6 +124,19 @@ CREATE TABLE IF NOT EXISTS siege_inventories (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
+-- Départ du compte siège (une seule ligne) : premier mois d'utilisation, solde au début de ce mois, et montants déjà
+-- faits depuis le dernier inventaire (inv_start) jusqu'à la veille de ce mois, pour le bilan par inventaire
+CREATE TABLE IF NOT EXISTS siege_depart (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  month TEXT NOT NULL,
+  solde INTEGER NOT NULL DEFAULT 0,
+  inv_start TEXT,
+  versement INTEGER NOT NULL DEFAULT 0,
+  conso INTEGER NOT NULL DEFAULT 0,
+  depense INTEGER NOT NULL DEFAULT 0,
+  marge INTEGER NOT NULL DEFAULT 0
+);
+
 -- Cahier de jour
 CREATE TABLE IF NOT EXISTS daybook (
   date TEXT PRIMARY KEY,

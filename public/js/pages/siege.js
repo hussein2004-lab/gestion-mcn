@@ -1,5 +1,5 @@
 import { mount,
-  h, GET, POST, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
+  h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
   segmented, amountInput, dateInput, parseAmount, toast, localToday, state,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
@@ -62,6 +62,7 @@ export const shiftMonth = (ym, n) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
 export const dayBefore = (iso) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); };
+const prevName = (prev) => (prev.depart ? 'Solde de départ' : `Solde fin ${prev.label.toLowerCase()}`);
 export const ddmm = (iso) => fdate(iso).slice(0, 5);
 // Ce que la ligne ajoute au solde dû au siège : factures et factures ciment en plus, le reste en moins
 const signed = (e) => (adds(e) || e.nature === 'marge' ? e.amount : -e.amount) + feeOf(e);
@@ -86,7 +87,7 @@ export async function renderSiege(main, ym, part) {
   const today = localToday();
   const thisMonth = today.slice(0, 7);
   ym = ym || thisMonth;
-  const [{ entries: rows, inventories }, opts, rnotes] = await Promise.all([GET('/siege'), GET('/siege/options'), rowNotes('siege')]);
+  const [{ entries: rows, inventories, depart }, opts, rnotes] = await Promise.all([GET('/siege'), GET('/siege/options'), rowNotes('siege')]);
   // Seuls les versements ont un type de paiement et une banque (d'anciennes factures en avaient un)
   const all = rows.map((e) => (e.nature === 'versement' ? e : { ...e, payment_type: '', bank: '' }));
   const write = canWrite('siege');
@@ -106,22 +107,26 @@ export async function renderSiege(main, ym, part) {
   const prev = page.idx > 1 ? parts[page.idx - 2] : prevParts[prevParts.length - 1];
   const next = page.idx < parts.length ? parts[page.idx] : monthParts(shiftMonth(ym, 1), inventories)[0];
 
-  // Le solde de tout ce qui précède est repris tel quel, positif ou négatif
-  const report = all.filter((e) => e.date < page.from).reduce((a, e) => a + signed(e), 0);
+  // Le solde de tout ce qui précède est repris tel quel, positif ou négatif. Il part du solde de départ,
+  // saisi pour le début du premier mois d'utilisation.
+  const start = depart ? `${depart.month}-01` : '';
+  const balanceBefore = (from) => all.filter((e) => e.date < from).reduce((a, e) => a + signed(e), depart && from >= start ? depart.solde : 0);
+  const report = balanceBefore(page.from);
   const entries = all.filter((e) => e.date >= page.from && e.date <= page.to);
   const solde = report + entries.reduce((a, e) => a + signed(e), 0);
-  const monthView = { page, prev, report, solde, entries };
+  const monthView = { page, prev: page.from === start ? { label: prev.label, depart: true } : prev, report, solde, entries };
   // Période choisie dans les filtres : toutes les lignes de ces dates, quel que soit le mois affiché.
   // Le solde reporté est alors celui de la veille du premier jour.
   const viewOf = (st) => {
     if (!hasPeriod(st)) return monthView;
-    const from = st.from || [all[0]?.date || today, st.to].sort()[0];
+    let from = st.from || [start || all[0]?.date || today, st.to || today].sort()[0];
     const to = st.to || [all[all.length - 1]?.date || today, today, from].sort()[2];
-    const before = all.filter((e) => e.date < from).reduce((a, e) => a + signed(e), 0);
+    if (from < start && to >= start) from = start; // rien avant le premier mois : on part du solde de départ
+    const before = balanceBefore(from);
     const inside = all.filter((e) => e.date >= from && e.date <= to);
     return {
       period: true, entries: inside, report: before, solde: before + inside.reduce((a, e) => a + signed(e), 0),
-      page: { from, to, label: periodLabel({ from, to }), end: fdate(to) }, prev: { label: fdate(dayBefore(from)) },
+      page: { from, to, label: periodLabel({ from, to }), end: fdate(to) }, prev: { label: fdate(dayBefore(from)), depart: from === start },
     };
   };
 
@@ -162,7 +167,7 @@ export async function renderSiege(main, ym, part) {
     tableSlot.replaceChildren(sheet.table);
     // Le calcul du solde, terme par terme : solde reporté + factures − avoirs − versements + impayés + frais = solde
     const sign = (v) => (v > 0 ? 'debt' : 'credit');
-    const terms = calcTerms(tot, partial ? null : { report: view.report, solde: view.solde, prevLabel: view.prev.label, label: view.page.end || view.page.label });
+    const terms = calcTerms(tot, partial ? null : { report: view.report, solde: view.solde, prev: view.prev, label: view.page.end || view.page.label });
     totalsEl.replaceChildren(
       ...terms.map(([op, label, v, cls], i) => h('div', { class: `calc-term ${op === '=' ? 'calc-result' : ''}` },
         op && (i > 0 || op === '=') ? h('span', { class: 'calc-op', 'aria-hidden': 'true' }, op) : null,
@@ -195,6 +200,7 @@ export async function renderSiege(main, ym, part) {
         h('a', { class: 'btn btn-sm btn-primary', href: '#/siege/bilan', title: 'Marge et chiffre d’affaires, par année ou par inventaire' }, icon('scale'), 'Bilan'),
         h('button', { class: 'btn btn-sm', onclick: () => margesDialog(all.filter((e) => e.nature === 'marge'), goDate) }, 'Marges'),
         write ? h('button', { class: 'btn btn-sm', onclick: () => inventoryDialog(inventories, ym, reload) }, 'Inventaire') : null,
+        write ? h('button', { class: 'btn btn-sm', title: 'Solde du premier mois d’utilisation et montants depuis le dernier inventaire', onclick: () => departDialog(depart, all[0]?.date.slice(0, 7) || ym, goHref) }, 'Solde de départ') : null,
         write ? h('button', { class: 'btn btn-sm', onclick: () => listsDialog(opts, reload) }, 'Gérer les listes') : null)),
     invBar,
     write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, facture ciment, avoir, retour, versement au siège ou marge du mois.'), entryForm(opts, (v) => (hasPeriod(fb.state) || v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate)) : null,
@@ -280,10 +286,66 @@ function inventoryDialog(inventories, ym, reload) {
   });
 }
 
+// Départ : solde au début du premier mois d'utilisation, et ce qui a été fait depuis le dernier inventaire.
+// Ces montants n'entrent que dans le bilan par inventaire, jamais dans le bilan par année.
+function departDialog(depart, defaultMonth, goHref) {
+  const d = depart || { month: defaultMonth, solde: 0, inv_start: '', versement: 0, conso: 0, depense: 0, marge: 0 };
+  const amountOf = (v, label) => amountInput({ value: v ? fmt(Math.abs(v)) : '', 'aria-label': label });
+  const num = (el) => parseAmount(el.value) || 0;
+  const month = h('input', { type: 'month', class: 'input', value: d.month, required: true });
+  const solde = amountOf(d.solde, 'Solde de départ');
+  const soldeSign = segmented([['1', 'Dû au siège (+)'], ['-1', 'En notre faveur (−)']], d.solde < 0 ? '-1' : '1', null, 'sm');
+  const inv = dateInput('', { required: false, 'aria-label': 'Premier jour du dernier inventaire' });
+  inv.value = d.inv_start || '';
+  const versement = amountOf(d.versement, 'Versements');
+  const conso = amountOf(d.conso, 'Consommation interne');
+  const depense = amountOf(d.depense, 'Dépenses');
+  const marge = amountOf(d.marge, 'Marge');
+  const margeSign = segmented([['1', 'Positive (+)'], ['-1', 'Négative (−)']], d.marge < 0 ? '-1' : '1', () => sync(), 'sm');
+  const ca = amountInput({ 'aria-label': 'Chiffre d’affaires' });
+  // Chiffre d'affaires = versements + consommation interne + dépenses − marge.
+  // On saisit l'un ou l'autre (versements ou chiffre d'affaires) : le second se calcule.
+  let caTyped = false;
+  const others = () => num(conso) + num(depense) - Number(margeSign.get()) * num(marge);
+  const show = (el, v) => { el.value = v ? fmt(v) : ''; };
+  function sync() { if (caTyped) show(versement, num(ca) - others()); else show(ca, num(versement) + others()); }
+  ca.addEventListener('input', () => { caTyped = ca.value.trim() !== ''; sync(); });
+  versement.addEventListener('input', () => { caTyped = false; sync(); });
+  [conso, depense, marge].forEach((el) => el.addEventListener('input', sync));
+  sync();
+  const field = (label, ...kids) => h('div', { class: 'field' }, h('span', {}, label), ...kids);
+  const two = (...kids) => h('div', { class: 'depart-grid' }, kids);
+  modal({
+    title: 'Solde de départ',
+    body: [
+      two(field('Premier mois d’utilisation', month), field('Solde au début de ce mois (F CFA)', solde, soldeSign)),
+      h('h3', { class: 'depart-title' }, 'Depuis le dernier inventaire'),
+      h('p', { class: 'small muted', style: { margin: 0 } }, 'Ce qui a été fait du dernier inventaire à la veille du premier mois. Compte dans le bilan par inventaire, pas dans le bilan par année, et ne change pas le solde.'),
+      two(field('Premier jour du dernier inventaire', inv), field('Marge (F CFA)', marge, margeSign),
+        field('Consommation interne (F CFA)', conso), field('Dépenses (F CFA)', depense),
+        field('Versements (F CFA)', versement), field('Chiffre d’affaires (F CFA)', ca)),
+      h('p', { class: 'xs muted', style: { margin: 0 } }, 'Saisissez les versements ou le chiffre d’affaires : l’autre se calcule.'),
+    ],
+    actions: [
+      depart ? { label: 'Effacer', class: 'btn-danger', onClick: async (close) => {
+        if (await confirmDialog('Effacer le solde de départ', 'Effacer le solde de départ et les montants depuis le dernier inventaire ? Les lignes du compte siège ne sont pas supprimées.', 'Effacer')
+          && await attempt(() => DEL('/siege/depart'), 'Solde de départ effacé')) { close(); goHref(`#/siege/${d.month}`); }
+      } } : null,
+      { label: 'Annuler' },
+      { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
+        if ([solde, versement, conso, depense, marge, ca].some((el) => el.value.trim() && Number.isNaN(parseAmount(el.value)))) return toast('Montant invalide', 'error');
+        if (num(versement) < 0) return toast('Le chiffre d’affaires est trop petit par rapport aux dépenses, à la consommation interne et à la marge', 'error');
+        const body = { month: month.value, solde: Number(soldeSign.get()) * num(solde), inv_start: inv.value, versement: num(versement),
+          conso: num(conso), depense: num(depense), marge: Number(margeSign.get()) * num(marge) };
+        if (await attempt(() => PUT('/siege/depart', body), 'Solde de départ enregistré')) { close(); goHref(`#/siege/${month.value}`); }
+      } }].filter(Boolean),
+  });
+}
+
 // Termes du calcul du solde (seuls les termes utiles sont montrés). ctx absent = liste filtrée, sans solde.
 function calcTerms(tot, ctx) {
   const t = [];
-  if (ctx) t.push([null, `Solde fin ${ctx.prevLabel.toLowerCase()}`, ctx.report]);
+  if (ctx) t.push([null, prevName(ctx.prev), ctx.report]);
   t.push(['+', 'Factures', tot.facture, '']);
   if (tot.ciment) t.push(['+', 'Factures ciment', tot.ciment, '']);
   if (tot.marge) t.push([tot.marge < 0 ? '−' : '+', 'Marge', Math.abs(tot.marge), tot.marge < 0 ? 'credit' : '']);
@@ -348,7 +410,7 @@ function printSiege(list, st, { page, prev, report, solde }) {
       foot: [
         ['', 'Totaux', fmt(facture), fmt(versement)],
         ...(marges.length ? [['', 'Marge (non comprise dans le total des factures)', fmt(add(marges)), '']] : []),
-        ...(partial ? [] : [['', `Solde fin ${prev.label.toLowerCase()}`, '', fmt(report)], ['', `Solde fin ${label.toLowerCase()}`, '', fmt(solde)]]),
+        ...(partial ? [] : [['', prevName(prev), '', fmt(report)], ['', `Solde fin ${label.toLowerCase()}`, '', fmt(solde)]]),
       ],
       note: partial ? '' : `Solde = solde précédent + total des factures${marges.length ? ' + marge' : ''} − total des versements.`,
     }],
@@ -715,7 +777,7 @@ function buildSheet(entries, write, reload, { page, prev, report, rnotes = {} })
       h('tr', { class: 'report-row' }, h('td'),
         h('td', { class: 'amount' }, fdate(page.from)), h('td'), h('td'),
         h('td', {}, h('span', { class: 'tag report' }, 'Solde reporté')),
-        h('td', { class: 'desig' }, prev.href ? h('a', { href: prev.href }, `Solde fin ${prev.label.toLowerCase()}`) : `Solde fin ${prev.label}`),
+        h('td', { class: 'desig' }, prev.href ? h('a', { href: prev.href }, prevName(prev)) : prevName(prev)),
         h('td', { class: `r amount strong ${report > 0 ? '' : 'credit'}` }, fmt(report)),
         write ? h('td') : null, h('td', { class: 'note-col' })),
       entries.length ? entries.flatMap((r) => [rowEl(`e${r.id}`, {},

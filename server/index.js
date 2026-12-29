@@ -505,8 +505,36 @@ api.get('/siege', A.can('siege', 'read'), (req, res) => {
                            WHERE s.date BETWEEN ? AND ? ORDER BY s.date, s.id`).all(from, to)
     .map((r) => ({ ...r, client: seeClients || !r.client ? r.client : 'Client', highlights: parseJSON(r.highlights), notes: parseJSON(r.notes) }));
   const inventories = db.prepare('SELECT id, start, end, note FROM siege_inventories ORDER BY start').all();
-  res.json({ entries: rows, inventories });
+  res.json({ entries: rows, inventories, depart: getDepart() });
 });
+
+// Départ : solde au début du premier mois d'utilisation et montants déjà faits depuis le dernier inventaire.
+// Aucune ligne ne peut être datée d'avant ce mois : elle serait déjà comprise dans le solde de départ.
+const getDepart = () => db.prepare('SELECT month, solde, inv_start, versement, conso, depense, marge FROM siege_depart WHERE id=1').get() || null;
+const frDate = (iso) => iso.split('-').reverse().join('/');
+const signedAmount = (v) => { const raw = String(v ?? '').trim(); return /^[-−]/.test(raw) ? -toAmount(raw.slice(1)) : toAmount(raw); };
+api.put('/siege/depart', A.can('siege', 'write'), wrap((req, res) => {
+  const b = req.body;
+  const month = String(b.month || '');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw httpError(400, 'Choisissez le premier mois d’utilisation');
+  const first = `${month}-01`;
+  const oldest = db.prepare('SELECT MIN(date) d FROM siege_entries').get().d;
+  if (oldest && oldest < first) throw httpError(400, `Une ligne est déjà saisie le ${frDate(oldest)} : le premier mois d’utilisation ne peut pas être après`);
+  const d = { solde: signedAmount(b.solde), versement: toAmount(b.versement), conso: toAmount(b.conso), depense: toAmount(b.depense), marge: signedAmount(b.marge) };
+  const inv = b.inv_start ? String(b.inv_start) : null;
+  if (inv && !isDate(inv)) throw httpError(400, 'Date du dernier inventaire invalide');
+  if (!inv && (d.versement || d.conso || d.depense || d.marge)) throw httpError(400, 'Indiquez la date du dernier inventaire');
+  if (inv && inv >= first) throw httpError(400, 'Le dernier inventaire doit être avant le premier mois d’utilisation');
+  const between = inv && db.prepare('SELECT start FROM siege_inventories WHERE start>? AND start<?').get(inv, first);
+  if (between) throw httpError(400, `Un inventaire plus récent est enregistré le ${frDate(between.start)} : utilisez cette date`);
+  db.prepare('INSERT OR REPLACE INTO siege_depart(id,month,solde,inv_start,versement,conso,depense,marge) VALUES (1,?,?,?,?,?,?,?)')
+    .run(month, d.solde, inv, d.versement, d.conso, d.depense, d.marge);
+  res.json({ ok: true });
+}));
+api.delete('/siege/depart', A.can('siege', 'write'), wrap((req, res) => {
+  db.prepare('DELETE FROM siege_depart').run();
+  res.json({ ok: true });
+}));
 
 // Inventaires : le mois du premier jour d'inventaire est coupé en « avant » et « après »
 api.post('/siege/inventaires', A.can('siege', 'write'), wrap((req, res) => {
@@ -514,6 +542,8 @@ api.post('/siege/inventaires', A.can('siege', 'write'), wrap((req, res) => {
   if (!isDate(start) || !isDate(end)) throw httpError(400, 'Choisissez les dates de l’inventaire');
   if (end < start) throw httpError(400, 'Le dernier jour doit être après le premier');
   if (db.prepare('SELECT 1 FROM siege_inventories WHERE start=?').get(start)) throw httpError(400, 'Un inventaire commence déjà ce jour-là');
+  const dep = getDepart();
+  if (dep?.inv_start && start > dep.inv_start && start < `${dep.month}-01`) throw httpError(400, `Dans « Solde de départ », le dernier inventaire est celui du ${frDate(dep.inv_start)} : corrigez-le d’abord`);
   const r = db.prepare('INSERT INTO siege_inventories(start,end,note,created_by) VALUES (?,?,?,?)').run(start, end, str(req.body.note, 200), req.user.id);
   res.json({ id: Number(r.lastInsertRowid) });
 }));
@@ -538,6 +568,8 @@ function margeFromBody(b, id) {
 function siegeFromBody(b, id = 0) {
   const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'conso', 'depense', 'marge'].includes(b.nature) ? b.nature : null;
   if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement, consommation interne, dépense ou marge');
+  const dep = getDepart();
+  if (dep && dateOr(b.date) < `${dep.month}-01`) throw httpError(400, `Date avant le premier mois d’utilisation (${dep.month.split('-').reverse().join('/')}) : ce montant est déjà compris dans le solde de départ`);
   if (nature === 'marge') return margeFromBody(b, id);
   // Consommation interne et dépenses : sous-catégories de « Versement », déduites du solde du siège
   // mais absentes du cahier de jour (qui ne lit que nature='versement').
