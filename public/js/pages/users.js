@@ -44,7 +44,7 @@ export async function renderUsers(main) {
     h('div', { class: 'page-head' },
       h('div', {}, h('h1', {}, 'Sous-admins'), h('div', { class: 'sub' }, `${subs.length} compte${subs.length > 1 ? 's' : ''} en plus du gérant`)),
       h('div', { class: 'toolbar' },
-        reportButtons(() => usersReport(users), ''),
+        reportButtons(() => usersReport(users)),
         h('button', { class: 'btn btn-primary', onclick: () => userDialog(null, reload) }, icon('plus'), 'Créer un sous-admin'))),
     smtp ? null : h('div', { class: 'panel panel-body small', style: { marginBottom: '14px', borderLeft: '4px solid var(--yellow)' } },
       'L’envoi d’e-mails n’est pas encore configuré. Les mots de passe s’affichent à la création pour que vous les transmettiez vous-même. Renseignez le serveur SMTP dans config.json pour les envoyer automatiquement.'),

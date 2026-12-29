@@ -3,9 +3,14 @@ import { mount,
   popMenu, bubble, segmented, amountInput, dateInput, parseAmount, toast, typeLabel, state, kindOf, opTag, opLabel,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
-import { filterBar, entryHead, filterHead, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
+import { filterBar, filterHead, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
 import { editClient, promoteBtn, txFields } from './client.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
+
+// Soldes du bas de page masqués (•••••) avec le bouton œil ; le choix est retenu sur ce poste
+const soldeHidden = () => localStorage.getItem('clientsSoldeHidden') === '1';
+const DOTS = '••••••';
+const totalPill = (cls, text) => h('span', { class: `money-pill ${soldeHidden() ? 'masked' : cls}`, 'aria-label': soldeHidden() ? 'Montant masqué' : null }, soldeHidden() ? DOTS : text);
 
 export async function renderClients(main) {
   const [{ cities }, notes] = await Promise.all([GET('/clients/overview'), rowNotes('client')]);
@@ -13,7 +18,6 @@ export async function renderClients(main) {
   const reload = () => renderClients(main);
 
   const grid = h('div', { class: 'cities' });
-  const statsEl = h('div', { class: 'stats' });
   const grandEl = h('div');
   const opsEl = h('div');
 
@@ -36,13 +40,21 @@ export async function renderClients(main) {
   };
 
   const fb = filterBar('clients', ['q', 'city', 'status', 'type', 'period'], () => draw(),
-    { placeholder: 'Client, téléphone, e-mail, N°CC, n° de facture…', cities, selects: kindSelect(), onReport: (st) => printClients(cities, st) });
+    { placeholder: 'Client, téléphone, e-mail, N°CC, n° de facture…', cities, selects: kindSelect() });
+  const boxes = actionBoxes('clients', { title: 'Rechercher un client ou une opération', filters: cities.length ? fb.el : null, form: write && cities.length ? quickEntry(cities, reload) : null });
+  const clearBtn = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => { for (const k of Object.keys(fb.state)) fb.state[k] = ''; reload(); } }, 'Effacer les filtres');
 
-  const stat = (cls, ico, k, v, vcls = '') => h('div', { class: `stat ${cls}` }, h('div', { class: 'ico' }, icon(ico)), h('div', {}, h('div', { class: 'k' }, k), h('div', { class: `v ${vcls}` }, v)));
+  const eyeBtn = () => h('button', { type: 'button', class: 'btn solde-eye', onclick: () => {
+    localStorage.setItem('clientsSoldeHidden', soldeHidden() ? '0' : '1');
+    draw();
+    grandEl.querySelector('.solde-eye')?.focus({ preventScroll: true });
+  } }, icon(soldeHidden() ? 'eye' : 'eyeOff'), soldeHidden() ? 'Afficher les soldes' : 'Masquer les soldes');
 
   let opsReq = 0, showOps = false, lastQ = '';
   function draw() {
     const st = fb.state;
+    boxes.mark(isActive(st));
+    clearBtn.hidden = !isActive(st);
     if (st.q !== lastQ) { showOps = false; lastQ = st.q; }
     const q = norm(st.q);
     const shown = cities.filter((c) => !st.city || String(c.id) === st.city);
@@ -69,34 +81,25 @@ export async function renderClients(main) {
 
     // Totaux sur les clients affichés
     const all = shown.flatMap((c) => [...c.clients, ...c.small]).filter(match);
+    const count = h('small', { class: 'gt-count' }, `${all.length} client${all.length > 1 ? 's' : ''}`);
     const filtered = Boolean(q || st.status || st.city || pick);
     if (pick) {
       // Totaux des opérations retenues (et non des soldes)
       const m = all.reduce((a, c) => { const x = pick.get(c.id); a.plus += x.plus; a.minus += x.minus; return a; }, { plus: 0, minus: 0 });
       const net = m.plus - m.minus;
-      statsEl.replaceChildren(
-        stat('', 'users', 'Clients concernés', String(all.length)),
-        stat('debt-card', 'coins', 'Ajouté aux dettes', fcfa(m.plus), 'debt'),
-        stat('credit-card', 'cash', 'Payé ou déduit', fcfa(m.minus), 'credit'),
-        stat('amber-card', 'scale', 'Mouvement net', (net < 0 ? '−' : '+') + fcfa(Math.abs(net)), net >= 0 ? 'debt' : 'credit'));
       grandEl.replaceChildren(h('div', { class: 'grand-total' },
-        h('h2', {}, `Opérations ${periodText(st)}`),
-        h('div', { class: 'gt' }, 'Ajouté', h('span', { class: 'money-pill dette' }, fcfa(m.plus))),
-        h('div', { class: 'gt' }, 'Déduit', h('span', { class: 'money-pill avoir' }, fcfa(m.minus))),
-        h('div', { class: 'gt' }, 'Net', h('span', { class: `money-pill ${net >= 0 ? 'dette' : 'avoir'}` }, (net < 0 ? '−' : '+') + fcfa(Math.abs(net))))));
+        h('h2', {}, `Opérations ${periodText(st)}`, count),
+        h('div', { class: 'gt' }, 'Ajouté', totalPill('dette', fcfa(m.plus))),
+        h('div', { class: 'gt' }, 'Déduit', totalPill('avoir', fcfa(m.minus))),
+        h('div', { class: 'gt' }, 'Net', totalPill(net >= 0 ? 'dette' : 'avoir', (net < 0 ? '−' : '+') + fcfa(Math.abs(net)))), eyeBtn()));
     }
     const dettes = all.filter((c) => c.balance > 0).reduce((a, c) => a + c.balance, 0);
     const avoirs = -all.filter((c) => c.balance < 0).reduce((a, c) => a + c.balance, 0);
-    if (!pick) statsEl.replaceChildren(
-      stat('', 'users', filtered ? 'Clients trouvés' : 'Nombre de clients', String(all.length)),
-      stat('debt-card', 'coins', 'Total des dettes', fcfa(dettes), 'debt'),
-      stat('credit-card', 'cash', 'Total des avoirs', fcfa(avoirs), 'credit'),
-      stat('amber-card', 'scale', 'Solde net', fcfa(dettes - avoirs), dettes - avoirs >= 0 ? 'debt' : 'credit'));
     if (!pick) grandEl.replaceChildren(...(cities.length ? [h('div', { class: 'grand-total' },
-      h('h2', {}, filtered ? 'Total des clients affichés' : 'Total général, toutes villes'),
-      h('div', { class: 'gt' }, 'Dettes', h('span', { class: 'money-pill dette' }, fcfa(dettes))),
-      h('div', { class: 'gt' }, 'Avoirs', h('span', { class: 'money-pill avoir' }, fcfa(avoirs))),
-      h('div', { class: 'gt' }, 'Solde net', h('span', { class: `money-pill ${dettes - avoirs >= 0 ? 'dette' : 'avoir'}` }, fcfa(dettes - avoirs))))] : []));
+      h('h2', {}, filtered ? 'Total des clients affichés' : 'Total général, toutes villes', count),
+      h('div', { class: 'gt' }, 'Dettes', totalPill('dette', fcfa(dettes))),
+      h('div', { class: 'gt' }, 'Avoirs', totalPill('avoir', fcfa(avoirs))),
+      h('div', { class: 'gt' }, 'Solde net', totalPill(dettes - avoirs >= 0 ? 'dette' : 'avoir', fcfa(dettes - avoirs))), eyeBtn())] : []));
 
     // Opérations correspondantes, tous clients : dès qu'une période, un type ou une recherche est saisi
     // Une recherche par nom seule ne montre que les clients ; les opérations s'affichent sur demande
@@ -120,9 +123,9 @@ export async function renderClients(main) {
     h('div', { class: 'page-head' },
       h('div', {}, h('h1', {}, 'Clients'), h('div', { class: 'sub' }, 'Dettes et avoirs des clients, ville par ville.')),
       h('div', { class: 'toolbar' }, write ? h('button', { class: 'btn btn-primary', onclick: addCity }, icon('plus'), 'Ajouter une ville') : null)),
-    write && cities.length ? quickEntry(cities, reload) : null,
-    cities.length ? h('div', { class: 'panel panel-filters standalone filter-zone' }, filterHead(), fb.el) : null,
-    statsEl, opsEl, grid, grandEl);
+    cities.length ? h('div', { class: 'siege-actions' }, boxes.entryBtn, boxes.filterBtn, clearBtn, reportButtons(() => printClients(cities, fb.state))) : null,
+    boxes.entryBox, boxes.filterBox,
+    opsEl, grid, grandEl);
   draw();
   // Après l'ajout d'une ville : on fait défiler jusqu'à elle
   const added = sessionStorage.getItem('showCity');
@@ -184,14 +187,16 @@ function quickEntry(cities, reload) {
     .sort((a, b) => a.name.localeCompare(b.name, 'fr') || a.is_small - b.is_small);
   const picker = clientPicker(all, cities, reload);
   const f = txFields({ type: JSON.parse(sessionStorage.getItem('lastEntry') || 'null')?.type || 'facture' });
-  const btn = h('button', { class: 'btn btn-accent', type: 'submit', style: { height: '38px' } }, icon('plus'), 'Ajouter');
-  const form = h('form', { class: 'entry quick-entry', 'aria-label': 'Nouvelle opération pour un client' },
-    h('div', { class: 'field wide' }, h('span', {}, 'Client'), picker.el),
-    h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
-    h('div', { class: 'field wide' }, h('span', {}, 'Type'), f.type),
-    f.desigWrap,
-    h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount),
-    btn);
+  const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), 'Ajouter l’opération');
+  f.desigWrap.classList.add('op-desig');
+  const form = h('form', { class: 'op-form', 'aria-label': 'Nouvelle opération pour un client' },
+    h('div', { class: 'field op-types' }, h('span', {}, 'Type'), f.type),
+    h('div', { class: 'op-row op-top' },
+      h('div', { class: 'field op-client' }, h('span', {}, 'Client'), picker.el),
+      h('label', { class: 'field op-day' }, h('span', {}, 'Date'), f.date),
+      f.desigWrap,
+      h('label', { class: 'field op-amount' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
+    h('div', { class: 'op-foot' }, btn));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const c = picker.get();
@@ -206,9 +211,7 @@ function quickEntry(cities, reload) {
     toastLink(`${opLabel(v)} ${v.designation} de ${fcfa(v.amount)} ajouté(e) à ${c.name}${c.is_small ? ' (petit client)' : ''}`, `#/clients/${c.id}`);
     await reload();
   });
-  return h('section', { class: 'entry-wrap quick-entry-wrap' },
-    entryHead('Tapez le nom du client ou ouvrez la liste. L’opération s’ajoute directement à sa fiche (ou à sa ligne s’il s’agit d’un petit client).'),
-    form);
+  return form;
 }
 
 // Notification avec lien vers la fiche
@@ -500,7 +503,7 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
       h('span', { class: `num strong ${totalSmall > 0 ? 'debt' : totalSmall < 0 ? 'credit' : 'muted'}` }, pick ? signed(totalSmall) : fmt(Math.abs(totalSmall)), !pick && totalSmall < 0 ? ' (avoir)' : ''),
       h('span', { class: 'small-link-go', 'aria-hidden': 'true' }, '›')),
     h('div', { class: 'city-foot' }, h('span', {}, pick ? 'Opérations' : 'Solde'),
-      h('span', { class: `num ${solde > 0 ? 'debt' : solde < 0 ? 'credit' : 'muted'}` }, pick ? `${signed(solde)} F` : fcfa(Math.abs(solde)), !pick && solde < 0 ? ' (avoir)' : '')));
+      soldeHidden() ? h('span', { class: 'num muted', 'aria-label': 'Montant masqué' }, DOTS) : h('span', { class: `num ${solde > 0 ? 'debt' : solde < 0 ? 'credit' : 'muted'}` }, pick ? `${signed(solde)} F` : fcfa(Math.abs(solde)), !pick && solde < 0 ? ' (avoir)' : '')));
   return panel;
 }
 

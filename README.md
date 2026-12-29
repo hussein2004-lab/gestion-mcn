@@ -72,10 +72,12 @@ Sans SMTP, le mot de passe s'affiche au gérant à la création du compte et le 
 - **Excel, PDF et impression** : trois sorties du même document (mêmes colonnes, lignes et totaux), sur chaque page qui a des filtres.
 - **Compte siège, Excel et PDF** : date, désignation, facture, versement. La marge est dans la colonne facture mais hors de son total ;
   avoirs et retours y sont en négatif, les versements impayés sont en négatif dans la colonne versement.
-- **Bilan du compte siège** (bouton « Bilan »), par année ou d'un inventaire au suivant : marge = somme des marges des mois ;
+- **Bilan du compte siège** (sous-onglet « Bilan »), par année ou d'un inventaire au suivant : marge = somme des marges des mois ;
   chiffre d'affaires = versements (impayés retirés) + consommation interne + dépenses − marge (une marge négative s'ajoute donc).
-  Une période d'inventaire va du premier jour d'un inventaire à la veille du suivant ; une marge y compte à sa date.
-- **Solde initial** (bouton du compte siège) : solde au début du premier mois d'utilisation, repris en tête de ce mois. Aucune ligne
+  Une période d'inventaire va du jour d'arrêt d'un inventaire à la veille du suivant ; une marge y compte à sa date.
+  Un arrêt le 1er du mois ou le dernier jour du mois ne partage pas le mois : il est seulement marqué « inventaire » (après un arrêt
+  le dernier jour, la nouvelle période commence le 1er du mois suivant).
+- **Solde initial** (sous-onglet du compte siège) : solde au début du premier mois d'utilisation, repris en tête de ce mois. Aucune ligne
   ne peut être datée d'avant. On y saisit aussi la marge, la consommation interne, les dépenses et les versements (ou le chiffre d'affaires)
   faits depuis le dernier inventaire : ils comptent dans le bilan par inventaire, jamais dans le bilan par année ni dans le solde.
 - **Versements à la banque** : lignes « versement » du compte siège à cette date, sauf les chèques.

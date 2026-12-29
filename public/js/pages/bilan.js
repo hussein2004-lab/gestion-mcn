@@ -4,7 +4,7 @@
 import { mount, h, GET, fcfa, fmt, fdate, icon, iconBtn, segmented, localToday, canWrite } from '../core.js';
 import { reportButtons } from '../filters.js';
 import { fileName } from '../print.js';
-import { monthLabel, shiftMonth, dayBefore, ddmm, partOf, departDialog } from './siege.js';
+import { monthLabel, shiftMonth, dayBefore, ddmm, partOf, siegeHead, hasInventory } from './siege.js';
 
 const sum = (list, key) => list.reduce((a, r) => a + r[key], 0);
 const tone = (v) => (v < 0 ? 'debt' : 'credit');
@@ -33,7 +33,7 @@ function monthRows(entries, from, to) {
   return rows;
 }
 
-// Périodes entre inventaires : une nouvelle commence au premier jour de chaque inventaire, comme les pages du compte siège
+// Périodes entre inventaires : une nouvelle commence après chaque arrêt pour inventaire, comme les pages du compte siège
 function inventoryPeriods(inventories, entries, today, depart) {
   // Le dernier inventaire d'avant l'utilisation ouvre aussi une période, sans avoir à l'enregistrer
   const old = depart?.inv_start && !inventories.some((i) => i.start === depart.inv_start) ? [{ id: 0, start: depart.inv_start }] : [];
@@ -74,29 +74,24 @@ export async function renderBilan(main, key = '') {
 
   const periods = byInv ? inventoryPeriods(inventories, entries, today, depart) : years;
   const found = periods.findIndex((p) => p.id === (key || String(thisYear)));
-  const at = found >= 0 ? found : periods.length - 1;
+  // Sans période demandée : celle d'aujourd'hui (un arrêt en fin de mois ouvre une période qui commence le mois suivant)
+  const current = periods.filter((p) => p.from <= today).length - 1;
+  const at = found >= 0 ? found : current >= 0 ? current : periods.length - 1;
   const period = periods[at];
   const go = (id) => { location.hash = `#/siege/bilan/${id}`; };
 
   const mode = segmented([['annee', 'Par année'], ['inventaire', 'Par inventaire']], byInv ? 'inventaire' : 'annee', (v) => go(v === 'annee' ? thisYear : 'inventaire'));
   mode.setAttribute('aria-label', 'Période du bilan');
-  // Saisir ici les montants de l'inventaire faits avant d'utiliser l'application (et le solde initial)
-  const openDepart = () => departDialog(depart, entries[0]?.date.slice(0, 7) || today.slice(0, 7), () => {
-    if (location.hash === '#/siege/bilan/inventaire-0') renderBilan(main, 'inventaire-0'); else go('inventaire-0');
-  });
-  const enter = byInv && canWrite('siege') ? h('button', { class: 'btn btn-primary', onclick: openDepart }, icon('edit'), depart ? 'Modifier les montants de l’inventaire' : 'Saisir les montants de l’inventaire') : null;
+  // Montants de l'inventaire faits avant d'utiliser l'application : sous-onglet « Solde initial »
+  const enter = byInv && canWrite('siege') ? h('a', { class: 'btn', href: '#/siege/solde-initial' }, icon('edit'), depart ? 'Modifier les montants de l’inventaire' : 'Saisir les montants de l’inventaire') : null;
 
-  const head = h('div', { class: 'page-head' },
-    h('div', {}, h('a', { class: 'btn btn-sm bilan-back', href: '#/siege' }, icon('chevL'), 'Retour au compte siège'),
-      h('h1', {}, 'Bilan'),
-      h('div', { class: 'sub' }, byInv ? 'Marge et chiffre d’affaires d’un inventaire au suivant.' : 'Marge et chiffre d’affaires de janvier à décembre.')),
-    period ? reportButtons(() => report()) : null);
+  const head = siegeHead('bilan', byInv ? 'Marge et chiffre d’affaires d’un inventaire au suivant.' : 'Marge et chiffre d’affaires de janvier à décembre.');
 
   if (!period) {
     mount(main, head, h('div', { class: 'bilan-bar' }, mode, enter),
       h('div', { class: 'panel empty' }, h('strong', {}, 'Aucun inventaire enregistré'),
-        'Enregistrez un inventaire avec le bouton « Inventaire » du compte siège. Le bilan se calculera à partir de son premier jour. Pour un inventaire fait avant d’utiliser l’application, saisissez sa marge, ses dépenses et son chiffre d’affaires avec le bouton ci-dessus. ',
-        h('a', { href: '#/siege' }, 'Ouvrir le compte siège')));
+        'Marquez un arrêt dans le sous-onglet « Inventaire ». Le bilan se calculera à partir du jour de l’arrêt. Pour un inventaire fait avant d’utiliser l’application, saisissez sa marge, ses dépenses et son chiffre d’affaires avec le bouton ci-dessus. ',
+        canWrite('siege') ? h('a', { href: '#/siege/inventaire' }, 'Marquer un arrêt') : null));
     return;
   }
 
@@ -131,11 +126,12 @@ export async function renderBilan(main, key = '') {
     : [nMonths ? `Somme de ${nMonths} marge${nMonths > 1 ? 's mensuelles' : ' mensuelle'}` : '', nMarges > nMonths ? 'marge d’avant l’utilisation' : ''].filter(Boolean).join(' + ').replace(/^./, (c) => c.toUpperCase());
 
   const COLS = [['versement', 'Versements'], ['conso', 'Consommation interne'], ['depense', 'Dépenses'], ['marge', 'Marge'], ['ca', 'Chiffre d’affaires']];
+  const stopped = (r) => !r.depart && hasInventory(r.ym, inventories);
   const shown = (r, k) => (k === 'marge' ? r.hasMarge : r.active && (k === 'ca' || r[k]));
 
   mount(main, head,
     h('div', { class: 'bilan-bar' }, mode,
-      h('div', { class: 'day-nav' }, step('chevL', 'Période précédente', periods[at - 1]), select, step('chevR', 'Période suivante', periods[at + 1])), enter),
+      h('div', { class: 'day-nav' }, step('chevL', 'Période précédente', periods[at - 1]), select, step('chevR', 'Période suivante', periods[at + 1])), enter, h('div', { class: 'bilan-out' }, reportButtons(() => report()))),
     h('div', { class: 'bilan-figures' },
       figure(margeName, tot.marge, margeDetail, nMarges ? tone(tot.marge) : ''),
       figure(caName, tot.ca, tot.marge < 0 ? 'Versements + consommation interne + dépenses + marge négative' : 'Versements + consommation interne + dépenses − marge')),
@@ -145,7 +141,7 @@ export async function renderBilan(main, key = '') {
       h('div', { class: 'bilan-scroll', tabindex: '0', role: 'region', 'aria-label': 'Bilan mois par mois' }, h('table', { class: 'grid bilan-table', 'data-cells': 'chiffre d’affaires' },
         h('thead', {}, h('tr', {}, h('th', { class: 'bilan-name' }, 'Mois'), COLS.map(([, l]) => h('th', { class: 'r' }, l)))),
         h('tbody', {}, rows.map((r) => h('tr', { class: r.active ? '' : 'idle', 'data-v': r.active ? r.ca : '' },
-          h('td', { class: 'bilan-name' }, r.depart ? rowName(r) : h('a', { href: r.cut ? partOf(r.from, inventories).href : `#/siege/${r.ym}`, title: 'Ouvrir ce mois' }, rowName(r)), r.cut ? h('span', { class: 'muted xs' }, ` ${r.cut}`) : null),
+          h('td', { class: 'bilan-name' }, r.depart ? rowName(r) : h('a', { href: r.cut ? partOf(r.from, inventories).href : `#/siege/${r.ym}`, title: 'Ouvrir ce mois' }, rowName(r)), r.cut ? h('span', { class: 'muted xs' }, ` ${r.cut}`) : null, stopped(r) ? h('span', { class: 'inv-tag' }, 'Inventaire') : null),
           COLS.map(([k]) => h('td', { class: `r amount ${k === 'ca' ? 'strong' : ''} ${k === 'marge' && r.hasMarge ? tone(r.marge) : ''}`, 'data-v': shown(r, k) ? r[k] : '' }, shown(r, k) ? fmt(r[k]) : '–'))))),
         h('tfoot', {}, h('tr', {}, h('td', { class: 'bilan-name' }, 'Total'), COLS.map(([k]) => h('td', { class: `r amount ${k === 'marge' && nMarges ? tone(tot.marge) : ''}` }, fmt(tot[k])))))))),
     h('p', { class: 'xs muted' }, 'Chiffre d’affaires d’un mois = versements + consommation interne + dépenses − marge. Une marge positive se déduit, une marge négative s’ajoute. ', unpaidNote),
@@ -160,7 +156,7 @@ export async function renderBilan(main, key = '') {
       summary: [[margeName, fcfa(tot.marge), nMarges ? tone(tot.marge) : ''], [caName, fcfa(tot.ca)]],
       sections: [{
         columns: [{ label: 'Mois' }, ...COLS.map(([, label]) => ({ label, align: 'r' }))],
-        rows: rows.map((r) => [rowName(r) + (r.cut ? ` (${r.cut})` : ''), ...COLS.map(([k]) => ({ text: shown(r, k) ? fmt(r[k]) : '–', cls: k === 'marge' && r.hasMarge ? tone(r.marge) : k === 'ca' ? 'strong' : '' }))]),
+        rows: rows.map((r) => [rowName(r) + (r.cut ? ` (${r.cut})` : '') + (stopped(r) ? ' · inventaire' : ''), ...COLS.map(([k]) => ({ text: shown(r, k) ? fmt(r[k]) : '–', cls: k === 'marge' && r.hasMarge ? tone(r.marge) : k === 'ca' ? 'strong' : '' }))]),
         foot: [['Total', ...COLS.map(([k]) => fmt(tot[k]))]],
         note: ['Chiffre d’affaires = versements + consommation interne + dépenses − marge.', ...warnings, unpaidNote].filter(Boolean).join(' '),
       }],

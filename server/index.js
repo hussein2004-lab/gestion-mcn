@@ -538,13 +538,17 @@ api.delete('/siege/depart', A.can('siege', 'write'), wrap((req, res) => {
 
 // Inventaires : le mois du premier jour d'inventaire est coupé en « avant » et « après »
 api.post('/siege/inventaires', A.can('siege', 'write'), wrap((req, res) => {
-  const { start, end } = req.body;
-  if (!isDate(start) || !isDate(end)) throw httpError(400, 'Choisissez les dates de l’inventaire');
-  if (end < start) throw httpError(400, 'Le dernier jour doit être après le premier');
-  if (db.prepare('SELECT 1 FROM siege_inventories WHERE start=?').get(start)) throw httpError(400, 'Un inventaire commence déjà ce jour-là');
+  // stop = jour de l'arrêt (gardé dans la colonne end) ; start = premier jour du nouveau compte :
+  // le jour même, ou le 1er du mois suivant si l'arrêt est le dernier jour du mois
+  const stop = req.body.stop;
+  const day = isDate(stop) ? new Date(`${stop}T12:00:00Z`) : null;
+  if (!day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== stop) throw httpError(400, 'Choisissez le jour de l’arrêt');
+  const nextDay = new Date(day.getTime() + 86400000).toISOString().slice(0, 10);
+  const start = nextDay.endsWith('-01') ? nextDay : stop;
+  if (db.prepare('SELECT 1 FROM siege_inventories WHERE start=?').get(start)) throw httpError(400, 'Un arrêt pour inventaire est déjà marqué à cette date');
   const dep = getDepart();
   if (dep?.inv_start && start > dep.inv_start && start < `${dep.month}-01`) throw httpError(400, `Dans « Solde initial », le dernier inventaire est celui du ${frDate(dep.inv_start)} : corrigez-le d’abord`);
-  const r = db.prepare('INSERT INTO siege_inventories(start,end,note,created_by) VALUES (?,?,?,?)').run(start, end, str(req.body.note, 200), req.user.id);
+  const r = db.prepare('INSERT INTO siege_inventories(start,end,note,created_by) VALUES (?,?,?,?)').run(start, stop, str(req.body.note, 200), req.user.id);
   res.json({ id: Number(r.lastInsertRowid) });
 }));
 api.delete('/siege/inventaires/:id', A.can('siege', 'write'), wrap((req, res) => {

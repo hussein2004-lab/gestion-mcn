@@ -3,7 +3,7 @@ import { mount,
   segmented, amountInput, dateInput, parseAmount, toast, localToday, state,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
-import { filterBar, entryHead, filterHead, isActive, hasPeriod, periodLabel, seedFilter, norm } from '../filters.js';
+import { filterBar, reportButtons, actionBoxes, isActive, hasPeriod, periodLabel, seedFilter, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
 const COLS = [
@@ -52,8 +52,9 @@ const moved = (r) => (r.nature === 'versement' && r.cahier_date && r.cahier_date
 const hit = (r, q) => !q || [r.designation, r.payment_type, r.bank].some((v) => norm(v).includes(q)) || String(r.amount).includes(q);
 
 // Une page par mois, comme le cahier de jour (#/siege/2026-12).
-// Un inventaire coupe le mois en deux à son premier jour : « avant inventaire » jusqu'à la veille,
-// « après inventaire » à partir du premier jour d'inventaire. Le solde continue d'une partie à l'autre.
+// Un arrêt pour inventaire partage le mois en deux : « avant inventaire » jusqu'à la veille, « après inventaire »
+// à partir du jour de l'arrêt (inv.start). Un arrêt le 1er ou le dernier jour du mois ne le partage pas : le mois est
+// seulement marqué. Le solde continue d'une partie à l'autre.
 const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
 export const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 export const shiftMonth = (ym, n) => {
@@ -66,6 +67,10 @@ const prevName = (prev) => (prev.depart ? 'Solde initial' : `Solde fin ${prev.la
 export const ddmm = (iso) => fdate(iso).slice(0, 5);
 // Ce que la ligne ajoute au solde dû au siège : factures et factures ciment en plus, le reste en moins
 const signed = (e) => (adds(e) || e.nature === 'marge' ? e.amount : -e.amount) + feeOf(e);
+
+// Jour de l'arrêt : le dernier jour du mois quand le nouveau compte commence le 1er du mois suivant
+const stopOf = (i) => (i.end < i.start ? i.end : i.start);
+export const hasInventory = (ym, inventories) => inventories.some((i) => stopOf(i).slice(0, 7) === ym);
 
 // Les parties d'un mois : une seule sans inventaire, sinon avant / après chaque inventaire
 function monthParts(ym, inventories) {
@@ -83,6 +88,49 @@ function monthParts(ym, inventories) {
 }
 export const partOf = (date, inventories) => monthParts(date.slice(0, 7), inventories).find((pt) => date >= pt.from && date <= pt.to);
 
+// Sous-onglets du compte siège, affichés dans l'en-tête sous « Compte siège ». « Opérations » ramène au dernier mois ouvert.
+let lastPage = '#/siege';
+const TABS = [
+  ['operations', 'Opérations', 'bank'], ['bilan', 'Bilan', 'scale'], ['marges', 'Marges', 'coins'],
+  ['inventaire', 'Inventaire', 'flag', true], ['solde-initial', 'Solde initial', 'edit', true], ['listes', 'Listes', 'sliders', true],
+];
+export function siegeTabs() {
+  const active = location.hash.match(/^#\/siege\/(bilan|marges|inventaire|solde-initial|listes)/)?.[1] || 'operations';
+  return TABS.filter(([, , , edit]) => !edit || canWrite('siege')).map(([id, label, ico]) => h('a', {
+    href: id !== 'operations' ? `#/siege/${id}` : active === id ? location.hash : lastPage,
+    class: id === active ? 'on' : '', 'aria-current': id === active ? 'page' : null }, icon(ico), label));
+}
+export const siegeHead = (id, sub) => h('div', { class: 'page-head siege-head' },
+  h('div', {}, h('h1', {}, id === 'operations' ? 'Compte siège' : TABS.find(([k]) => k === id)[1]), h('div', { class: 'sub' }, sub)));
+
+
+// Page d'un sous-onglet : un panneau avec titre, contenu et boutons
+function tabPanel({ title, body, actions = [] }) {
+  const submit = actions.find((a) => a.submit);
+  const form = h('form', { class: 'panel tab-page' },
+    h('div', { class: 'panel-head' }, h('h2', {}, title)), h('div', { class: 'tab-body' }, body),
+    actions.length ? h('div', { class: 'tab-foot' }, actions.map((a) => h('button', { type: a.submit ? 'submit' : 'button', class: `btn ${a.class || ''}`, onclick: a.submit ? null : a.onClick }, a.label))) : null);
+  form.addEventListener('submit', (e) => { e.preventDefault(); submit?.onClick(); });
+  return form;
+}
+
+const TAB_SUBS = {
+  marges: 'Les marges de chaque mois, leur moyenne et leur total.',
+  inventaire: 'Marquez le jour où vous arrêtez le compte pour faire l’inventaire.',
+  'solde-initial': 'Le point de départ du compte : solde du premier mois et montants depuis le dernier inventaire.',
+  listes: 'Les types de paiement et les banques proposés à la saisie.',
+};
+export async function renderSiegeTab(main, tab) {
+  if (tab !== 'marges' && !canWrite('siege')) { location.hash = '#/siege'; return; }
+  const [{ entries, inventories, depart }, opts] = await Promise.all([GET('/siege'), tab === 'listes' ? GET('/siege/options') : null]);
+  const reload = () => renderSiegeTab(main, tab);
+  const page = tab === 'marges' ? margesPage(entries.filter((e) => e.nature === 'marge'), inventories)
+    : tab === 'inventaire' ? inventoryPage(inventories, reload)
+    : tab === 'solde-initial' ? departPage(depart, entries[0]?.date.slice(0, 7) || localToday().slice(0, 7), reload)
+    : listsPage(opts, reload);
+  mount(main, siegeHead(tab, TAB_SUBS[tab]), page);
+}
+
 export async function renderSiege(main, ym, part) {
   const today = localToday();
   const thisMonth = today.slice(0, 7);
@@ -96,6 +144,7 @@ export async function renderSiege(main, ym, part) {
   const page = part === 'fin' ? parts[parts.length - 1]
     : parts[Number(part) - 1] || (ym === thisMonth ? partOf(today, inventories) : parts[0]);
   const reload = () => renderSiege(main, ym, String(page.idx));
+  lastPage = page.href;
   // Changer de mois ou de partie : la période choisie dans les filtres ne s'applique plus
   const clearPeriod = () => seedFilter('siegeMois', { from: '', to: '' });
   const goHref = (href) => { clearPeriod(); if (location.hash === href) renderSiege(main, ym, part); else location.hash = href; };
@@ -105,7 +154,6 @@ export async function renderSiege(main, ym, part) {
   const prevYm = shiftMonth(ym, -1);
   const prevParts = monthParts(prevYm, inventories);
   const prev = page.idx > 1 ? parts[page.idx - 2] : prevParts[prevParts.length - 1];
-  const next = page.idx < parts.length ? parts[page.idx] : monthParts(shiftMonth(ym, 1), inventories)[0];
 
   // Le solde de tout ce qui précède est repris tel quel, positif ou négatif. Il part du solde initial,
   // saisi pour le début du premier mois d'utilisation.
@@ -130,7 +178,7 @@ export async function renderSiege(main, ym, part) {
     };
   };
 
-  const openDepart = () => departDialog(depart, all[0]?.date.slice(0, 7) || ym, (m) => goHref(`#/siege/${m}`));
+  const openDepart = () => { location.hash = '#/siege/solde-initial'; };
 
   // Valeurs proposées : celles des listes et celles déjà utilisées
   const uniq = (arr) => [...new Set(arr.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
@@ -144,7 +192,6 @@ export async function renderSiege(main, ym, part) {
       { key: 'ptype', label: 'Type de paiement', options: [['', 'Tous les paiements'], ...ptypes.map((p) => [p, p])] },
       { key: 'bank', label: 'Banque', options: [['', 'Toutes les banques'], ...banks.map((b) => [b, b])] },
     ],
-    onReport: (st) => printSiege(filterList(st), st, viewOf(st)),
   });
   const filterList = (st) => {
     const q = norm(st.q);
@@ -176,51 +223,62 @@ export async function renderSiege(main, ym, part) {
         h('div', {}, h('div', { class: 'muted xs' }, label), h('span', { class: `num ${cls ?? (op === '=' || i === 0 && !partial ? sign(v) : '')}` }, fcfa(v))))),
       tot.cheque ? h('div', { class: 'calc-note muted xs' }, 'Dont chèques : ', h('b', { class: 'num' }, fcfa(tot.cheque))) : '');
     summary.hidden = !isActive(st);
-    summary.replaceChildren(h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''} sur ${view.entries.length}, ${view.page.label.toLowerCase()}${view.period && view.page.from !== view.page.to ? ' (tous les mois compris)' : ''}. Solde de fin (toutes les lignes) : `, h('b', { class: 'num' }, fcfa(view.solde))));
+    mark(isActive(st));
+    summary.replaceChildren(h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { for (const k of Object.keys(st)) st[k] = ''; reload(); } }, 'Effacer les filtres'), h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''} sur ${view.entries.length}, ${view.page.label.toLowerCase()}${view.period && view.page.from !== view.page.to ? ' (tous les mois compris)' : ''}. Solde de fin (toutes les lignes) : `, h('b', { class: 'num' }, fcfa(view.solde))));
   }
 
-  const monthInput = h('input', { type: 'month', class: 'input', value: ym, 'aria-label': 'Mois affiché' });
-  monthInput.addEventListener('change', () => monthInput.value && goHref(`#/siege/${monthInput.value}`));
+  // Calendrier des mois, une année à la fois, comme celui du cahier de jour : teinté = des opérations, trait orange = un arrêt pour inventaire
+  const used = new Set(all.map((e) => e.date.slice(0, 7)));
+  const monthsEl = h('nav', { class: 'panel months', 'aria-label': 'Mois du compte siège' });
+  const drawMonths = (year) => monthsEl.replaceChildren(
+    h('div', { class: 'months-head' },
+      iconBtn('chevL', 'Année précédente', () => drawMonths(year - 1)), h('h2', {}, String(year)), iconBtn('chevR', 'Année suivante', () => drawMonths(year + 1)),
+      ym !== thisMonth || year !== Number(thisMonth.slice(0, 4)) ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => goHref(`#/siege/${thisMonth}`) }, 'Ce mois-ci') : null,
+      h('div', { class: 'months-legend' }, h('span', { class: 'lg-used' }, 'Avec des opérations'), h('span', { class: 'lg-inv' }, 'Inventaire'))),
+    h('div', { class: 'months-grid' }, MONTHS.map((name, i) => {
+      const m = `${year}-${String(i + 1).padStart(2, '0')}`;
+      const inv = hasInventory(m, inventories);
+      const cls = ['month', used.has(m) ? 'used' : '', inv ? 'inv' : '', m === ym ? 'sel' : '', m === thisMonth ? 'now' : ''].filter(Boolean).join(' ');
+      return h('button', { type: 'button', class: cls, 'aria-current': m === ym ? 'date' : null, 'aria-label': `${name} ${year}${inv ? ', inventaire' : ''}`, onclick: () => goHref(`#/siege/${m}`) }, name);
+    })));
+  drawMonths(Number(ym.slice(0, 4)));
   // Date proposée à la saisie : aujourd'hui s'il est dans la partie affichée, sinon son premier jour
   const entryDate = today >= page.from && today <= page.to ? today : page.from;
 
-  // Inventaire : onglets avant / après et durée de l'inventaire qui les sépare
-  const invBar = parts.length > 1 ? h('div', { class: 'inv-parts' },
-    parts.map((pt) => h('a', { class: `inv-part ${pt.idx === page.idx ? 'on' : ''}`, href: pt.href, onclick: (e) => { e.preventDefault(); goHref(pt.href); } },
+  // Inventaire : onglets avant / après si le mois est partagé, et jour de l'arrêt
+  const invNotes = inventories.filter((i) => i.start.slice(0, 7) === ym || stopOf(i).slice(0, 7) === ym).map((i) => {
+    const stop = stopOf(i);
+    const what = i.start.slice(0, 7) !== ym ? ` : le compte continue en ${monthLabel(i.start.slice(0, 7)).toLowerCase()}`
+      : i.start.endsWith('-01') && parts.length === 1 ? ' : tout ce mois est après inventaire' : '';
+    return h('span', {}, `Arrêt pour inventaire le ${fdate(stop)}${what}${i.note ? ` (${i.note})` : ''}.`);
+  });
+  const invBar = parts.length > 1 || invNotes.length ? h('div', { class: 'inv-parts' },
+    parts.length > 1 && parts.map((pt) => h('a', { class: `inv-part ${pt.idx === page.idx ? 'on' : ''}`, href: pt.href, onclick: (e) => { e.preventDefault(); goHref(pt.href); } },
       h('b', {}, pt.short.replace(/^./, (c) => c.toUpperCase())), h('span', {}, `du ${ddmm(pt.from)} au ${ddmm(pt.to)}`))),
-    page.inv || parts[1]?.inv ? h('div', { class: 'inv-note' }, icon('flag'),
-      ...parts.filter((pt) => pt.inv).map((pt) => h('span', {}, `Inventaire du ${fdate(pt.inv.start)} au ${fdate(pt.inv.end)}`, pt.inv.note ? ` : ${pt.inv.note}` : '', '. '))) : null) : null;
+    invNotes.length ? h('div', { class: 'inv-note' }, icon('flag'), invNotes) : null) : null;
+
+  const { entryBtn, filterBtn, entryBox, filterBox, mark } = actionBoxes('siege', { title: 'Rechercher dans le compte siège', filters: fb.el,
+    form: write ? entryForm(opts, (v) => (hasPeriod(fb.state) || v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate) : null });
 
   mount(main,
-    h('div', { class: 'page-head' },
-      h('div', {}, h('h1', {}, 'Compte siège'), h('div', { class: 'sub' }, `${page.label}${parts.length > 1 ? ` (du ${fdate(page.from)} au ${fdate(page.to)})` : ''}. Le solde précédent est repris automatiquement. Factures et factures ciment s’ajoutent ; avoirs, retours et versements (consommation interne et dépenses comprises) se déduisent. La marge du mois s’ajoute si elle est positive, se déduit si elle est négative.`)),
-      h('div', { class: 'day-nav' },
-        iconBtn('chevL', `Précédent : ${prev.label}`, () => goHref(prevParts.length > 1 && page.idx === 1 ? `#/siege/${prevYm}/fin` : prev.href)),
-        monthInput,
-        iconBtn('chevR', `Suivant : ${next.label}`, () => goHref(next.href)),
-        ym !== thisMonth ? h('button', { class: 'btn btn-sm', onclick: () => goHref(`#/siege/${thisMonth}`) }, 'Ce mois-ci') : null,
-        h('a', { class: 'btn btn-sm btn-primary', href: '#/siege/bilan', title: 'Marge et chiffre d’affaires, par année ou par inventaire' }, icon('scale'), 'Bilan'),
-        h('button', { class: 'btn btn-sm', onclick: () => margesDialog(all.filter((e) => e.nature === 'marge'), goDate) }, 'Marges'),
-        write ? h('button', { class: 'btn btn-sm', onclick: () => inventoryDialog(inventories, ym, reload) }, 'Inventaire') : null,
-        write ? h('button', { class: 'btn btn-sm', title: 'Solde du premier mois d’utilisation et montants depuis le dernier inventaire', onclick: openDepart }, 'Solde initial') : null,
-        write ? h('button', { class: 'btn btn-sm', onclick: () => listsDialog(opts, reload) }, 'Gérer les listes') : null)),
-    // Tant que le solde initial n'est pas saisi, il est demandé en haut de la page
-    write && !depart ? h('div', { class: 'depart-ask' }, h('div', {}, h('b', {}, 'Saisissez le solde initial du premier mois'),
-      h('div', { class: 'small muted' }, 'Avec la marge, les dépenses et le chiffre d’affaires déjà faits depuis le dernier inventaire.')),
-      h('button', { class: 'btn btn-primary', onclick: openDepart }, 'Saisir le solde initial')) : null,
+    siegeHead('operations', `${page.label}${parts.length > 1 ? ` (du ${fdate(page.from)} au ${fdate(page.to)})` : ''}. Le solde précédent est repris automatiquement.`),
+    monthsEl,
     invBar,
-    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, facture ciment, avoir, retour, versement au siège ou marge du mois.'), entryForm(opts, (v) => (hasPeriod(fb.state) || v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate)) : null,
+    h('div', { class: 'siege-actions' }, entryBtn, filterBtn, reportButtons(() => printSiege(filterList(fb.state), fb.state, viewOf(fb.state)))),
+    entryBox, filterBox,
     barSlot,
-    h('div', { class: 'panel' },
-      h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher dans le compte siège'), fb.el, summary),
+    h('div', { class: 'panel siege-table' },
+      summary,
+      tableSlot,
       tableSlot,
       totalsEl),
+    h('p', { class: 'xs muted' }, 'Calcul du solde : factures et factures ciment s’ajoutent ; avoirs, retours et versements (consommation interne et dépenses comprises) se déduisent. La marge du mois s’ajoute si elle est positive, se déduit si elle est négative.'),
     h('p', { class: 'xs muted' }, `Pour additionner${write ? ' ou surligner' : ''} : cochez les cases au début des lignes (plusieurs à la fois, glissez sur les cases pour une suite, Maj+clic pour une plage, la case du haut pour tout). On peut aussi cliquer-glisser sur des cases du tableau ou cliquer un en-tête pour toute la colonne. La moyenne, le nombre et la somme s’affichent en bas de l’écran.`));
   draw();
 }
 
 // Marges de tous les mois : liste, et total / moyenne de la période choisie
-function margesDialog(marges, goDate) {
+function margesPage(marges, inventories) {
   const list = [...marges].sort((x, y) => y.date.localeCompare(x.date));
   const months = list.map((m) => m.date.slice(0, 7));
   const from = h('input', { type: 'month', class: 'input', value: months[months.length - 1] || '' });
@@ -232,9 +290,9 @@ function margesDialog(marges, goDate) {
     const shown = list.filter((m) => (!from.value || m.date.slice(0, 7) >= from.value) && (!to.value || m.date.slice(0, 7) <= to.value));
     const sum = shown.reduce((a, m) => a + m.amount, 0);
     body.replaceChildren(...(shown.length ? shown.map((m) => h('tr', { 'data-v': m.amount },
-      h('td', {}, h('a', { href: `#/siege/${m.date.slice(0, 7)}`, title: 'Ouvrir ce mois', onclick: (e) => { e.preventDefault(); dlg.close(); goDate(m.date); } }, monthLabel(m.date.slice(0, 7)))),
+      h('td', {}, h('a', { href: partOf(m.date, inventories).href, title: 'Ouvrir ce mois', onclick: () => seedFilter('siegeMois', { from: '', to: '' }) }, monthLabel(m.date.slice(0, 7))), hasInventory(m.date.slice(0, 7), inventories) ? h('span', { class: 'inv-tag' }, 'Inventaire') : null),
       h('td', { class: `r amount strong ${tone(m.amount)}` }, fmt(m.amount))))
-      : [h('tr', {}, h('td', { colspan: 2 }, h('div', { class: 'empty' }, list.length ? 'Aucune marge pour ces mois.' : 'Aucune marge saisie. Choisissez « Marge » dans la nouvelle ligne, à la fin du mois.')))]));
+      : [h('tr', {}, h('td', { colspan: 2 }, h('div', { class: 'empty' }, list.length ? 'Aucune marge pour ces mois.' : 'Aucune marge saisie. Dans « Opérations », choisissez « Marge » dans la nouvelle ligne, à la fin du mois.')))]));
     const stat = (label, v, cls = '') => h('div', {}, h('div', { class: 'muted xs' }, label), h('b', { class: `num ${cls}` }, v));
     result.replaceChildren(
       stat('Mois', String(shown.length)),
@@ -243,50 +301,58 @@ function margesDialog(marges, goDate) {
   };
   [from, to].forEach((i) => i.addEventListener('change', draw));
   draw();
-  const dlg = modal({
+  return tabPanel({
     title: 'Marges par mois',
     body: [
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
+      h('div', { class: 'depart-grid' },
         h('label', { class: 'field' }, h('span', {}, 'Du mois de'), from),
         h('label', { class: 'field' }, h('span', {}, 'Au mois de'), to)),
-      h('div', { style: { maxHeight: '45vh', overflowY: 'auto' } }, h('table', { class: 'grid' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Mois'), h('th', { class: 'r' }, 'Marge (F CFA)'))), body)),
-      result,
+      h('div', { class: 'tab-table' }, h('table', { class: 'grid' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Mois'), h('th', { class: 'r' }, 'Marge (F CFA)'))), body), result),
     ],
-    actions: [{ label: 'Fermer', class: 'btn-primary' }],
   });
 }
 
-// Inventaires : un inventaire coupe son mois en « avant » et « après »
-function inventoryDialog(inventories, ym, reload) {
-  const start = dateInput(`${ym}-${ym === localToday().slice(0, 7) ? localToday().slice(8) : '15'}`);
-  const end = dateInput(start.value);
-  start.addEventListener('change', () => { if (end.value < start.value) end.value = start.value; });
+// Inventaires : on marque seulement le jour de l'arrêt (la durée n'est pas connue). Le bilan par inventaire repart de zéro ensuite.
+function inventoryPage(inventories, reload) {
+  const start = dateInput(localToday());
+  // Ce que l'arrêt choisi va faire
+  const effect = h('p', { class: 'small', style: { margin: 0 }, 'aria-live': 'polite' });
+  const lastOfMonth = (d) => dayBefore(`${shiftMonth(d.slice(0, 7), 1)}-01`);
+  const newStart = (d) => (d === lastOfMonth(d) ? `${shiftMonth(d.slice(0, 7), 1)}-01` : d);
+  const drawEffect = () => {
+    const d = start.value;
+    if (!d) { effect.textContent = ''; return; }
+    const m = (iso) => monthLabel(iso.slice(0, 7)).toLowerCase();
+    effect.textContent = d === lastOfMonth(d) ? `Fin du mois : ${m(d)} reste une seule page, marquée « inventaire ». On continue en ${m(newStart(d))}.`
+      : d.endsWith('-01') ? `Début du mois : tout ${m(d)} est après inventaire, sur une seule page marquée « inventaire ».`
+      : `${monthLabel(d.slice(0, 7))} est partagé en deux pages : avant inventaire (jusqu’au ${ddmm(dayBefore(d))}) et après inventaire (à partir du ${ddmm(d)}).`;
+  };
+  start.addEventListener('input', drawEffect);
+  drawEffect();
   const note = h('input', { class: 'input', placeholder: 'Facultatif', 'aria-label': 'Remarque' });
   const list = [...inventories].sort((x, y) => y.start.localeCompare(x.start));
-  modal({
-    title: 'Inventaire',
+  return tabPanel({
+    title: 'Marquer un arrêt pour inventaire',
     body: [
-      h('p', { class: 'small muted', style: { margin: 0 } }, 'Le mois de l’inventaire est coupé en deux comptes siège : « avant inventaire » jusqu’à la veille du premier jour, puis « après inventaire » à partir du premier jour d’inventaire. Le solde d’avant est reporté dans après.'),
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
-        h('label', { class: 'field' }, h('span', {}, 'Premier jour d’inventaire'), start),
-        h('label', { class: 'field' }, h('span', {}, 'Dernier jour d’inventaire'), end)),
+      h('p', { class: 'small muted', style: { margin: 0 } }, 'Après l’arrêt, la marge et le chiffre d’affaires de l’inventaire repartent de zéro. Le solde, lui, continue.'),
+      h('label', { class: 'field' }, h('span', {}, 'Jour de l’arrêt pour inventaire'), start),
+      effect,
       h('label', { class: 'field' }, h('span', {}, 'Remarque'), note),
       list.length ? h('div', { class: 'field' }, h('span', {}, 'Inventaires enregistrés'),
         h('div', { style: { display: 'grid', gap: '6px' } }, list.map((i) => h('div', { class: 'inv-row' },
-          h('span', {}, `Du ${fdate(i.start)} au ${fdate(i.end)}`, i.note ? h('span', { class: 'muted' }, ` : ${i.note}`) : null),
+          h('span', {}, `Arrêt du ${fdate(stopOf(i))}`, i.note ? h('span', { class: 'muted' }, ` : ${i.note}`) : null),
           iconBtn('trash', 'Supprimer cet inventaire', async () => {
-            if (await confirmDialog('Supprimer l’inventaire', `Supprimer l’inventaire du ${fdate(i.start)} au ${fdate(i.end)} ? Le mois redevient un seul compte siège ; aucune ligne n’est supprimée.`)
-              && await attempt(() => DEL(`/siege/inventaires/${i.id}`), 'Inventaire supprimé')) { document.querySelector('.modal-back')?.remove(); reload(); }
+            if (await confirmDialog('Supprimer l’inventaire', `Supprimer l’arrêt du ${fdate(stopOf(i))} ? Les périodes d’avant et d’après sont réunies ; aucune ligne n’est supprimée.`)
+              && await attempt(() => DEL(`/siege/inventaires/${i.id}`), 'Inventaire supprimé')) reload();
           }))))) : null,
     ],
-    actions: [{ label: 'Fermer' }, { label: 'Enregistrer l’inventaire', class: 'btn-primary', submit: true, onClick: async (close) => {
-      if (!start.value || !end.value) return toast('Choisissez les dates de l’inventaire', 'error');
-      if (end.value < start.value) return toast('Le dernier jour doit être après le premier', 'error');
-      if (await attempt(() => POST('/siege/inventaires', { start: start.value, end: end.value, note: note.value }), 'Inventaire enregistré')) {
-        close();
-        const href = `#/siege/${start.value.slice(0, 7)}/2`;
-        if (location.hash === href) reload(); else location.hash = href;
+    actions: [{ label: 'Marquer l’arrêt', class: 'btn-primary', submit: true, onClick: async () => {
+      if (!start.value) return toast('Choisissez le jour de l’arrêt', 'error');
+      if (await attempt(() => POST('/siege/inventaires', { stop: start.value, note: note.value }), 'Inventaire enregistré')) {
+        const from = newStart(start.value);
+        seedFilter('siegeMois', { from: '', to: '' });
+        location.hash = partOf(from, [...inventories, { start: from, end: start.value }]).href;
       }
     } }],
   });
@@ -294,14 +360,14 @@ function inventoryDialog(inventories, ym, reload) {
 
 // Départ : solde au début du premier mois d'utilisation, et ce qui a été fait depuis le dernier inventaire.
 // Ces montants n'entrent que dans le bilan par inventaire, jamais dans le bilan par année.
-export function departDialog(depart, defaultMonth, onDone) {
+function departPage(depart, defaultMonth, reload) {
   const d = depart || { month: defaultMonth, solde: 0, inv_start: '', versement: 0, conso: 0, depense: 0, marge: 0 };
   const amountOf = (v, label) => amountInput({ value: v ? fmt(Math.abs(v)) : '', 'aria-label': label });
   const num = (el) => parseAmount(el.value) || 0;
   const month = h('input', { type: 'month', class: 'input', value: d.month, required: true });
   const solde = amountOf(d.solde, 'Solde initial');
   const soldeSign = segmented([['1', 'Dû au siège (+)'], ['-1', 'En notre faveur (−)']], d.solde < 0 ? '-1' : '1', null, 'sm');
-  const inv = dateInput('', { required: false, 'aria-label': 'Premier jour du dernier inventaire' });
+  const inv = dateInput('', { required: false, 'aria-label': 'Date du dernier inventaire' });
   inv.value = d.inv_start || '';
   const versement = amountOf(d.versement, 'Versements');
   const conso = amountOf(d.conso, 'Consommation interne');
@@ -321,29 +387,28 @@ export function departDialog(depart, defaultMonth, onDone) {
   sync();
   const field = (label, ...kids) => h('div', { class: 'field' }, h('span', {}, label), ...kids);
   const two = (...kids) => h('div', { class: 'depart-grid' }, kids);
-  modal({
-    title: 'Solde initial',
+  return tabPanel({
+    title: 'Solde du premier mois',
     body: [
       two(field('Premier mois d’utilisation', month), field('Solde au début de ce mois (F CFA)', solde, soldeSign)),
       h('h3', { class: 'depart-title' }, 'Depuis le dernier inventaire'),
       h('p', { class: 'small muted', style: { margin: 0 } }, 'Ce qui a été fait du dernier inventaire à la veille du premier mois. Compte dans le bilan par inventaire, pas dans le bilan par année, et ne change pas le solde.'),
-      two(field('Premier jour du dernier inventaire', inv), field('Marge (F CFA)', marge, margeSign),
+      two(field('Date du dernier inventaire', inv), field('Marge (F CFA)', marge, margeSign),
         field('Consommation interne (F CFA)', conso), field('Dépenses (F CFA)', depense),
         field('Versements (F CFA)', versement), field('Chiffre d’affaires (F CFA)', ca)),
       h('p', { class: 'xs muted', style: { margin: 0 } }, 'Saisissez les versements ou le chiffre d’affaires : l’autre se calcule.'),
     ],
     actions: [
-      depart ? { label: 'Effacer', class: 'btn-danger', onClick: async (close) => {
+      depart ? { label: 'Effacer', class: 'btn-danger', onClick: async () => {
         if (await confirmDialog('Effacer le solde initial', 'Effacer le solde initial et les montants depuis le dernier inventaire ? Les lignes du compte siège ne sont pas supprimées.', 'Effacer')
-          && await attempt(() => DEL('/siege/depart'), 'Solde initial effacé')) { close(); onDone(d.month); }
+          && await attempt(() => DEL('/siege/depart'), 'Solde initial effacé')) reload();
       } } : null,
-      { label: 'Annuler' },
-      { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
+      { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async () => {
         if ([solde, versement, conso, depense, marge, ca].some((el) => el.value.trim() && Number.isNaN(parseAmount(el.value)))) return toast('Montant invalide', 'error');
         if (num(versement) < 0) return toast('Le chiffre d’affaires est trop petit par rapport aux dépenses, à la consommation interne et à la marge', 'error');
         const body = { month: month.value, solde: Number(soldeSign.get()) * num(solde), inv_start: inv.value, versement: num(versement),
           conso: num(conso), depense: num(depense), marge: Number(margeSign.get()) * num(marge) };
-        if (await attempt(() => PUT('/siege/depart', body), 'Solde initial enregistré')) { close(); onDone(month.value); }
+        if (await attempt(() => PUT('/siege/depart', body), 'Solde initial enregistré')) reload();
       } }].filter(Boolean),
   });
 }
@@ -588,14 +653,16 @@ function siegeFields(opts, init = {}) {
 
 function entryForm(opts, afterAdd, date) {
   const f = siegeFields(opts, { date });
-  const form = h('form', { class: 'entry siege-entry', 'aria-label': 'Nouvelle ligne du compte siège' },
-    h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
+  // De haut en bas : la nature, puis les champs dans l'ordre de saisie, puis le bouton
+  const form = h('form', { class: 'op-form', 'aria-label': 'Nouvelle ligne du compte siège' },
     f.natureField,
-    f.ptypeField,
-    f.bankField,
-    f.desigField,
-    h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount),
-    h('button', { class: 'btn btn-accent', type: 'submit', style: { alignSelf: 'end' } }, icon('plus'), 'Ajouter'));
+    h('div', { class: 'op-row' },
+      h('label', { class: 'field op-day' }, h('span', {}, 'Date'), f.date),
+      f.ptypeField,
+      f.bankField,
+      f.desigField,
+      h('label', { class: 'field op-amount' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
+    h('div', { class: 'op-foot' }, h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), 'Ajouter l’opération')));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     let v; try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
@@ -607,7 +674,7 @@ function entryForm(opts, afterAdd, date) {
       if (v.bank) last.bank = v.bank;
       localStorage.setItem('siegeLast', JSON.stringify(last));
       await afterAdd(v);
-      document.querySelector('.siege-entry input[aria-label="Montant"]')?.focus();
+      document.querySelector('.op-form input[aria-label="Montant"]')?.focus();
     }
   });
   return form;
@@ -837,19 +904,18 @@ async function editEntry(r, reload) {
   });
 }
 
-function listsDialog(opts, reload) {
+function listsPage(opts, reload) {
   const list = (items, url, builtinKey) => h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } }, items.map((it) =>
     h('span', { class: 'tag', style: { height: '28px', paddingRight: it[builtinKey] ? '8px' : '2px' } }, it.name,
       it[builtinKey] ? null : iconBtn('trash', `Retirer ${it.name}`, async () => {
-        if (await attempt(() => DEL(`${url}/${it.id}`), `${it.name} retiré de la liste`)) { document.querySelector('.modal-back')?.remove(); reload(); }
+        if (await attempt(() => DEL(`${url}/${it.id}`), `${it.name} retiré de la liste`)) reload();
       }))));
-  modal({
+  return tabPanel({
     title: 'Listes déroulantes',
     body: [
       h('p', { class: 'small muted', style: { margin: 0 } }, 'Les valeurs saisies avec « Autre… » sont ajoutées ici automatiquement. Retirer une valeur ne modifie pas les lignes déjà saisies.'),
       h('div', { class: 'field' }, h('span', {}, 'Types de paiement'), list(opts.payment_types, '/siege/payment-types', 'builtin')),
       h('div', { class: 'field' }, h('span', {}, 'Banques'), list(opts.banks, '/siege/banks')),
     ],
-    actions: [{ label: 'Fermer', class: 'btn-primary' }],
   });
 }

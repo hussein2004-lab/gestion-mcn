@@ -2,7 +2,7 @@ import { h, $, hill, icon, state, GET, POST, toast, canRead, popMenu } from './c
 import { renderDashboard } from './pages/dashboard.js';
 import { renderClients, renderSmallClients } from './pages/clients.js';
 import { renderClient } from './pages/client.js';
-import { renderSiege } from './pages/siege.js';
+import { renderSiege, renderSiegeTab, siegeTabs } from './pages/siege.js';
 import { renderBilan } from './pages/bilan.js';
 import { renderCahier, renderCahierSearch } from './pages/cahier.js';
 import { renderUsers } from './pages/users.js';
@@ -156,9 +156,10 @@ const NAV = [
   { href: '#/parametres', label: 'Paramètres', icon: 'sliders', match: /^#\/parametres/ },
 ];
 
-let mainEl, navEl;
+let mainEl, navEl, subEl;
 function renderShell() {
   navEl = h('nav', { class: 'nav', 'aria-label': 'Navigation principale' });
+  subEl = h('nav', { class: 'subnav', 'aria-label': 'Pages du compte siège', hidden: true });
   mainEl = h('main', { class: 'main', id: 'main', tabindex: '-1' });
   const chip = h('button', { class: 'user-chip', type: 'button', 'aria-label': 'Mon compte' },
     h('span', { class: 'avatar', 'aria-hidden': 'true' }, icon('user')),
@@ -170,7 +171,7 @@ function renderShell() {
     { label: 'Se déconnecter', onClick: logout },
   ]));
   root.replaceChildren(h('div', { class: 'shell' },
-    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND('Clients, dettes et caisse')), navEl, chip),
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND('Clients, dettes et caisse')), navEl, chip, subEl),
     mainEl,
     state.me.is_owner ? diskButton() : null)); // en bas à gauche de l'écran
   buildNav();
@@ -187,7 +188,21 @@ function markNav() {
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     if (on && navEl.scrollWidth > navEl.clientWidth) navEl.scrollLeft = a.offsetLeft - navEl.clientWidth / 2 + a.offsetWidth / 2;
   });
+  markSub();
 }
+// Sous-onglets du compte siège, juste sous son bouton
+function markSub() {
+  const link = navEl.querySelector('a[href="#/siege"]');
+  subEl.hidden = !link || !/^#\/siege/.test(location.hash);
+  if (subEl.hidden) return;
+  subEl.replaceChildren(...siegeTabs());
+  const left = link.getBoundingClientRect().left - subEl.getBoundingClientRect().left;
+  subEl.style.paddingLeft = `${window.innerWidth > 980 ? Math.max(0, left) : 0}px`;
+  subEl.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+const alignSub = () => { if (state.me && subEl?.isConnected) markSub(); };
+window.addEventListener('resize', alignSub);
+document.fonts?.ready.then(alignSub); // la police change la largeur des onglets
 
 // ---------- Routeur ----------
 const ROUTES = [
@@ -197,6 +212,7 @@ const ROUTES = [
   [/^#\/clients\/(\d+)$/, (m) => renderClient(mainEl, Number(m[1]))],
   [/^#\/siege(?:\/(\d{4}-\d{2})(?:\/(\d+|fin))?)?\/?$/, (m) => renderSiege(mainEl, m[1], m[2])],
   [/^#\/siege\/bilan(?:\/(\d{4}|inventaire(?:-\d+)?))?\/?$/, (m) => renderBilan(mainEl, m[1])],
+  [/^#\/siege\/(marges|inventaire|solde-initial|listes)\/?$/, (m) => renderSiegeTab(mainEl, m[1])],
   [/^#\/cahier\/recherche$/, () => renderCahierSearch(mainEl)],
   [/^#\/cahier(?:\/(\d{4}-\d{2}-\d{2}))?$/, (m) => renderCahier(mainEl, m[1])],
   [/^#\/calendrier\/?$/, () => renderCalendrier(mainEl)],

@@ -1,6 +1,6 @@
 // Barre de recherche et de filtres partagée par les pages clients.
 // Les filtres de chaque page sont gardés en mémoire : ils survivent aux rechargements après une saisie.
-import { h, icon, localToday, addDays, fdate, toast, specialKinds } from './core.js';
+import { h, icon, iconBtn, localToday, addDays, fdate, toast, specialKinds } from './core.js';
 import { printReport } from './print.js';
 import { downloadPdf } from './pdf.js';
 import { downloadXlsx } from './xlsx.js';
@@ -124,7 +124,43 @@ export function filterBar(key, fields, onChange, opts = {}) {
 }
 
 // Boutons « Excel », « PDF » et « Imprimer » (même document dans les trois) : getReport() construit le rapport (voir print.js) au moment du clic
-export function reportButtons(getReport, cls = 'btn-sm') {
+// Deux boutons, « Nouvelle opération » et « Filtrer » : chacun ouvre sa case sous la barre et ferme l'autre.
+// La case ouverte est retenue par page (id) quand la page est redessinée.
+const openBoxes = {};
+export function actionBoxes(id, { form, filters, title }) {
+  const closeBtn = () => iconBtn('close', 'Fermer', () => show(''), 'box-close');
+  const entryBox = form ? h('section', { class: 'op-box', id: `${id}-saisie`, 'aria-label': 'Nouvelle opération' }, closeBtn(), entryHead(), form) : null;
+  const filterBox = filters ? h('section', { class: 'panel-filters standalone filter-zone siege-filter', id: `${id}-filtres` }, closeBtn(), filterHead(title), filters) : null;
+  const entryBtn = form ? h('button', { type: 'button', class: 'btn btn-primary', 'aria-controls': `${id}-saisie`, onclick: () => show('entry', true) }, icon('plus'), 'Nouvelle opération') : null;
+  const filterBtn = filters ? h('button', { type: 'button', class: 'btn', 'aria-controls': `${id}-filtres`, onclick: () => show('filter', true) }, icon('search'), h('span', {}, 'Filtrer')) : null;
+  function show(name, toggle = false) {
+    openBoxes[id] = toggle && openBoxes[id] === name ? '' : name;
+    [['entry', entryBox, entryBtn], ['filter', filterBox, filterBtn]].forEach(([key, box, btn]) => {
+      if (!box) return;
+      const open = openBoxes[id] === key;
+      box.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+      if (toggle && open) [...box.querySelectorAll('input:not([type=date], .prefix-input)')].find((i) => i.offsetParent)?.focus();
+    });
+  }
+  show(openBoxes[id] || '');
+  const mark = (active) => { filterBtn?.classList.toggle('has-filter', active); if (filterBtn) filterBtn.lastChild.textContent = active ? 'Filtres actifs' : 'Filtrer'; };
+  return { entryBtn, filterBtn, entryBox, filterBox, mark };
+}
+
+// Logos des boutons : feuille Excel (vert), document PDF (rouge), imprimante (bleu)
+const LOGOS = {
+  excel: '<path d="M10 2h15a2 2 0 0 1 2 2v24a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#fff"/><path d="M17.5 8.5H27M17.5 16H27M17.5 23.5H27M21.5 2v28" stroke="#21A366" stroke-width="1.6"/><rect x="2" y="8" width="16" height="16" rx="2.5" fill="#0B5A2F" stroke="#fff" stroke-width="1.2"/><path d="M6.6 11.8l6.8 8.4M13.4 11.8l-6.8 8.4" stroke="#fff" stroke-width="2.3" stroke-linecap="round"/>',
+  pdf: '<path d="M8 2h12l7 7v19a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z" fill="#fff"/><path d="M20 2l7 7h-5a2 2 0 0 1-2-2z" fill="#F3B6B1"/><rect x="2" y="14" width="24" height="11" rx="2" fill="#8E1B14" stroke="#fff" stroke-width="1.2"/><text x="14" y="22.6" text-anchor="middle" font-family="Arial, sans-serif" font-size="8.6" font-weight="700" fill="#fff">PDF</text>',
+  print: '<path d="M9 3h14v8H9z" fill="#fff"/><rect x="3" y="10" width="26" height="13" rx="3" fill="#C9DAF0"/><circle cx="24.5" cy="14.5" r="1.5" fill="#2FA36B"/><path d="M8 18h16v11H8z" fill="#fff"/><path d="M11.5 22h9M11.5 25.5h6" stroke="#3D5A80" stroke-width="1.6" stroke-linecap="round"/>',
+};
+function logo(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 32 32'); s.setAttribute('fill', 'none'); s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = LOGOS[name];
+  return s;
+}
+export function reportButtons(getReport) {
   async function output(kind) {
     try {
       const report = await getReport();
@@ -133,9 +169,8 @@ export function reportButtons(getReport, cls = 'btn-sm') {
     } catch (e) { toast(e.message || 'Impossible de créer le document', 'error'); }
   }
   return h('div', { class: 'filters-out' },
-    h('button', { type: 'button', class: `btn ${cls}`, title: 'Télécharger en fichier Excel', onclick: () => output('excel') }, icon('sheet'), 'Excel'),
-    h('button', { type: 'button', class: `btn ${cls}`, title: 'Télécharger en fichier PDF', onclick: () => output('pdf') }, icon('download'), 'PDF'),
-    h('button', { type: 'button', class: `btn ${cls}`, title: 'Imprimer', onclick: () => output('print') }, icon('printer'), 'Imprimer'));
+    [['excel', 'Excel', 'Télécharger en fichier Excel'], ['pdf', 'PDF', 'Télécharger en fichier PDF'], ['print', 'Imprimer', 'Imprimer']].map(([kind, label, title]) =>
+      h('button', { type: 'button', class: `btn out-btn out-${kind}`, title, onclick: () => output(kind) }, logo(kind), label)));
 }
 
 // Pré-remplit les filtres d'une page (ex. passer la recherche de la page Clients aux petits clients)
