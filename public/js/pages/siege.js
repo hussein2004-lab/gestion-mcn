@@ -62,7 +62,7 @@ export const shiftMonth = (ym, n) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
 export const dayBefore = (iso) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); };
-const prevName = (prev) => (prev.depart ? 'Solde de départ' : `Solde fin ${prev.label.toLowerCase()}`);
+const prevName = (prev) => (prev.depart ? 'Solde initial' : `Solde fin ${prev.label.toLowerCase()}`);
 export const ddmm = (iso) => fdate(iso).slice(0, 5);
 // Ce que la ligne ajoute au solde dû au siège : factures et factures ciment en plus, le reste en moins
 const signed = (e) => (adds(e) || e.nature === 'marge' ? e.amount : -e.amount) + feeOf(e);
@@ -107,7 +107,7 @@ export async function renderSiege(main, ym, part) {
   const prev = page.idx > 1 ? parts[page.idx - 2] : prevParts[prevParts.length - 1];
   const next = page.idx < parts.length ? parts[page.idx] : monthParts(shiftMonth(ym, 1), inventories)[0];
 
-  // Le solde de tout ce qui précède est repris tel quel, positif ou négatif. Il part du solde de départ,
+  // Le solde de tout ce qui précède est repris tel quel, positif ou négatif. Il part du solde initial,
   // saisi pour le début du premier mois d'utilisation.
   const start = depart ? `${depart.month}-01` : '';
   const balanceBefore = (from) => all.filter((e) => e.date < from).reduce((a, e) => a + signed(e), depart && from >= start ? depart.solde : 0);
@@ -121,7 +121,7 @@ export async function renderSiege(main, ym, part) {
     if (!hasPeriod(st)) return monthView;
     let from = st.from || [start || all[0]?.date || today, st.to || today].sort()[0];
     const to = st.to || [all[all.length - 1]?.date || today, today, from].sort()[2];
-    if (from < start && to >= start) from = start; // rien avant le premier mois : on part du solde de départ
+    if (from < start && to >= start) from = start; // rien avant le premier mois : on part du solde initial
     const before = balanceBefore(from);
     const inside = all.filter((e) => e.date >= from && e.date <= to);
     return {
@@ -129,6 +129,8 @@ export async function renderSiege(main, ym, part) {
       page: { from, to, label: periodLabel({ from, to }), end: fdate(to) }, prev: { label: fdate(dayBefore(from)), depart: from === start },
     };
   };
+
+  const openDepart = () => departDialog(depart, all[0]?.date.slice(0, 7) || ym, (m) => goHref(`#/siege/${m}`));
 
   // Valeurs proposées : celles des listes et celles déjà utilisées
   const uniq = (arr) => [...new Set(arr.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
@@ -162,7 +164,7 @@ export async function renderSiege(main, ym, part) {
     const partial = isActive({ ...st, from: '', to: '' });
     const list = filterList(st);
     const tot = totals(list);
-    const sheet = buildSheet(list, write, reload, { ...view, rnotes });
+    const sheet = buildSheet(list, write, reload, { ...view, rnotes, openDepart });
     barSlot.replaceChildren(sheet.bar);
     tableSlot.replaceChildren(sheet.table);
     // Le calcul du solde, terme par terme : solde reporté + factures − avoirs − versements + impayés + frais = solde
@@ -200,8 +202,12 @@ export async function renderSiege(main, ym, part) {
         h('a', { class: 'btn btn-sm btn-primary', href: '#/siege/bilan', title: 'Marge et chiffre d’affaires, par année ou par inventaire' }, icon('scale'), 'Bilan'),
         h('button', { class: 'btn btn-sm', onclick: () => margesDialog(all.filter((e) => e.nature === 'marge'), goDate) }, 'Marges'),
         write ? h('button', { class: 'btn btn-sm', onclick: () => inventoryDialog(inventories, ym, reload) }, 'Inventaire') : null,
-        write ? h('button', { class: 'btn btn-sm', title: 'Solde du premier mois d’utilisation et montants depuis le dernier inventaire', onclick: () => departDialog(depart, all[0]?.date.slice(0, 7) || ym, goHref) }, 'Solde de départ') : null,
+        write ? h('button', { class: 'btn btn-sm', title: 'Solde du premier mois d’utilisation et montants depuis le dernier inventaire', onclick: openDepart }, 'Solde initial') : null,
         write ? h('button', { class: 'btn btn-sm', onclick: () => listsDialog(opts, reload) }, 'Gérer les listes') : null)),
+    // Tant que le solde initial n'est pas saisi, il est demandé en haut de la page
+    write && !depart ? h('div', { class: 'depart-ask' }, h('div', {}, h('b', {}, 'Saisissez le solde initial du premier mois'),
+      h('div', { class: 'small muted' }, 'Avec la marge, les dépenses et le chiffre d’affaires déjà faits depuis le dernier inventaire.')),
+      h('button', { class: 'btn btn-primary', onclick: openDepart }, 'Saisir le solde initial')) : null,
     invBar,
     write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, facture ciment, avoir, retour, versement au siège ou marge du mois.'), entryForm(opts, (v) => (hasPeriod(fb.state) || v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate)) : null,
     barSlot,
@@ -288,12 +294,12 @@ function inventoryDialog(inventories, ym, reload) {
 
 // Départ : solde au début du premier mois d'utilisation, et ce qui a été fait depuis le dernier inventaire.
 // Ces montants n'entrent que dans le bilan par inventaire, jamais dans le bilan par année.
-function departDialog(depart, defaultMonth, goHref) {
+export function departDialog(depart, defaultMonth, onDone) {
   const d = depart || { month: defaultMonth, solde: 0, inv_start: '', versement: 0, conso: 0, depense: 0, marge: 0 };
   const amountOf = (v, label) => amountInput({ value: v ? fmt(Math.abs(v)) : '', 'aria-label': label });
   const num = (el) => parseAmount(el.value) || 0;
   const month = h('input', { type: 'month', class: 'input', value: d.month, required: true });
-  const solde = amountOf(d.solde, 'Solde de départ');
+  const solde = amountOf(d.solde, 'Solde initial');
   const soldeSign = segmented([['1', 'Dû au siège (+)'], ['-1', 'En notre faveur (−)']], d.solde < 0 ? '-1' : '1', null, 'sm');
   const inv = dateInput('', { required: false, 'aria-label': 'Premier jour du dernier inventaire' });
   inv.value = d.inv_start || '';
@@ -316,7 +322,7 @@ function departDialog(depart, defaultMonth, goHref) {
   const field = (label, ...kids) => h('div', { class: 'field' }, h('span', {}, label), ...kids);
   const two = (...kids) => h('div', { class: 'depart-grid' }, kids);
   modal({
-    title: 'Solde de départ',
+    title: 'Solde initial',
     body: [
       two(field('Premier mois d’utilisation', month), field('Solde au début de ce mois (F CFA)', solde, soldeSign)),
       h('h3', { class: 'depart-title' }, 'Depuis le dernier inventaire'),
@@ -328,8 +334,8 @@ function departDialog(depart, defaultMonth, goHref) {
     ],
     actions: [
       depart ? { label: 'Effacer', class: 'btn-danger', onClick: async (close) => {
-        if (await confirmDialog('Effacer le solde de départ', 'Effacer le solde de départ et les montants depuis le dernier inventaire ? Les lignes du compte siège ne sont pas supprimées.', 'Effacer')
-          && await attempt(() => DEL('/siege/depart'), 'Solde de départ effacé')) { close(); goHref(`#/siege/${d.month}`); }
+        if (await confirmDialog('Effacer le solde initial', 'Effacer le solde initial et les montants depuis le dernier inventaire ? Les lignes du compte siège ne sont pas supprimées.', 'Effacer')
+          && await attempt(() => DEL('/siege/depart'), 'Solde initial effacé')) { close(); onDone(d.month); }
       } } : null,
       { label: 'Annuler' },
       { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
@@ -337,7 +343,7 @@ function departDialog(depart, defaultMonth, goHref) {
         if (num(versement) < 0) return toast('Le chiffre d’affaires est trop petit par rapport aux dépenses, à la consommation interne et à la marge', 'error');
         const body = { month: month.value, solde: Number(soldeSign.get()) * num(solde), inv_start: inv.value, versement: num(versement),
           conso: num(conso), depense: num(depense), marge: Number(margeSign.get()) * num(marge) };
-        if (await attempt(() => PUT('/siege/depart', body), 'Solde de départ enregistré')) { close(); goHref(`#/siege/${month.value}`); }
+        if (await attempt(() => PUT('/siege/depart', body), 'Solde initial enregistré')) { close(); onDone(month.value); }
       } }].filter(Boolean),
   });
 }
@@ -608,7 +614,7 @@ function entryForm(opts, afterAdd, date) {
 }
 
 // ---------- Tableau avec sélection de cellules ----------
-function buildSheet(entries, write, reload, { page, prev, report, rnotes = {} }) {
+function buildSheet(entries, write, reload, { page, prev, report, rnotes = {}, openDepart }) {
   const sel = new Set();
   let anchor = null;
   const cells = new Map();
@@ -777,7 +783,7 @@ function buildSheet(entries, write, reload, { page, prev, report, rnotes = {} })
       h('tr', { class: 'report-row' }, h('td'),
         h('td', { class: 'amount' }, fdate(page.from)), h('td'), h('td'),
         h('td', {}, h('span', { class: 'tag report' }, 'Solde reporté')),
-        h('td', { class: 'desig' }, prev.href ? h('a', { href: prev.href }, prevName(prev)) : prevName(prev)),
+        h('td', { class: 'desig' }, prev.href ? h('a', { href: prev.href }, prevName(prev)) : prevName(prev), prev.depart && write ? h('button', { type: 'button', class: 'btn btn-sm', style: { marginLeft: '10px' }, onclick: openDepart }, 'Modifier') : null),
         h('td', { class: `r amount strong ${report > 0 ? '' : 'credit'}` }, fmt(report)),
         write ? h('td') : null, h('td', { class: 'note-col' })),
       entries.length ? entries.flatMap((r) => [rowEl(`e${r.id}`, {},

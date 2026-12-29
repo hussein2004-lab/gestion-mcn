@@ -1,10 +1,10 @@
 // Bilan du compte siège : marge et chiffre d'affaires, par année ou d'un inventaire au suivant.
 // Adresses : #/siege/bilan (année en cours), #/siege/bilan/2026, #/siege/bilan/inventaire (période en cours),
 // #/siege/bilan/inventaire-3 (à partir de l'inventaire n° 3), #/siege/bilan/inventaire-0 (avant le premier).
-import { mount, h, GET, fcfa, fmt, fdate, icon, iconBtn, segmented, localToday } from '../core.js';
+import { mount, h, GET, fcfa, fmt, fdate, icon, iconBtn, segmented, localToday, canWrite } from '../core.js';
 import { reportButtons } from '../filters.js';
 import { fileName } from '../print.js';
-import { monthLabel, shiftMonth, dayBefore, ddmm, partOf } from './siege.js';
+import { monthLabel, shiftMonth, dayBefore, ddmm, partOf, departDialog } from './siege.js';
 
 const sum = (list, key) => list.reduce((a, r) => a + r[key], 0);
 const tone = (v) => (v < 0 ? 'debt' : 'credit');
@@ -53,7 +53,7 @@ function inventoryPeriods(inventories, entries, today, depart) {
   return list;
 }
 
-// Ce qui a été fait du dernier inventaire à la veille du premier mois d'utilisation (saisi dans « Solde de départ »)
+// Ce qui a été fait du dernier inventaire à la veille du premier mois d'utilisation (saisi dans « Solde initial »)
 function departRow(d) {
   const r = { depart: true, from: d.inv_start, versement: d.versement, conso: d.conso, depense: d.depense, marge: d.marge, hasMarge: d.marge !== 0,
     ca: d.versement + d.conso + d.depense - d.marge, cut: `du ${fdate(d.inv_start)} au ${fdate(dayBefore(`${d.month}-01`))}` };
@@ -80,6 +80,11 @@ export async function renderBilan(main, key = '') {
 
   const mode = segmented([['annee', 'Par année'], ['inventaire', 'Par inventaire']], byInv ? 'inventaire' : 'annee', (v) => go(v === 'annee' ? thisYear : 'inventaire'));
   mode.setAttribute('aria-label', 'Période du bilan');
+  // Saisir ici les montants de l'inventaire faits avant d'utiliser l'application (et le solde initial)
+  const openDepart = () => departDialog(depart, entries[0]?.date.slice(0, 7) || today.slice(0, 7), () => {
+    if (location.hash === '#/siege/bilan/inventaire-0') renderBilan(main, 'inventaire-0'); else go('inventaire-0');
+  });
+  const enter = byInv && canWrite('siege') ? h('button', { class: 'btn btn-primary', onclick: openDepart }, icon('edit'), depart ? 'Modifier les montants de l’inventaire' : 'Saisir les montants de l’inventaire') : null;
 
   const head = h('div', { class: 'page-head' },
     h('div', {}, h('a', { class: 'btn btn-sm bilan-back', href: '#/siege' }, icon('chevL'), 'Retour au compte siège'),
@@ -88,9 +93,9 @@ export async function renderBilan(main, key = '') {
     period ? reportButtons(() => report()) : null);
 
   if (!period) {
-    mount(main, head, h('div', { class: 'bilan-bar' }, mode),
+    mount(main, head, h('div', { class: 'bilan-bar' }, mode, enter),
       h('div', { class: 'panel empty' }, h('strong', {}, 'Aucun inventaire enregistré'),
-        'Enregistrez un inventaire avec le bouton « Inventaire » du compte siège. Le bilan se calculera à partir de son premier jour. Pour un inventaire fait avant d’utiliser l’application, passez par « Solde de départ ». ',
+        'Enregistrez un inventaire avec le bouton « Inventaire » du compte siège. Le bilan se calculera à partir de son premier jour. Pour un inventaire fait avant d’utiliser l’application, saisissez sa marge, ses dépenses et son chiffre d’affaires avec le bouton ci-dessus. ',
         h('a', { href: '#/siege' }, 'Ouvrir le compte siège')));
     return;
   }
@@ -130,7 +135,7 @@ export async function renderBilan(main, key = '') {
 
   mount(main, head,
     h('div', { class: 'bilan-bar' }, mode,
-      h('div', { class: 'day-nav' }, step('chevL', 'Période précédente', periods[at - 1]), select, step('chevR', 'Période suivante', periods[at + 1]))),
+      h('div', { class: 'day-nav' }, step('chevL', 'Période précédente', periods[at - 1]), select, step('chevR', 'Période suivante', periods[at + 1])), enter),
     h('div', { class: 'bilan-figures' },
       figure(margeName, tot.marge, margeDetail, nMarges ? tone(tot.marge) : ''),
       figure(caName, tot.ca, tot.marge < 0 ? 'Versements + consommation interne + dépenses + marge négative' : 'Versements + consommation interne + dépenses − marge')),

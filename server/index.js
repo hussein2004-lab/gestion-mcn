@@ -509,7 +509,7 @@ api.get('/siege', A.can('siege', 'read'), (req, res) => {
 });
 
 // Départ : solde au début du premier mois d'utilisation et montants déjà faits depuis le dernier inventaire.
-// Aucune ligne ne peut être datée d'avant ce mois : elle serait déjà comprise dans le solde de départ.
+// Aucune ligne ne peut être datée d'avant ce mois : elle serait déjà comprise dans le solde initial.
 const getDepart = () => db.prepare('SELECT month, solde, inv_start, versement, conso, depense, marge FROM siege_depart WHERE id=1').get() || null;
 const frDate = (iso) => iso.split('-').reverse().join('/');
 const signedAmount = (v) => { const raw = String(v ?? '').trim(); return /^[-−]/.test(raw) ? -toAmount(raw.slice(1)) : toAmount(raw); };
@@ -543,7 +543,7 @@ api.post('/siege/inventaires', A.can('siege', 'write'), wrap((req, res) => {
   if (end < start) throw httpError(400, 'Le dernier jour doit être après le premier');
   if (db.prepare('SELECT 1 FROM siege_inventories WHERE start=?').get(start)) throw httpError(400, 'Un inventaire commence déjà ce jour-là');
   const dep = getDepart();
-  if (dep?.inv_start && start > dep.inv_start && start < `${dep.month}-01`) throw httpError(400, `Dans « Solde de départ », le dernier inventaire est celui du ${frDate(dep.inv_start)} : corrigez-le d’abord`);
+  if (dep?.inv_start && start > dep.inv_start && start < `${dep.month}-01`) throw httpError(400, `Dans « Solde initial », le dernier inventaire est celui du ${frDate(dep.inv_start)} : corrigez-le d’abord`);
   const r = db.prepare('INSERT INTO siege_inventories(start,end,note,created_by) VALUES (?,?,?,?)').run(start, end, str(req.body.note, 200), req.user.id);
   res.json({ id: Number(r.lastInsertRowid) });
 }));
@@ -569,7 +569,7 @@ function siegeFromBody(b, id = 0) {
   const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'conso', 'depense', 'marge'].includes(b.nature) ? b.nature : null;
   if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement, consommation interne, dépense ou marge');
   const dep = getDepart();
-  if (dep && dateOr(b.date) < `${dep.month}-01`) throw httpError(400, `Date avant le premier mois d’utilisation (${dep.month.split('-').reverse().join('/')}) : ce montant est déjà compris dans le solde de départ`);
+  if (dep && dateOr(b.date) < `${dep.month}-01`) throw httpError(400, `Date avant le premier mois d’utilisation (${dep.month.split('-').reverse().join('/')}) : ce montant est déjà compris dans le solde initial`);
   if (nature === 'marge') return margeFromBody(b, id);
   // Consommation interne et dépenses : sous-catégories de « Versement », déduites du solde du siège
   // mais absentes du cahier de jour (qui ne lit que nature='versement').
