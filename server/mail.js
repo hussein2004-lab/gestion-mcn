@@ -41,7 +41,7 @@ function loadConfig() {
   const cfg = fileConfig();
   const smtp = cfg.smtp || {};
   const saved = savedAccount();
-  const appUrl = process.env.APP_URL || cfg.appUrl || `http://localhost:${process.env.PORT || 3000}`;
+  const appUrl = require('./hosting').PUBLIC_URL || cfg.appUrl || `http://localhost:${process.env.PORT || 3000}`;
   if (process.env.SMTP_HOST) {
     return { host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 587), secure: String(process.env.SMTP_SECURE) === 'true',
       user: process.env.SMTP_USER, pass: process.env.SMTP_PASS, from: process.env.SMTP_FROM || process.env.SMTP_USER, appUrl };

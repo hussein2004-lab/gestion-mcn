@@ -10,9 +10,26 @@ import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 // Soldes du bas de page masqués (•••••) avec le bouton œil ; le choix est retenu sur ce poste
 const soldeHidden = () => localStorage.getItem('clientsSoldeHidden') === '1';
 const DOTS = '••••••';
-const totalPill = (cls, text) => h('span', { class: `money-pill ${soldeHidden() ? 'masked' : cls}`, 'aria-label': soldeHidden() ? 'Montant masqué' : null }, soldeHidden() ? DOTS : text);
+const shownOne = new Set(); // montants affichés un par un pendant que les soldes sont masqués
+// Montant du bas de page. Soldes masqués : bouton « •••••• » ; un clic montre ce montant seul, un autre le recache.
+function secret(key, name, cls, content) {
+  if (!soldeHidden()) return h('span', { class: cls }, content);
+  const btn = h('button', { type: 'button', onclick: () => { if (!shownOne.delete(key)) shownOne.add(key); sync(); } });
+  function sync() {
+    const on = shownOne.has(key);
+    const label = `${on ? 'Cacher' : 'Voir'} : ${name}`;
+    btn.className = `secret ${on ? cls : cls.includes('money-pill') ? 'money-pill masked' : 'num muted'}`;
+    btn.title = label;
+    btn.setAttribute('aria-label', on ? `${name} : ${content}. Cacher` : label);
+    btn.replaceChildren(h('span', {}, on ? content : DOTS), icon(on ? 'eyeOff' : 'eye'));
+  }
+  sync();
+  return btn;
+}
+const totalPill = (name, cls, text) => secret(name, name, `money-pill ${cls}`, text);
 
 export async function renderClients(main) {
+  if (!document.querySelector('.cities')) shownOne.clear(); // on revient sur la page : tout est de nouveau caché
   const [{ cities }, notes] = await Promise.all([GET('/clients/overview'), rowNotes('client')]);
   const write = canWrite('clients');
   const reload = () => renderClients(main);
@@ -46,6 +63,7 @@ export async function renderClients(main) {
 
   const eyeBtn = () => h('button', { type: 'button', class: 'btn solde-eye', onclick: () => {
     localStorage.setItem('clientsSoldeHidden', soldeHidden() ? '0' : '1');
+    shownOne.clear();
     draw();
     grandEl.querySelector('.solde-eye')?.focus({ preventScroll: true });
   } }, icon(soldeHidden() ? 'eye' : 'eyeOff'), soldeHidden() ? 'Afficher les soldes' : 'Masquer les soldes');
@@ -89,17 +107,17 @@ export async function renderClients(main) {
       const net = m.plus - m.minus;
       grandEl.replaceChildren(h('div', { class: 'grand-total' },
         h('h2', {}, `Opérations ${periodText(st)}`, count),
-        h('div', { class: 'gt' }, 'Ajouté', totalPill('dette', fcfa(m.plus))),
-        h('div', { class: 'gt' }, 'Déduit', totalPill('avoir', fcfa(m.minus))),
-        h('div', { class: 'gt' }, 'Net', totalPill(net >= 0 ? 'dette' : 'avoir', (net < 0 ? '−' : '+') + fcfa(Math.abs(net)))), eyeBtn()));
+        h('div', { class: 'gt' }, 'Ajouté', totalPill('Ajouté', 'dette', fcfa(m.plus))),
+        h('div', { class: 'gt' }, 'Déduit', totalPill('Déduit', 'avoir', fcfa(m.minus))),
+        h('div', { class: 'gt' }, 'Net', totalPill('Net', net >= 0 ? 'dette' : 'avoir', (net < 0 ? '−' : '+') + fcfa(Math.abs(net)))), eyeBtn()));
     }
     const dettes = all.filter((c) => c.balance > 0).reduce((a, c) => a + c.balance, 0);
     const avoirs = -all.filter((c) => c.balance < 0).reduce((a, c) => a + c.balance, 0);
     if (!pick) grandEl.replaceChildren(...(cities.length ? [h('div', { class: 'grand-total' },
       h('h2', {}, filtered ? 'Total des clients affichés' : 'Total général, toutes villes', count),
-      h('div', { class: 'gt' }, 'Dettes', totalPill('dette', fcfa(dettes))),
-      h('div', { class: 'gt' }, 'Avoirs', totalPill('avoir', fcfa(avoirs))),
-      h('div', { class: 'gt' }, 'Solde net', totalPill(dettes - avoirs >= 0 ? 'dette' : 'avoir', fcfa(dettes - avoirs))), eyeBtn())] : []));
+      h('div', { class: 'gt' }, 'Dettes', totalPill('Dettes', 'dette', fcfa(dettes))),
+      h('div', { class: 'gt' }, 'Avoirs', totalPill('Avoirs', 'avoir', fcfa(avoirs))),
+      h('div', { class: 'gt' }, 'Solde net', totalPill('Solde net', dettes - avoirs >= 0 ? 'dette' : 'avoir', fcfa(dettes - avoirs))), eyeBtn())] : []));
 
     // Opérations correspondantes, tous clients : dès qu'une période, un type ou une recherche est saisi
     // Une recherche par nom seule ne montre que les clients ; les opérations s'affichent sur demande
@@ -503,7 +521,8 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
       h('span', { class: `num strong ${totalSmall > 0 ? 'debt' : totalSmall < 0 ? 'credit' : 'muted'}` }, pick ? signed(totalSmall) : fmt(Math.abs(totalSmall)), !pick && totalSmall < 0 ? ' (avoir)' : ''),
       h('span', { class: 'small-link-go', 'aria-hidden': 'true' }, '›')),
     h('div', { class: 'city-foot' }, h('span', {}, pick ? 'Opérations' : 'Solde'),
-      soldeHidden() ? h('span', { class: 'num muted', 'aria-label': 'Montant masqué' }, DOTS) : h('span', { class: `num ${solde > 0 ? 'debt' : solde < 0 ? 'credit' : 'muted'}` }, pick ? `${signed(solde)} F` : fcfa(Math.abs(solde)), !pick && solde < 0 ? ' (avoir)' : '')));
+      secret(`ville-${city.id}`, `Solde ${city.name}`, `num ${solde > 0 ? 'debt' : solde < 0 ? 'credit' : 'muted'}`,
+        (pick ? `${signed(solde)} F` : fcfa(Math.abs(solde))) + (!pick && solde < 0 ? ' (avoir)' : ''))));
   return panel;
 }
 

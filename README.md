@@ -57,6 +57,14 @@ utilisez les sauvegardes.
   la sauvegarde la plus récente et propose de continuer à sauvegarder sur ce disque.
 - **Restaurer** (PC formaté, nouveau PC) : suivre `sauvegardes/RESTAURER.txt`.
 
+## Mise en ligne (Fly.io)
+
+`Dockerfile` et `fly.toml` sont prêts. Une seule machine, avec un disque permanent monté dans `/data` (base et `sauvegardes/`).
+En ligne (`server/hosting.js`) : cookie réservé au HTTPS, connexion bloquée 15 minutes après 5 essais ratés, anciens mots de passe
+de moins de 10 caractères à changer à la connexion, et **code d'installation** demandé pour créer le gérant ou restaurer une sauvegarde
+sur un site vide (secret `CODE_INSTALLATION`, sinon un code écrit dans le journal du serveur). Sans disque permanent, le serveur refuse de démarrer.
+La copie sur disque externe n'existe qu'à la boutique : en ligne, régler la boîte mail dans Paramètres > Sauvegardes.
+
 ## Envoi des mots de passe par e-mail
 
 Copiez `config.example.json` en `config.json` et renseignez votre serveur SMTP (pour Gmail : un « mot de passe d'application »).

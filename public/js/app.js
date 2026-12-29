@@ -19,7 +19,7 @@ const root = $('#app');
 async function boot() {
   try {
     const me = await GET('/me');
-    Object.assign(state, { me: me.user, settings: me.settings, today: me.today });
+    Object.assign(state, { me: me.user, settings: me.settings, today: me.today, online: me.online });
     if (state.me.must_change_password) return renderForcedPassword();
     renderShell();
     route();
@@ -27,7 +27,7 @@ async function boot() {
     if (e.code === 'MUST_CHANGE_PASSWORD') return renderForcedPassword();
     if (e.status !== 401) console.error(e);
     const s = await GET('/setup').catch(() => ({}));
-    if (s.needsSetup) renderSetup(); else renderLogin();
+    if (s.needsSetup) { state.needsCode = s.needsCode; renderSetup(); } else renderLogin();
   }
 }
 window.addEventListener('auth:lost', () => { state.me = null; boot(); });
@@ -89,18 +89,21 @@ function renderLogin() {
 }
 
 function renderSetup() {
-  const setupPw = passwordField({ id: 'setup-pw', minlength: 6, autocomplete: 'new-password' });
+  const setupPw = passwordField({ id: 'setup-pw', minlength: 10, autocomplete: 'new-password' });
   const err = h('div', { class: 'form-error', role: 'alert' });
+  // En ligne : ce code vaut aussi pour les deux boutons de récupération plus bas
+  const code = state.needsCode ? h('input', { class: 'input', required: true, autocomplete: 'off', spellcheck: 'false', value: state.setupCode || '', oninput: (e) => { state.setupCode = e.target.value.trim(); } }) : null;
   const f = {
     name: h('input', { class: 'input', required: true, autocomplete: 'name' }),
     email: h('input', { class: 'input', type: 'email', required: true, autocomplete: 'username' }),
     password: setupPw.input,
   };
   const form = h('form', { style: { display: 'grid', gap: '14px' } },
+    code ? h('label', { class: 'field' }, h('span', {}, 'Code d’installation'), code) : null,
     h('p', { class: 'muted small', style: { margin: 0 } }, 'Première ouverture : créez le compte du gérant. Il aura tous les droits.'),
     h('label', { class: 'field' }, h('span', {}, 'Votre nom'), f.name),
     h('label', { class: 'field' }, h('span', {}, 'E-mail'), f.email),
-    h('div', { class: 'field' }, h('label', { for: 'setup-pw' }, 'Mot de passe (6 caractères minimum)'), setupPw.el),
+    h('div', { class: 'field' }, h('label', { for: 'setup-pw' }, 'Mot de passe (10 caractères minimum)'), setupPw.el),
     err, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Créer le compte gérant'));
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); err.textContent = '';
@@ -114,16 +117,16 @@ function renderSetup() {
       h('button', { class: 'btn', type: 'button', onclick: () => authLayout('Récupérer mes données', mailRecoverForm(renderSetup)) }, icon('mail'), 'Récupérer mes données depuis mon e-mail'),
       fileRestoreButton('/setup/restore-file', { confirmFirst: false, label: 'Restaurer depuis un fichier' })));
   authLayout('Installation', h('div', {}, form, recover));
-  f.name.focus();
+  (code || f.name).focus();
 }
 
 function renderForcedPassword() {
   const err = h('div', { class: 'form-error', role: 'alert' });
-  const { input: a, el: aEl } = passwordField({ id: 'new-pw', minlength: 6, autocomplete: 'new-password' });
-  const { input: b, el: bEl } = passwordField({ id: 'new-pw2', minlength: 6, autocomplete: 'new-password' });
+  const { input: a, el: aEl } = passwordField({ id: 'new-pw', minlength: 10, autocomplete: 'new-password' });
+  const { input: b, el: bEl } = passwordField({ id: 'new-pw2', minlength: 10, autocomplete: 'new-password' });
   const form = h('form', { style: { display: 'grid', gap: '14px' } },
-    h('p', { class: 'muted small', style: { margin: 0 } }, 'Le gérant demande que vous choisissiez votre propre mot de passe avant de continuer.'),
-    h('div', { class: 'field' }, h('label', { for: 'new-pw' }, 'Nouveau mot de passe (6 caractères minimum)'), aEl),
+    h('p', { class: 'muted small', style: { margin: 0 } }, 'Choisissez votre propre mot de passe avant de continuer.'),
+    h('div', { class: 'field' }, h('label', { for: 'new-pw' }, 'Nouveau mot de passe (10 caractères minimum)'), aEl),
     h('div', { class: 'field' }, h('label', { for: 'new-pw2' }, 'Confirmer le mot de passe'), bEl),
     err, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Enregistrer et continuer'),
     h('button', { class: 'btn btn-ghost', type: 'button', onclick: logout }, 'Se déconnecter'));
@@ -173,7 +176,7 @@ function renderShell() {
   root.replaceChildren(h('div', { class: 'shell' },
     h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND('Clients, dettes et caisse')), navEl, chip, subEl),
     mainEl,
-    state.me.is_owner ? diskButton() : null)); // en bas à gauche de l'écran
+    state.me.is_owner && !state.online ? diskButton() : null)); // en bas à gauche de l'écran
   buildNav();
 }
 function buildNav() {

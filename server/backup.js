@@ -17,6 +17,7 @@ const { db, DATA_DIR } = require('./db');
 const mailbackup = require('./mailbackup');
 
 const ROOT = path.join(__dirname, '..');
+const { ONLINE } = require('./hosting');
 const PREFIX = 'gestion-';
 
 const CONFIG = path.join(ROOT, 'config.json');
@@ -74,7 +75,7 @@ async function setDisk(serial) {
   disk.checkedAt = 0;
   await refreshDisk(true);
 }
-const backupDir = () => path.resolve(ROOT, config().dir || 'sauvegardes');
+const backupDir = () => (ONLINE ? path.join(DATA_DIR, 'sauvegardes') : path.resolve(ROOT, config().dir || 'sauvegardes'));
 const keep = () => Math.max(3, Number(config().keep) || 30);
 const appDir = () => (typeof config().appTo === 'string' && config().appTo.trim() ? config().appTo.trim() : diskApp());
 const copyDirs = () => [...(Array.isArray(config().copyTo) ? config().copyTo.filter((d) => typeof d === 'string' && d.trim()) : []),
@@ -197,7 +198,7 @@ function runBackup(force = false) {
     if (fresh) {
       snapshot(file);
       writeExtras(dir);
-      copyProgram(dir);
+      if (!ONLINE) copyProgram(dir); // en ligne, le programme est déjà sur GitHub
       prune(dir);
       console.log(`Sauvegarde faite : ${file}`);
     }
@@ -235,7 +236,7 @@ function getStatus() {
     diskState = { serial: want.serial, label: want.label, letter: disk.letter, connected: Boolean(disk.letter), synced, pending,
       error: disk.letter ? (status.copies.find((c) => !c.ok)?.error || null) : null };
   }
-  return { ...status, disk: diskState, mail: mailbackup.status(), dir, count: files.length, keep: keep(), copyTo: copyDirs(),
+  return { ...status, online: ONLINE, disk: diskState, mail: mailbackup.status(), dir, count: files.length, keep: keep(), copyTo: copyDirs(),
     files: files.slice(-10).reverse().map((f) => ({ name: f, size: fs.statSync(path.join(dir, f)).size })) };
 }
 

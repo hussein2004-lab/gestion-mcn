@@ -83,13 +83,13 @@ export async function renderSettings(main, { refreshShell }) {
 
   // Mot de passe personnel
   const cur = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', required: true });
-  const n1 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minlength: 6, required: true });
-  const n2 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minlength: 6, required: true });
+  const n1 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minlength: 10, required: true });
+  const n2 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password', minlength: 10, required: true });
   const pwForm = h('form', { class: 'panel' },
     h('div', { class: 'panel-head' }, h('h2', {}, 'Mon mot de passe')),
     h('div', { class: 'panel-body', style: { display: 'grid', gap: '14px' } },
       h('label', { class: 'field' }, h('span', {}, 'Mot de passe actuel'), cur),
-      h('label', { class: 'field' }, h('span', {}, 'Nouveau mot de passe'), n1),
+      h('label', { class: 'field' }, h('span', {}, 'Nouveau mot de passe (10 caractères minimum)'), n1),
       h('label', { class: 'field' }, h('span', {}, 'Confirmer le nouveau mot de passe'), n2),
       h('div', {}, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Changer mon mot de passe'))));
   pwForm.addEventListener('submit', async (e) => {
@@ -149,14 +149,14 @@ function backupPanel() {
     const copies = others.length || d || (m.sentAt && !m.error)
       ? h('div', { class: 'xs' }, others.length ? ['Copie aussi dans : ', others.join(', ')] : null,
           ...st.copies.filter((c) => !c.ok).map((c) => h('div', { class: 'debt' }, `Échec vers ${c.dir} : ${c.error}`)))
-      : h('div', { class: 'backup-warn xs' }, 'Les sauvegardes restent sur ce PC. Téléchargez-en une de temps en temps sur une clé USB ou dans Google Drive : si le PC est perdu, elle sera ailleurs.');
+      : h('div', { class: 'backup-warn xs' }, st.online ? 'Les sauvegardes restent chez l’hébergeur. Réglez votre boîte mail pour les recevoir, ou téléchargez-en une de temps en temps.' : 'Les sauvegardes restent sur ce PC. Téléchargez-en une de temps en temps sur une clé USB ou dans Google Drive : si le PC est perdu, elle sera ailleurs.');
     body.replaceChildren(
       h('div', { class: `backup-state ${ok ? 'ok' : 'bad'}` },
         h('b', {}, ok ? `Dernière sauvegarde : ${when(st.last)}` : st.error ? `Problème : ${st.error}` : 'Aucune sauvegarde pour l’instant'),
         h('span', { class: 'xs muted' }, `Automatique toutes les 10 minutes si les données changent · ${st.count} gardée${st.count > 1 ? 's' : ''} (${st.keep} jours maximum)`)),
-      diskBox,
+      st.online ? '' : diskBox,
       mailBox,
-      h('div', { class: 'xs muted' }, 'Dossier sur ce PC : ', h('code', {}, st.dir)),
+      st.online ? '' : h('div', { class: 'xs muted' }, 'Dossier sur ce PC : ', h('code', {}, st.dir)),
       copies,
       h('div', { class: 'backup-actions' },
         h('a', { class: 'btn btn-primary', href: '/api/backup/download', download: '' }, icon('download'), 'Télécharger une sauvegarde'),
@@ -169,7 +169,7 @@ function backupPanel() {
         h('button', { class: 'btn', type: 'button', onclick: () => restoreBackup() }, icon('undo'), 'Restaurer une sauvegarde')),
       st.files.length ? h('details', { class: 'xs' }, h('summary', {}, 'Dernières sauvegardes'),
         h('ul', { class: 'backup-list' }, ...st.files.map((f) => h('li', {}, h('span', {}, f.name), h('span', { class: 'muted' }, size(f.size)))))) : null,
-      h('div', { class: 'xs muted' }, 'Nouveau PC ou PC formaté : lancez Installer-Nouveau-PC.bat depuis le disque de sauvegarde, il reprend la sauvegarde la plus récente.'));
+      st.online ? '' : h('div', { class: 'xs muted' }, 'Nouveau PC ou PC formaté : lancez Installer-Nouveau-PC.bat depuis le disque de sauvegarde, il reprend la sauvegarde la plus récente.'));
   }
   GET('/backup').then(draw).catch((e) => body.replaceChildren(h('div', { class: 'debt xs' }, e.message)));
   return panel;

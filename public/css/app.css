@@ -304,6 +304,11 @@ tr.report-row:hover td { background: var(--steel); }
 .money-pill.avoir { background: var(--credit-soft); color: var(--credit); }
 .money-pill.masked { background: #fff; color: var(--ink-2); }
 .solde-eye svg { width: 18px; height: 18px; }
+/* Un montant masqué est un bouton : même largeur caché ou affiché pour les montants courants, rien ne bouge */
+.secret { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 164px; min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: #fff; font: inherit; font-weight: 800; font-variant-numeric: tabular-nums; cursor: pointer; }
+.secret svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
+.secret:hover { border-color: var(--primary); } .secret:hover svg { color: var(--primary); }
+.secret:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* ---------- Fiche client ---------- */
 .client-head { display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: end; margin-bottom: 18px; }

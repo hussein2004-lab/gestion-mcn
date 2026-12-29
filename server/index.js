@@ -5,8 +5,18 @@ const cookieParser = require('cookie-parser');
 const { db, getSettings, getPrivate, setPrivate, tx, DATA_DIR } = require('./db');
 const A = require('./auth');
 const mail = require('./mail');
+const host = require('./hosting');
 
 const app = express();
+app.disable('x-powered-by');
+if (host.ONLINE) app.set('trust proxy', 1); // l'hébergeur transmet l'adresse du visiteur
+app.use((req, res, next) => {
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' });
+  if (host.ONLINE) res.set('Strict-Transport-Security', 'max-age=31536000');
+  next();
+});
+// Vérification de l'hébergeur : le serveur répond
+app.get('/sante', (req, res) => res.type('text').send('ok'));
 app.use(express.json({ limit: '5mb' }));
 app.use(cookieParser());
 // Le calendrier est revérifié à chaque ouverture : ses mises à jour s'affichent tout de suite
@@ -36,19 +46,28 @@ const wrap = (fn) => (req, res, next) => { try { const r = fn(req, res, next); i
 
 function setSessionCookie(res, userId) {
   const { token, maxAge } = A.createSession(userId);
-  res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', maxAge });
+  res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', secure: host.ONLINE, maxAge });
 }
 
+const MIN_PASSWORD = 10;
+const tooMany = (req, who) => { const min = host.blockedFor(req, who); if (min) throw httpError(429, `Trop d’essais. Réessayez dans ${min} minute${min > 1 ? 's' : ''}.`); };
+
 // ---------- Installation (premier gérant) ----------
-api.get('/setup', (req, res) => {
-  res.json({ needsSetup: db.prepare('SELECT COUNT(*) c FROM users').get().c === 0 });
+// En ligne, un site vide est visible de tous : créer le gérant ou restaurer demande le code d'installation
+const setupCode = wrap((req, res, next) => {
+  tooMany(req, 'installation');
+  if (!host.setupCodeOk(req.get('x-setup-code'))) { host.fail(req, 'installation'); throw httpError(403, 'Code d’installation incorrect'); }
+  next();
 });
-api.post('/setup', wrap((req, res) => {
+api.get('/setup', (req, res) => {
+  res.json({ needsSetup: db.prepare('SELECT COUNT(*) c FROM users').get().c === 0, needsCode: Boolean(host.SETUP_CODE) });
+});
+api.post('/setup', setupCode, wrap((req, res) => {
   if (db.prepare('SELECT COUNT(*) c FROM users').get().c > 0) throw httpError(400, 'Le gérant existe déjà');
   if (fs.existsSync(path.join(DATA_DIR, 'restauration.db'))) throw httpError(409, 'Restauration en cours : Gestion redémarre, rechargez la page dans quelques secondes');
   const name = str(req.body.name, 100), email = str(req.body.email, 200).toLowerCase(), pw = String(req.body.password || '');
   if (!name || !email.includes('@')) throw httpError(400, 'Nom et e-mail valides requis');
-  if (pw.length < 6) throw httpError(400, 'Le mot de passe doit faire au moins 6 caractères');
+  if (pw.length < MIN_PASSWORD) throw httpError(400, `Le mot de passe doit faire au moins ${MIN_PASSWORD} caractères`);
   const r = db.prepare('INSERT INTO users(name,email,password_hash,is_owner,perms) VALUES (?,?,?,1,?)')
     .run(name, email, A.hash(pw), '{}');
   setSessionCookie(res, r.lastInsertRowid);
@@ -72,7 +91,7 @@ const noUsersYet = (req, res, next) => {
 // Restauration prête : on redémarre toujours, même si le navigateur a coupé avant de recevoir la réponse.
 // Sinon elle resterait en attente et remplacerait plus tard des données plus récentes.
 function restartAfter(res) {
-  const stop = () => setTimeout(() => process.exit(0), 300);
+  const stop = () => setTimeout(() => process.exit(host.ONLINE ? 1 : 0), 300);
   res.once('finish', stop);
   setTimeout(() => process.exit(0), 3000);
 }
@@ -112,16 +131,23 @@ function accountFromBody(b, keepPass) {
   const smtpHost = str(b.smtpHost, 120), smtpPort = Number(b.smtpPort) || '', imapHost = str(b.imapHost, 120);
   return { ...mail.account({ user, pass, smtpHost, smtpPort, imapHost }), smtpHost, smtpPort, imapHostSet: imapHost };
 }
-api.post('/setup/restore-file', noUsersYet, rawFile, restoreUploaded);
-api.post('/setup/restore-mail', noUsersYet, wrap(async (req, res) => restoreFromMail(accountFromBody(req.body || {}), res, true)));
+api.post('/setup/restore-file', noUsersYet, setupCode, rawFile, restoreUploaded);
+api.post('/setup/restore-mail', noUsersYet, setupCode, wrap(async (req, res) => restoreFromMail(accountFromBody(req.body || {}), res, true)));
 
 // ---------- Connexion ----------
+const NO_USER = A.hash('aucun compte');
 api.post('/login', wrap((req, res) => {
   const email = str(req.body.email, 200).toLowerCase();
   const u = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  if (!u || !A.verify(String(req.body.password || ''), u.password_hash)) throw httpError(401, 'E-mail ou mot de passe incorrect');
+  tooMany(req, email);
+  const pw = String(req.body.password || '');
+  // Même durée de réponse si l'e-mail n'existe pas : on ne peut pas deviner les comptes
+  if (!A.verify(pw, u ? u.password_hash : NO_USER) || !u) { host.fail(req, email); throw httpError(401, 'E-mail ou mot de passe incorrect'); }
+  host.success(req, email);
   if (!u.active) throw httpError(403, 'Ce compte est désactivé. Contactez le gérant.');
   db.prepare("UPDATE users SET last_login = datetime('now','localtime') WHERE id = ?").run(u.id);
+  // En ligne, un ancien mot de passe trop court doit être changé dès la connexion
+  if (host.ONLINE && pw.length < MIN_PASSWORD) { db.prepare('UPDATE users SET must_change_password=1 WHERE id=?').run(u.id); u.must_change_password = 1; }
   setSessionCookie(res, u.id);
   res.json({ user: A.publicUser(u) });
 }));
@@ -134,12 +160,16 @@ api.post('/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-api.get('/me', (req, res) => res.json({ user: A.publicUser(req.user), settings: getSettings(), today: today() }));
+api.get('/me', (req, res) => res.json({ user: A.publicUser(req.user), settings: getSettings(), today: today(), online: host.ONLINE }));
 
 api.post('/me/password', wrap((req, res) => {
   const { current, next: nw } = req.body;
-  if (!req.user.must_change_password && !A.verify(String(current || ''), req.user.password_hash)) throw httpError(400, 'Mot de passe actuel incorrect');
-  if (String(nw || '').length < 6) throw httpError(400, 'Le nouveau mot de passe doit faire au moins 6 caractères');
+  const who = `mdp:${req.user.id}`;
+  if (!req.user.must_change_password) {
+    tooMany(req, who);
+    if (!A.verify(String(current || ''), req.user.password_hash)) { host.fail(req, who); throw httpError(400, 'Mot de passe actuel incorrect'); }
+  }
+  if (String(nw || '').length < MIN_PASSWORD) throw httpError(400, `Le nouveau mot de passe doit faire au moins ${MIN_PASSWORD} caractères`);
   db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(A.hash(String(nw)), req.user.id);
   res.json({ ok: true });
 }));
@@ -1040,7 +1070,8 @@ app.use((err, req, res, next) => {
 
 const PORT = Number(process.env.PORT || 3000);
 app.listen(PORT, () => {
-  console.log(`Gestion quincaillerie : http://localhost:${PORT}`);
+  console.log(`Gestion quincaillerie : ${host.PUBLIC_URL || `http://localhost:${PORT}`}`);
+  if (host.SETUP_CODE && !process.env.CODE_INSTALLATION && !hasUsers()) console.log(`Code d’installation : ${host.SETUP_CODE}`);
   // Mettre-a-jour.bat lit ce fichier pour redémarrer CE serveur (et pas une autre copie de Gestion)
   try { fs.writeFileSync(path.join(DATA_DIR, 'server.pid'), String(process.pid)); } catch {}
 });

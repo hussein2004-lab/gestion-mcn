@@ -1,0 +1,47 @@
+// Application en ligne (Fly.io, Railway…) ou sur le PC de la boutique.
+// En ligne : cookie réservé au HTTPS, code d'installation obligatoire, données et sauvegardes sur le disque permanent.
+const crypto = require('crypto');
+const env = process.env;
+
+const ONLINE = Boolean(env.EN_LIGNE === '1' || env.FLY_APP_NAME || env.RAILWAY_ENVIRONMENT || env.RAILWAY_ENVIRONMENT_NAME);
+const DATA_DIR = env.DATA_DIR || env.RAILWAY_VOLUME_MOUNT_PATH || '';
+if (ONLINE && !DATA_DIR) {
+  // Sans disque permanent, les données disparaîtraient à chaque mise à jour : on refuse de démarrer
+  console.error('ARRÊT : aucun disque permanent. Ajoutez un volume et indiquez son dossier dans DATA_DIR (ex. /data).');
+  process.exit(1);
+}
+const PUBLIC_URL = env.APP_URL || (env.FLY_APP_NAME ? `https://${env.FLY_APP_NAME}.fly.dev` : env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : '');
+
+// Code demandé à la première ouverture d'un site vide : CODE_INSTALLATION, sinon un code tiré au sort, écrit dans le journal
+const SETUP_CODE = ONLINE ? (env.CODE_INSTALLATION || crypto.randomBytes(5).toString('hex')) : '';
+const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
+const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+const setupCodeOk = (given) => !SETUP_CODE || crypto.timingSafeEqual(sha(decode(String(given || '')).trim()), sha(SETUP_CODE));
+
+// Adresse du visiteur. Fly la donne dans son propre en-tête, qu'un visiteur ne peut pas falsifier.
+const clientIp = (req) => (env.FLY_APP_NAME && req.get('fly-client-ip')) || req.ip || '';
+
+// Essais ratés : 5 pour un même compte, 30 pour une même adresse, puis 15 minutes d'attente
+const WAIT = 15 * 60 * 1000;
+const fails = new Map();
+const LIMITS = (req, who) => [[`${clientIp(req)}|${who}`, 5], [`${clientIp(req)}|*`, 30]];
+function blockedFor(req, who) {
+  const now = Date.now();
+  let until = 0;
+  for (const [k, max] of LIMITS(req, who)) {
+    const f = fails.get(k);
+    if (f && f.until > now && f.n >= max) until = Math.max(until, f.until);
+  }
+  return until ? Math.ceil((until - now) / 60000) : 0;
+}
+function fail(req, who) {
+  const now = Date.now();
+  if (fails.size > 5000) for (const [k, f] of fails) if (f.until <= now) fails.delete(k);
+  for (const [k] of LIMITS(req, who)) {
+    const f = fails.get(k);
+    fails.set(k, { n: f && f.until > now ? f.n + 1 : 1, until: now + WAIT });
+  }
+}
+const success = (req, who) => fails.delete(LIMITS(req, who)[0][0]);
+
+module.exports = { ONLINE, DATA_DIR, PUBLIC_URL, SETUP_CODE, setupCodeOk, blockedFor, fail, success };

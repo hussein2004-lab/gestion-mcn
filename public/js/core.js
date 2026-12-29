@@ -148,7 +148,7 @@ export function dateInput(value, attrs = {}) {
 // ---------- API ----------
 export async function api(method, url, body) {
   const res = await fetch('/api' + url, {
-    method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
+    method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(state.setupCode ? { 'X-Setup-Code': encodeURIComponent(state.setupCode) } : {}) }, body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
   });
   let data = {};

@@ -1,5 +1,5 @@
 // Sauvegardes par e-mail : réglage de la boîte du gérant, et récupération des données depuis la boîte ou un fichier
-import { h, icon, GET, POST, PUT, DEL, attempt, modal, toast } from './core.js';
+import { state, h, icon, GET, POST, PUT, DEL, attempt, modal, toast } from './core.js';
 import { waitRestart, announce } from './disk.js';
 
 // Services connus : lien pour créer le « mot de passe d'application » (le mot de passe normal est refusé par ces services)
@@ -91,7 +91,7 @@ export function setupMailbox(mail) {
 // Envoi d'un fichier .db / .db.gz pour le restaurer (url : /setup/restore-file ou /backup/restore-file)
 async function uploadRestore(url, file) {
   const res = await fetch('/api' + url, { method: 'POST', credentials: 'same-origin', body: file,
-    headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) } });
+    headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name), ...(state.setupCode ? { 'X-Setup-Code': encodeURIComponent(state.setupCode) } : {}) } });
   let data = {};
   try { data = await res.json(); } catch {}
   if (!res.ok) throw new Error(data.error || `Erreur ${res.status}`);
