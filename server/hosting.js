@@ -19,12 +19,24 @@ const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; 
 const setupCodeOk = (given) => !SETUP_CODE || crypto.timingSafeEqual(sha(decode(String(given || '')).trim()), sha(SETUP_CODE));
 
 // Adresse du visiteur. Fly la donne dans son propre en-tête, qu'un visiteur ne peut pas falsifier.
-const clientIp = (req) => (env.FLY_APP_NAME && req.get('fly-client-ip')) || req.ip || '';
+// En IPv6, une seule connexion dispose de milliards d'adresses : on ne garde que le réseau (/64).
+const net = require('net');
+function clientIp(req) {
+  const ip = String((env.FLY_APP_NAME && req.get('fly-client-ip')) || req.ip || '').trim().split('%')[0].toLowerCase();
+  const v4 = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4) return v4[1];
+  if (!net.isIPv6(ip)) return ip;
+  const [head, tail] = ip.split('::');
+  const a = head ? head.split(':') : [], b = tail ? tail.split(':') : [];
+  const full = ip.includes('::') ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b] : a;
+  return full.slice(0, 4).map((x) => parseInt(x, 16).toString(16)).join(':');
+}
 
-// Essais ratés : 5 pour un même compte, 30 pour une même adresse, puis 15 minutes d'attente
+// Essais ratés : 5 pour un même compte depuis une adresse, 30 pour une même adresse, 100 pour un même compte
+// toutes adresses confondues (attaque depuis plusieurs endroits), puis 15 minutes d'attente
 const WAIT = 15 * 60 * 1000;
 const fails = new Map();
-const LIMITS = (req, who) => [[`${clientIp(req)}|${who}`, 5], [`${clientIp(req)}|*`, 30]];
+const LIMITS = (req, who) => [[`${clientIp(req)}|${who}`, 5], [`${clientIp(req)}|*`, 30], [`*|${who}`, 100]];
 function blockedFor(req, who) {
   const now = Date.now();
   let until = 0;

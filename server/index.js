@@ -147,7 +147,10 @@ api.post('/login', wrap((req, res) => {
   if (!u.active) throw httpError(403, 'Ce compte est désactivé. Contactez le gérant.');
   db.prepare("UPDATE users SET last_login = datetime('now','localtime') WHERE id = ?").run(u.id);
   // En ligne, un ancien mot de passe trop court doit être changé dès la connexion
-  if (host.ONLINE && pw.length < MIN_PASSWORD) { db.prepare('UPDATE users SET must_change_password=1 WHERE id=?').run(u.id); u.must_change_password = 1; }
+  if (host.ONLINE && pw.length < MIN_PASSWORD) {
+    db.prepare('UPDATE users SET must_change_password=1 WHERE id=?').run(u.id); u.must_change_password = 1;
+    db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); // seule cette connexion pourra choisir le nouveau
+  }
   setSessionCookie(res, u.id);
   res.json({ user: A.publicUser(u) });
 }));
@@ -171,6 +174,8 @@ api.post('/me/password', wrap((req, res) => {
   }
   if (String(nw || '').length < MIN_PASSWORD) throw httpError(400, `Le nouveau mot de passe doit faire au moins ${MIN_PASSWORD} caractères`);
   db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(A.hash(String(nw)), req.user.id);
+  // Les autres appareils connectés à ce compte doivent se reconnecter avec le nouveau mot de passe
+  db.prepare('DELETE FROM sessions WHERE user_id=? AND token<>?').run(req.user.id, req.cookies.sid);
   res.json({ ok: true });
 }));
 
