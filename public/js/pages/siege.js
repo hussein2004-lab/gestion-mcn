@@ -1,6 +1,6 @@
 import { mount,
   h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
-  segmented, amountInput, dateInput, parseAmount, toast, localToday, state,
+  popMenu, segmented, amountInput, dateInput, parseAmount, toast, localToday, state,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
 import { filterBar, reportButtons, actionBoxes, isActive, hasPeriod, periodLabel, seedFilter, norm } from '../filters.js';
@@ -514,7 +514,22 @@ function siegeFields(opts, init = {}) {
   const ptypeField = h('div', { class: 'field' }, h('span', {}, 'Type de paiement'), ptype);
   const bankField = h('label', { class: 'field' }, h('span', {}, 'Banque'), bank);
   const startNature = init.nature || last.nature || 'versement';
-  const nature = segmented(NATURES.map(([k, l]) => [k, l]), isSub(startNature) ? 'versement' : startNature, () => { syncMargeDate(); syncDesig(true); syncBank(); });
+  // Une seule case « Facture » : un clic ouvre la liste pour choisir facture normale ou facture ciment
+  let factType = startNature === 'ciment' ? 'ciment' : 'facture';
+  const syncNature = () => { syncMargeDate(); syncDesig(true); syncBank(); };
+  const nature = segmented(NATURES.filter(([k]) => k !== 'ciment').map(([k, l]) => [k, l]),
+    isSub(startNature) ? 'versement' : startNature === 'ciment' ? 'facture' : startNature, (v) => { syncNature(); syncFact(); if (v === 'facture') openFact(); });
+  const picked = nature.get;
+  nature.get = () => (picked() === 'facture' ? factType : picked());
+  const factBtn = nature.querySelector('[data-v="facture"]');
+  factBtn.setAttribute('aria-haspopup', 'menu');
+  function syncFact() {
+    const label = picked() !== 'facture' ? 'Facture' : factType === 'ciment' ? 'Facture ciment' : 'Facture normale';
+    factBtn.replaceChildren(label, h('span', { class: 'fact-arrow', 'aria-hidden': 'true' }, icon('down')));
+  }
+  const openFact = () => popMenu(factBtn, [['facture', 'Facture normale'], ['ciment', 'Facture ciment']].map(([k, label]) => ({
+    label, onClick: () => { factType = k; syncNature(); syncFact(); number.focus(); } })));
+  syncFact();
   const designation = h('input', { class: 'input', placeholder: 'Nom du client ou de la personne, n° de chèque…', 'aria-label': 'Désignation', autocomplete: 'off' });
   // Versement : en tapant, les clients et les personnes déjà saisies sont proposés. Un nom nouveau est accepté
   // et apparaît dans la liste dès qu'il a été enregistré une fois.

@@ -425,7 +425,7 @@ api.get('/transactions', A.can('clients', 'read'), (req, res) => {
   if (isDate(req.query.to)) { where.push('t.date <= ?'); args.push(req.query.to); }
   if (req.query.type === 'impaye') where.push("t.kind IN ('impaye','frais_impaye')");
   else if (req.query.type === 'autre') where.push("t.type = 'autre' AND COALESCE(t.kind,'') NOT IN ('impaye','frais_impaye')");
-  else if (['facture', 'retour', 'versement'].includes(req.query.type)) { where.push('t.type = ?'); args.push(req.query.type); }
+  else if (['facture', 'retour', 'versement', 'retrait'].includes(req.query.type)) { where.push('t.type = ?'); args.push(req.query.type); }
   if (Number(req.query.city_id)) { where.push('c.city_id = ?'); args.push(Number(req.query.city_id)); }
   if (req.query.kind === 'std') where.push('t.kind IS NULL');
   else if (req.query.kind === 'special') where.push('t.kind IS NOT NULL');
@@ -480,24 +480,33 @@ api.delete('/clients/:id', A.can('clients', 'write'), wrap((req, res) => {
 
 // ---------- Opérations clients ----------
 function txFromBody(b, s) {
-  const type = ['facture', 'retour', 'versement', 'autre'].includes(b.type) ? b.type : null;
+  const type = ['facture', 'retour', 'versement', 'retrait', 'autre'].includes(b.type) ? b.type : null;
   if (!type) throw httpError(400, "Type d'opération invalide");
   let designation = str(b.designation, 120);
   if (!designation) {
     if (type === 'versement') designation = s.label_versement;
+    else if (type === 'retrait') designation = 'Retrait espèce';
     else if (type === 'facture' && b.number) designation = s.prefix_facture + str(b.number, 30);
     else if (type === 'retour' && b.number) designation = s.prefix_retour + str(b.number, 30);
     else throw httpError(400, 'Désignation requise');
   }
-  const sign = type === 'facture' ? 1 : type === 'autre' ? (Number(b.sign) === -1 ? -1 : 1) : -1;
+  const sign = type === 'facture' || type === 'retrait' ? 1 : type === 'autre' ? (Number(b.sign) === -1 ? -1 : 1) : -1;
   // Nomenclature spéciale : doit exister et correspondre au type
   const k = b.kind ? parseJSON(s.special_kinds, []).find((x) => x.id === b.kind && x.type === type) : null;
   return { type, designation, sign, amount: toAmount(b.amount), date: dateOr(b.date), kind: k ? k.id : null };
 }
 
+// Retrait espèce : le client reprend son avoir, jamais plus (exceptId : le retrait en cours de correction)
+function checkAvoir(clientId, amount, exceptId = 0) {
+  const bal = db.prepare('SELECT COALESCE(SUM(amount*sign),0) b FROM transactions WHERE client_id=? AND id<>?').get(clientId, exceptId).b;
+  if (bal >= 0) throw httpError(400, 'Retrait impossible : ce client n’a pas d’avoir');
+  if (amount > -bal) throw httpError(400, `Retrait impossible : l’avoir de ce client est de ${(-bal).toLocaleString('fr-FR')} F CFA`);
+}
+
 api.post('/clients/:id/transactions', A.can('clients', 'write'), wrap((req, res) => {
   if (!db.prepare('SELECT 1 FROM clients WHERE id=?').get(req.params.id)) throw httpError(404, 'Client introuvable');
   const t = txFromBody(req.body, getSettings());
+  if (t.type === 'retrait') checkAvoir(req.params.id, t.amount);
   const r = db.prepare('INSERT INTO transactions(client_id,date,type,designation,amount,sign,kind,created_by) VALUES (?,?,?,?,?,?,?,?)')
     .run(req.params.id, t.date, t.type, t.designation, t.amount, t.sign, t.kind, req.user.id);
   res.json({ id: Number(r.lastInsertRowid) });
@@ -516,6 +525,7 @@ api.patch('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
   }
   if (req.body.type !== undefined) {
     const t = txFromBody({ ...old, ...req.body, sign: req.body.sign ?? old.sign }, getSettings());
+    if (t.type === 'retrait' && (old.type !== 'retrait' || t.amount > old.amount)) checkAvoir(old.client_id, t.amount, old.id);
     db.prepare('UPDATE transactions SET date=?, type=?, designation=?, amount=?, sign=?, kind=? WHERE id=?')
       .run(t.date, t.type, t.designation, t.amount, t.sign, t.kind, old.id);
   }
@@ -762,7 +772,7 @@ api.post('/siege/highlight', A.can('siege', 'write'), wrap((req, res) => {
 // ---------- Cahier de jour ----------
 
 function dailyNets(upTo) {
-  // Net de chaque journée : factures + versements clients - dépenses - salaires - versements banque
+  // Net de chaque journée : factures + versements clients - dépenses - salaires et retraits d'avoir - versements banque
   const q = (sql) => db.prepare(sql).all(upTo);
   const map = {};
   const add = (rows, sign) => rows.forEach((r) => { map[r.date] = (map[r.date] || 0) + sign * r.total; });
@@ -770,6 +780,7 @@ function dailyNets(upTo) {
   add(q("SELECT date, SUM(amount) total FROM transactions WHERE type='versement' AND date <= ? GROUP BY date"), 1);
   add(q('SELECT date, SUM(amount) total FROM expenses WHERE date <= ? GROUP BY date'), -1);
   add(q('SELECT date, SUM(amount) total FROM salary_withdrawals WHERE date <= ? GROUP BY date'), -1);
+  add(q("SELECT date, SUM(amount) total FROM transactions WHERE type='retrait' AND date <= ? GROUP BY date"), -1);
   add(q(`SELECT COALESCE(cahier_date, date) AS date, SUM(amount) total FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) <= ? GROUP BY 1`), -1);
   return map;
 }
@@ -780,14 +791,17 @@ function cahier(date) {
   let previous = Number(s.fond_initial) || 0;
   for (const [d, v] of Object.entries(nets)) if (d < date) previous += v;
   const prevDay = db.prepare(`SELECT MAX(date) d FROM (
-      SELECT date FROM daybook WHERE date < ?1 UNION SELECT date FROM transactions WHERE type='versement' AND date < ?1
+      SELECT date FROM daybook WHERE date < ?1 UNION SELECT date FROM transactions WHERE type IN ('versement','retrait') AND date < ?1
       UNION SELECT date FROM expenses WHERE date < ?1 UNION SELECT date FROM salary_withdrawals WHERE date < ?1
       UNION SELECT COALESCE(cahier_date, date) FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) < ?1)`).get(date).d;
 
   const book = db.prepare('SELECT * FROM daybook WHERE date=?').get(date) || { date, total_factures: 0, note: '' };
-  const versements = db.prepare(`SELECT t.id, t.amount, t.designation, t.created_at, c.id AS client_id, c.name AS client, c.is_small, ci.name AS city
+  const clientLines = (type) => db.prepare(`SELECT t.id, t.amount, t.designation, t.created_at, c.id AS client_id, c.name AS client, c.is_small, ci.name AS city
       FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id
-      WHERE t.type='versement' AND t.date=? ORDER BY t.id`).all(date);
+      WHERE t.type=? AND t.date=? ORDER BY t.id`).all(type, date);
+  const versements = clientLines('versement');
+  // Retraits d'avoir des clients : dans la rubrique « Retraits de salaires », comme les avances
+  const retraits = clientLines('retrait');
   const expenses = db.prepare('SELECT * FROM expenses WHERE date=? ORDER BY id').all(date);
   const salaries = db.prepare('SELECT * FROM salary_withdrawals WHERE date=? ORDER BY id').all(date);
   const bank = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date)=? ORDER BY id`).all(date);
@@ -796,10 +810,10 @@ function cahier(date) {
   const sum = (a) => a.reduce((x, r) => x + r.amount, 0);
   const totals = {
     factures: book.total_factures, versements: sum(versements), depenses: sum(expenses),
-    salaires: sum(salaries), banque: sum(bank), precedent: previous,
+    salaires: sum(salaries) + sum(retraits), banque: sum(bank), precedent: previous,
   };
   totals.fond = totals.factures + totals.versements - totals.depenses - totals.salaires - totals.banque + totals.precedent;
-  return { date, previous_date: prevDay, book, versements, expenses, salaries, bank, bank_moved: bankMoved, totals };
+  return { date, previous_date: prevDay, book, versements, expenses, salaries, retraits, bank, bank_moved: bankMoved, totals };
 }
 
 api.get('/cahier/:date', A.can('cahier', 'read'), wrap((req, res) => {
@@ -828,7 +842,8 @@ api.get('/cahier-mois/:ym', A.can('cahier', 'read'), wrap((req, res) => {
     factures: sum('SELECT SUM(total_factures) t FROM daybook WHERE date BETWEEN ? AND ?'),
     versements: sum("SELECT SUM(amount) t FROM transactions WHERE type='versement' AND date BETWEEN ? AND ?"),
     depenses: sum('SELECT SUM(amount) t FROM expenses WHERE date BETWEEN ? AND ?'),
-    salaires: sum('SELECT SUM(amount) t FROM salary_withdrawals WHERE date BETWEEN ? AND ?'),
+    salaires: sum('SELECT SUM(amount) t FROM salary_withdrawals WHERE date BETWEEN ? AND ?')
+      + sum("SELECT SUM(amount) t FROM transactions WHERE type='retrait' AND date BETWEEN ? AND ?"),
     banque: sum("SELECT SUM(amount) t FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) BETWEEN ? AND ?"),
   };
   const categories = Object.fromEntries(EXP_CATS.map((c) => [c, 0]));
@@ -857,7 +872,7 @@ const NOTE_KINDS = {
   depense: ['cahier'], salaire: ['cahier'], factures: ['cahier'], user: ['users'],
 };
 const CAHIER_ROWS = {
-  tx: "SELECT CAST(id AS TEXT) FROM transactions WHERE type='versement'",
+  tx: "SELECT CAST(id AS TEXT) FROM transactions WHERE type IN ('versement','retrait')",
   siege: "SELECT 'e' || id FROM siege_entries WHERE nature='versement' AND unpaid=0",
 };
 // 'all' : toutes les notes de cette sorte ; 'cahier' : seulement les lignes du cahier ; null : refusé
@@ -913,6 +928,9 @@ api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'depense', category: r.category, designation: r.designation, amount: r.amount }));
   db.prepare('SELECT id, date, designation, amount, red FROM salary_withdrawals WHERE date BETWEEN ? AND ?').all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', designation: r.designation, amount: r.amount, red: Boolean(r.red) }));
+  db.prepare(`SELECT t.id, t.date, t.amount, t.designation, c.id AS client_id, c.name AS client FROM transactions t
+              JOIN clients c ON c.id=t.client_id WHERE t.type='retrait' AND t.date BETWEEN ? AND ?`).all(from, to)
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', avoir: true, designation: `${r.client} · ${r.designation}`, client_id: r.client_id, amount: r.amount }));
   db.prepare(`SELECT id, COALESCE(cahier_date, date) AS date, payment_type, bank, designation, amount FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) BETWEEN ? AND ?`).all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'banque', designation: [r.payment_type, r.bank, r.designation].filter(Boolean).join(' · '), amount: r.amount }));
   lines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));

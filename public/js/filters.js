@@ -15,7 +15,7 @@ export const filterHead = (title = 'Rechercher et filtrer') => h('div', { class:
 const memory = {};
 const EMPTY = { q: '', from: '', to: '', type: '', status: '', city: '' };
 
-const TYPES = [['', 'Tous les types'], ['facture', 'Factures'], ['retour', 'Retours'], ['versement', 'Versements'], ['impaye', 'Versements impayés et frais'], ['autre', 'Autre']];
+const TYPES = [['', 'Tous les types'], ['facture', 'Factures'], ['retour', 'Retours'], ['versement', 'Versements'], ['retrait', 'Retraits espèces'], ['impaye', 'Versements impayés et frais'], ['autre', 'Autre']];
 const STATUSES = [['', 'Tous les soldes'], ['dette', 'Qui doivent (dette)'], ['avoir', 'En avoir'], ['solde', 'Soldés']];
 
 // Périodes rapides

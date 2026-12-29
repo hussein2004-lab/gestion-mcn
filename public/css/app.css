@@ -226,6 +226,7 @@ tr:hover .row-actions, tr:focus-within .row-actions { opacity: 1; }
 .tag.facture { background: #E6EEFB; color: #2759A6; }
 .tag.retour { background: #F3E9F7; color: #6B2A86; }
 .tag.versement { background: var(--credit-soft); color: var(--credit); }
+.tag.retrait { background: #FFE9DC; color: #96400F; }
 .tag.ciment { background: #ECEAE4; color: #5B5446; }
 .tag.avoir { background: #FFF1D6; color: #8A5A00; }
 .tag.conso { background: #E3F0F7; color: #1F5F80; }
@@ -288,6 +289,7 @@ tr.report-row:hover td { background: var(--steel); }
   font-size: var(--fs-xs); font-weight: 700; font-variant-numeric: tabular-nums; background: var(--steel-2); cursor: default;
 }
 .chip.facture { background: #E6EEFB; color: #2759A6; }
+.chip.retrait { background: #FFE9DC; color: #96400F; }
 .chip.versement, .chip.retour, .chip.minus { background: var(--credit-soft); color: var(--credit); }
 .chip-add { border: 1px dashed var(--line-strong); background: transparent; color: var(--muted); cursor: pointer; height: 22px; width: 26px; border-radius: 999px; display: inline-grid; place-items: center; padding: 0; }
 .chip-add svg { width: 13px; height: 13px; }
@@ -1068,18 +1070,6 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .zone-ico { flex: none; width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center; color: #fff; }
 .zone-ico svg { width: 19px; height: 19px; }
 
-/* Zone de saisie : fond bleu canard franc, liseré épais à gauche, formulaire blanc à l'intérieur */
-.entry-wrap {
-  position: relative; padding: 16px 18px 18px 24px; margin-bottom: 40px;
-  background: linear-gradient(180deg, #D7EFF2, #E8F6F8);
-  border: 2px solid #4FA9B6; border-radius: var(--r-lg);
-  box-shadow: 0 12px 26px -18px rgba(14, 138, 154, .7);
-}
-.entry-wrap::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 8px; border-radius: var(--r-lg) 0 0 var(--r-lg); background: var(--primary); }
-.entry-wrap .zone-ico { background: var(--primary); box-shadow: 0 6px 14px -6px rgba(14, 138, 154, .8); }
-.entry-wrap .zone-head h2 { color: #0B6572; }
-.entry-wrap .entry { margin-bottom: 0; border-color: #A9D8DF; box-shadow: none; }
-
 /* Zone de filtres : ambre / sable, couleur bien différente de la saisie */
 .filter-zone { position: relative; background: linear-gradient(180deg, #FFF3DC, #FFF8EA) !important; padding: 14px 16px 14px 24px; border-bottom: 2px solid #DDAE55 !important; }
 .filter-zone::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 8px; background: #E09A1A; }
@@ -1211,7 +1201,8 @@ table.grid tr[data-v] > td.xsel { box-shadow: inset 0 0 0 2px var(--focus); back
 .box-close:hover { background: rgba(255, 255, 255, .8); }
 .box-close svg { width: 20px; height: 20px; }
 .siege-table { overflow: hidden; }
-.siege-table .filter-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0; padding: 10px 14px; border-bottom: 1px solid #DDAE55; background: #FFF6E3; }
+.fact-arrow svg { width: 15px; height: 15px; margin-left: 5px; vertical-align: -3px; }
+.client-history .filter-summary:not([hidden]), .siege-table .filter-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0; padding: 10px 14px; border-bottom: 1px solid #DDAE55; background: #FFF6E3; }
 .tab-page { max-width: 820px; overflow: hidden; }
 .tab-page .seg { justify-self: start; align-self: flex-start; }
 .tab-body { padding: 20px; display: grid; gap: 18px; }
@@ -1249,7 +1240,7 @@ table.grid tr[data-v] > td.xsel { box-shadow: inset 0 0 0 2px var(--focus); back
 .op-form { display: grid; gap: 20px; padding: 20px; }
 .op-form .field > span { font-size: var(--fs-sm); }
 .op-form :is(.siege-nature, .op-types) { gap: 8px; }
-.op-form :is(.siege-nature, .op-types) > .seg { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; border: 0; background: none; overflow: visible; border-radius: 0; }
+.op-form :is(.siege-nature, .op-types) > .seg { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; border: 0; background: none; overflow: visible; border-radius: 0; }
 .op-form :is(.siege-nature, .op-types) > .seg button { height: 48px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 10px; background: #F8FAFC; font-size: var(--fs-md); }
 .op-form :is(.siege-nature, .op-types) > .seg button:hover { border-color: var(--primary); background: #E6F2F5; }
 .op-form :is(.siege-nature, .op-types) > .seg button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 700; }
@@ -1266,7 +1257,6 @@ table.grid tr[data-v] > td.xsel { box-shadow: inset 0 0 0 2px var(--focus); back
 .op-row .input, .op-row .date-step-btn, .op-row .prefix-input { min-height: 46px; font-size: 1rem; }
 .op-row .op-amount .input { font-size: 1.1875rem; font-weight: 700; }
 .op-row .seg button { min-height: 44px; }
-.op-form .op-types > .seg { grid-template-columns: repeat(4, 1fr); }
 .op-top { align-items: flex-start; }
 .op-row > .op-client { flex: 1 1 260px; }
 .op-row > .op-desig { flex: 1 1 360px; }

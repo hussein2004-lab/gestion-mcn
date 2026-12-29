@@ -74,12 +74,12 @@ CREATE TABLE IF NOT EXISTS clients (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
--- Opérations clients : facture (+), retour (-), versement (-), autre (+ ou -)
+-- Opérations clients : facture (+), retour (-), versement (-), retrait d'avoir en espèces (+), autre (+ ou -)
 CREATE TABLE IF NOT EXISTS transactions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
   date TEXT NOT NULL,
-  type TEXT NOT NULL CHECK (type IN ('facture','retour','versement','autre')),
+  type TEXT NOT NULL CHECK (type IN ('facture','retour','versement','retrait','autre')),
   designation TEXT NOT NULL,
   amount INTEGER NOT NULL CHECK (amount >= 0),
   sign INTEGER NOT NULL CHECK (sign IN (1,-1)),
@@ -187,7 +187,7 @@ const insSetting = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES 
 for (const [k, v] of Object.entries(defaults)) insSetting.run(k, v);
 
 const insPT = db.prepare('INSERT OR IGNORE INTO payment_types(name,builtin) VALUES (?,1)');
-['Espèce', 'Chèque', 'Virement'].forEach((n) => insPT.run(n));
+['Espèce', 'Chèque', 'Virement', 'Orange', 'Wave'].forEach((n) => insPT.run(n));
 if (db.prepare('SELECT COUNT(*) c FROM banks').get().c === 0) {
   const insBank = db.prepare('INSERT OR IGNORE INTO banks(name) VALUES (?)');
   ['BACI', 'SGCI', 'SIB', 'NSIA', 'Ecobank', 'BOA', 'BICICI', 'UBA'].forEach((n) => insBank.run(n));
@@ -209,6 +209,32 @@ if (!db.prepare('PRAGMA table_info(cities)').all().some((c) => c.name === 'direc
 // Nomenclature spéciale d'une opération (identifiant pris dans le paramètre special_kinds)
 const txCols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name);
 if (!txCols.includes('kind')) db.exec('ALTER TABLE transactions ADD COLUMN kind TEXT');
+// Type « retrait » (retrait d'avoir en espèces) : SQLite ne sait pas modifier une contrainte CHECK, on reconstruit la table en gardant toutes les lignes.
+{
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='transactions'").get().sql;
+  if (!sql.includes("'retrait'")) {
+    const cols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name).join(',');
+    const before = db.prepare('SELECT COUNT(*) n FROM transactions').get().n;
+    // Le compteur d'identifiants est gardé : une nouvelle ligne ne reprend jamais la note d'une ligne supprimée
+    const seq = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='transactions'").get()?.seq;
+    const newSql = sql.replace(/CHECK \(type IN \([^)]*\)\)/, "CHECK (type IN ('facture','retour','versement','retrait','autre'))");
+    if (!newSql.includes("'retrait'")) throw new Error('Migration des opérations clients : table inattendue');
+    db.exec('BEGIN');
+    try {
+      db.exec('ALTER TABLE transactions RENAME TO transactions_old');
+      db.exec(newSql);
+      db.exec(`INSERT INTO transactions(${cols}) SELECT ${cols} FROM transactions_old`);
+      if (db.prepare('SELECT COUNT(*) n FROM transactions').get().n !== before) throw new Error('Migration des opérations clients : nombre de lignes différent');
+      db.exec('DROP TABLE transactions_old');
+      if (seq) {
+        db.exec("DELETE FROM sqlite_sequence WHERE name='transactions'");
+        db.prepare("INSERT INTO sqlite_sequence(name,seq) VALUES ('transactions',?)").run(seq);
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS idx_tx_client ON transactions(client_id); CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions(date);');
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
+}
 // Versement à la banque reporté dans le cahier à un autre jour (la date du compte siège ne change pas)
 const siegeCols = db.prepare('PRAGMA table_info(siege_entries)').all().map((c) => c.name);
 if (!siegeCols.includes('cahier_date')) db.exec('ALTER TABLE siege_entries ADD COLUMN cahier_date TEXT');

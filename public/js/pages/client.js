@@ -4,7 +4,7 @@ import { mount,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
-import { filterBar, entryHead, filterHead, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel, seedFilter } from '../filters.js';
+import { filterBar, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel, seedFilter } from '../filters.js';
 
 const COLS = { date: 'Date', designation: 'Désignation', amount: 'Montant' };
 
@@ -56,24 +56,30 @@ export async function renderClient(main, id) {
   const summary = h('div', { class: 'filter-summary' });
 
   const fb = filterBar(`client-${id}`, ['q', 'type', 'period'], () => draw(),
-    { placeholder: 'N° de facture, désignation ou montant…', selects: kindSelect(), onReport: (st) => printStatement(client, transactions, filterList(st), st) });
+    { placeholder: 'N° de facture, désignation ou montant…', selects: kindSelect() });
+  // Comme sur la page Clients : « Nouvelle opération » et « Filtrer » ouvrent chacun leur case
+  const boxes = actionBoxes(`client-${id}`, { title: 'Rechercher dans l’historique', filters: transactions.length ? fb.el : null, form: write ? entryBar(id, reload) : null });
+  const clearBtn = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => { for (const k of Object.keys(fb.state)) fb.state[k] = ''; reload(); } }, 'Effacer les filtres');
   const filterList = (st) => transactions.filter((t) => inPeriod(t.date, st) && matchType(t, st) && matchKind(t, st) && matchTx(t, st));
 
   function draw() {
     const st = fb.state;
+    boxes.mark(isActive(st));
+    clearBtn.hidden = !isActive(st);
     const list = filterList(st);
     const autre = sumType(list, 'autre');
     totals.replaceChildren(...(list.length ? [
       tot('facture', 'Factures', sumType(list, 'facture'), '+'),
       tot('retour', 'Retours', sumType(list, 'retour'), '−'),
       tot('versement', 'Versements', sumType(list, 'versement'), '−'),
+      sumType(list, 'retrait') ? tot('retrait', 'Retraits espèces', sumType(list, 'retrait'), '+') : null,
       sumType(list, 'impaye') ? tot('impaye', 'Impayés et frais', sumType(list, 'impaye'), '+') : null,
       autre ? tot('autre', 'Autre', autre, autre < 0 ? '−' : '+') : null] : []).filter(Boolean));
     tbody.replaceChildren(...(list.length
       ? list.slice().reverse().map((t) => txRow(t, write, reload, rnotes))
       : [h('tr', {}, h('td', { colspan: write ? 6 : 5 }, h('div', { class: 'empty' },
           transactions.length ? [h('strong', {}, 'Aucune opération ne correspond'), 'Modifiez ou effacez les filtres.']
-            : [h('strong', {}, 'Aucune opération'), write ? 'Saisissez la première facture ou le premier versement ci-dessus.' : ''])))]));
+            : [h('strong', {}, 'Aucune opération'), write ? 'Saisissez la première facture ou le premier versement avec « Nouvelle opération ».' : ''])))]));
     // Résumé : nombre d'opérations, solde avant et après la période
     if (isActive(st)) {
       const before = st.from ? transactions.filter((t) => t.date < st.from).reduce((a, t) => a + t.amount * t.sign, 0) : null;
@@ -95,10 +101,12 @@ export async function renderClient(main, id) {
     tbody);
 
   mount(main, head, notes,
-    write ? h('section', { class: 'entry-wrap' }, entryHead('Facture, versement ou autre opération pour ce client.'), entryBar(id, reload)) : null,
-    h('section', { class: 'panel' },
+    write || transactions.length ? h('div', { class: 'siege-actions' }, boxes.entryBtn, boxes.filterBtn, clearBtn,
+      transactions.length ? reportButtons(() => printStatement(client, transactions, filterList(fb.state), fb.state)) : null) : null,
+    boxes.entryBox, boxes.filterBox,
+    h('section', { class: 'panel client-history' },
       h('div', { class: 'panel-head' }, h('h2', {}, 'Historique'), totals),
-      transactions.length ? h('div', { class: 'panel-filters filter-zone' }, filterHead('Rechercher dans l’historique'), fb.el, summary) : null,
+      summary,
       table),
     write && transactions.length ? h('p', { class: 'xs muted' }, 'Cliquez sur une ligne pour la corriger. Pour additionner, cochez les cases au début des lignes ou cliquez-glissez sur des cases. Clic droit sur une cellule pour y ajouter une note (coin jaune).') : null);
   draw();
@@ -114,6 +122,7 @@ function printStatement(client, all, list, st) {
     ['Retours', `−${fmt(sum('retour'))}`, 'credit'],
     ['Versements', `−${fmt(sum('versement'))}`, 'credit'],
   ];
+  if (sum('retrait')) summary.push(['Retraits espèces', `+${fmt(sum('retrait'))}`]);
   if (sum('autre')) summary.push(['Autre', `${sum('autre') < 0 ? '−' : '+'}${fmt(Math.abs(sum('autre')))}`]);
   if (st.from) { const b = balAt((t) => t.date < st.from); summary.push([`Solde au ${fdate(st.from)} (début)`, balanceText(b), balanceCls(b)]); }
   if (st.to) { const b = balAt((t) => t.date <= st.to); summary.push([`Solde au ${fdate(st.to)} (fin)`, balanceText(b), balanceCls(b)]); }
@@ -190,9 +199,9 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
   const kindSel = h('select', { class: 'select input kind-select', 'aria-label': 'Nomenclature' });
   let sign = init.sign ?? 1;
   const signSeg = segmented([['1', '+ dette'], ['-1', '− dette']], String(sign), (v) => { sign = Number(v); }, 'sm');
-  const type = segmented([['facture', 'Facture'], ['retour', 'Retour'], ['versement', 'Versement'], ['autre', 'Autre']], init.type || 'facture', () => sync(true));
+  const type = segmented([['facture', 'Facture'], ['retour', 'Retour'], ['versement', 'Versement'], ['retrait', 'Retrait espèce'], ['autre', 'Autre']], init.type || 'facture', () => sync(true));
   const desigWrap = h('div', { class: 'field wide' });
-  let autoDesig = ''; // désignation remplie automatiquement (versement)
+  let autoDesig = ''; // désignation remplie automatiquement (versement, retrait)
 
   const kindsFor = (t) => (t === 'autre' ? [] : specialKinds(t));
   const currentKind = () => kindsFor(type.get()).find((k) => k.id === kindSel.value) || null;
@@ -208,12 +217,13 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
     kindSel.value = list.some((k) => k.id === keep) ? keep : '';
     kindSel.hidden = !list.length;
   }
-  function applyVersementLabel() {
-    if (type.get() !== 'versement') return;
-    const want = currentKind()?.code || s.label_versement;
+  const autoLabel = (t) => t === 'versement' || t === 'retrait';
+  function applyAutoLabel() {
+    if (!autoLabel(type.get())) return;
+    const want = type.get() === 'retrait' ? typeLabel.retrait : currentKind()?.code || s.label_versement;
     if (!designation.value || designation.value === autoDesig) { designation.value = want; autoDesig = want; }
   }
-  kindSel.addEventListener('change', () => { addon.value = defaultPrefix(); sync(); applyVersementLabel(); });
+  kindSel.addEventListener('change', () => { addon.value = defaultPrefix(); sync(); applyAutoLabel(); });
 
   function sync(changed) {
     const t = type.get();
@@ -223,7 +233,7 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
     if (changed) addon.value = defaultPrefix();
     freeToggle.textContent = free ? 'Utiliser le numéro' : 'Saisie libre';
     freeToggle.hidden = !isInv;
-    if (changed && t === 'versement') { designation.value = ''; autoDesig = ''; applyVersementLabel(); }
+    if (changed && autoLabel(t)) { designation.value = ''; autoDesig = ''; applyAutoLabel(); }
     else if (changed && designation.value === autoDesig) { designation.value = ''; autoDesig = ''; }
     signSeg.hidden = t !== 'autre';
     const k = currentKind();
@@ -248,11 +258,11 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
     else { free = isInv; designation.value = init.designation; }
   }
   sync(false);
-  if (!init.designation) applyVersementLabel();
+  if (!init.designation) applyAutoLabel();
 
   return {
     date, amount, type, desigWrap, number, designation,
-    focusFirst: () => (type.get() === 'facture' || type.get() === 'retour') && !free ? number.focus() : (type.get() === 'versement' ? amount.focus() : designation.focus()),
+    focusFirst: () => (type.get() === 'facture' || type.get() === 'retour') && !free ? number.focus() : (autoLabel(type.get()) ? amount.focus() : designation.focus()),
     values() {
       const t = type.get();
       const usePrefix = (t === 'facture' || t === 'retour') && !free;
@@ -263,19 +273,21 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
       if (!des) throw new Error(usePrefix ? 'Saisissez le numéro de facture' : 'Saisissez une désignation');
       return { date: date.value, type: t, designation: des, amount: n, sign, kind: currentKind()?.id || null };
     },
-    reset() { number.value = ''; amount.value = ''; if (type.get() !== 'versement') designation.value = ''; },
+    reset() { number.value = ''; amount.value = ''; if (!autoLabel(type.get())) designation.value = ''; },
   };
 }
 
 function entryBar(clientId, reload) {
   const f = txFields();
-  const submitBtn = h('button', { class: 'btn btn-accent', type: 'submit', style: { height: '38px' } }, icon('plus'), 'Ajouter');
-  const form = h('form', { class: 'entry', 'aria-label': 'Nouvelle opération' },
-    h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
-    h('div', { class: 'field wide' }, h('span', {}, 'Type'), f.type),
-    f.desigWrap,
-    h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount),
-    submitBtn);
+  const submitBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), 'Ajouter l’opération');
+  f.desigWrap.classList.add('op-desig');
+  const form = h('form', { class: 'op-form', 'aria-label': 'Nouvelle opération' },
+    h('div', { class: 'field op-types' }, h('span', {}, 'Type'), f.type),
+    h('div', { class: 'op-row op-top' },
+      h('label', { class: 'field op-day' }, h('span', {}, 'Date'), f.date),
+      f.desigWrap,
+      h('label', { class: 'field op-amount' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
+    h('div', { class: 'op-foot' }, submitBtn));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     let v;

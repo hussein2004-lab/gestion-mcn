@@ -72,7 +72,9 @@ Sans SMTP, le mot de passe s'affiche au gérant à la création du compte et le 
 
 ## Règles de calcul
 
-- **Solde client** = factures − retours − versements (± « autre »). Un solde négatif signifie que le client est en avoir.
+- **Solde client** = factures − retours − versements + retraits espèces (± « autre »). Un solde négatif signifie que le client est en avoir.
+- **Retrait espèce** : un client en avoir reprend son argent, jamais plus que son avoir. Le retrait diminue l'avoir et apparaît tout seul
+  dans le cahier de jour, à sa date, dans « Retraits de salaires » (étiquette « Retrait d'avoir »). Il se corrige dans la fiche client.
 - **Versements clients du cahier** : tous les versements saisis dans les fiches clients à cette date.
 - **Compte siège** : un versement est normal, « consommation interne » ou « dépenses ». Les trois se déduisent du solde,
   mais seul le versement normal a un type de paiement et sort de la caisse du cahier de jour ; la banque se choisit pour un chèque ou un virement.
@@ -89,7 +91,7 @@ Sans SMTP, le mot de passe s'affiche au gérant à la création du compte et le 
   ne peut être datée d'avant. On y saisit aussi la marge, la consommation interne, les dépenses et les versements (ou le chiffre d'affaires)
   faits depuis le dernier inventaire : ils comptent dans le bilan par inventaire, jamais dans le bilan par année ni dans le solde.
 - **Versements à la banque** : lignes « versement » du compte siège à cette date, sauf les chèques.
-- **Fond de caisse du jour** = factures du jour + versements clients − dépenses − retraits de salaires − versements à la banque + fond de caisse précédent.
+- **Fond de caisse du jour** = factures du jour + versements clients − dépenses − retraits de salaires (retraits d'avoir des clients compris) − versements à la banque + fond de caisse précédent.
   Le fond précédent est le fond du dernier jour saisi (ou le fond initial défini dans Paramètres).
 
 ## Droits

@@ -314,7 +314,7 @@ function clientPicker(all, cities, reload) {
   return { el, get: () => chosen, focus: () => input.focus() };
 }
 
-const TYPE_TITLES = { facture: 'Factures', retour: 'Retours', versement: 'Versements', autre: 'Opérations « autre »' };
+const TYPE_TITLES = { facture: 'Factures', retour: 'Retours', versement: 'Versements', retrait: 'Retraits espèces', autre: 'Opérations « autre »' };
 const opsActive = (st) => hasPeriod(st) || st.type || st.kind || norm(st.q);
 function fetchOps(st) {
   const params = new URLSearchParams();
@@ -366,7 +366,7 @@ async function printClients(cities, st) {
     const sum = (t) => data.totals.find((x) => x.type === t)?.s || 0;
     const count = data.totals.reduce((a, x) => a + x.n, 0);
     title = st.type ? TYPE_TITLES[st.type] : 'Opérations clients';
-    for (const [t, l] of [['facture', 'Factures'], ['retour', 'Retours'], ['versement', 'Versements'], ['autre', 'Autre']])
+    for (const [t, l] of [['facture', 'Factures'], ['retour', 'Retours'], ['versement', 'Versements'], ['retrait', 'Retraits espèces'], ['autre', 'Autre']])
       if (sum(t)) summary.push([l, `${sum(t) < 0 ? '−' : '+'}${fmt(Math.abs(sum(t)))}`, sum(t) < 0 ? 'credit' : '']);
     summary.unshift(['Opérations', String(count)]);
     const net = data.totals.reduce((a, x) => a + x.s, 0);
@@ -418,15 +418,15 @@ function opsPanel({ rows, truncated, totals }, st, notes = {}) {
   const count = totals.reduce((a, x) => a + x.n, 0);
   const tot = (type, label, v) => v ? h('div', { class: `tot tot-${type}` }, h('span', { class: `tag ${type}` }, label),
     h('b', { class: 'num' }, `${v < 0 ? '−' : '+'}${fcfa(Math.abs(v))}`)) : null;
-  const title = st.type ? { facture: 'Factures', retour: 'Retours', versement: 'Versements', impaye: 'Versements impayés', autre: 'Opérations « autre »' }[st.type] : 'Opérations';
+  const title = st.type ? { facture: 'Factures', retour: 'Retours', versement: 'Versements', retrait: 'Retraits espèces', impaye: 'Versements impayés', autre: 'Opérations « autre »' }[st.type] : 'Opérations';
   const panel = h('section', { class: 'panel ops-results', 'aria-label': 'Opérations trouvées' });
   mount(panel,
     h('div', { class: 'panel-head' }, foldBtn('ops', panel, Boolean(norm(st.q))),
-      h('div', { style: { flex: 1 } }, h('h2', {}, `${title} ${['versement', 'retour'].includes(st.type) ? 'trouvés' : 'trouvées'}`),
+      h('div', { style: { flex: 1 } }, h('h2', {}, `${title} ${['versement', 'retour', 'retrait'].includes(st.type) ? 'trouvés' : 'trouvées'}`),
         h('div', { class: 'xs muted' }, `${count} opération${count > 1 ? 's' : ''}, ${periodLabel(st)}${st.q ? ` · « ${st.q} »` : ''}`)),
       h('div', { class: 'client-totals' },
         tot('facture', 'Factures', sum('facture')), tot('retour', 'Retours', sum('retour')),
-        tot('versement', 'Versements', sum('versement')), tot('impaye', 'Impayés et frais', sum('impaye')), tot('autre', 'Autre', sum('autre')))),
+        tot('versement', 'Versements', sum('versement')), tot('retrait', 'Retraits espèces', sum('retrait')), tot('impaye', 'Impayés et frais', sum('impaye')), tot('autre', 'Autre', sum('autre')))),
     rows.length ? h('div', { class: 'ops-scroll' }, h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Client'), h('th', {}, 'Ville'), h('th', {}, 'Désignation'), h('th', { class: 'r' }, 'Montant (F CFA)'), noteHead())),
       h('tbody', {}, rows.map((t) => h('tr', { class: 'row-link', 'data-v': t.amount * t.sign, onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${t.client_id}`; } },
@@ -576,7 +576,7 @@ export async function renderSmallClients(main, cityId) {
       const part = (type, label) => sums[type] ? h('span', {}, h('span', { class: `tag ${type}` }, label), ' ', h('b', { class: 'num' }, fcfa(Math.abs(sums[type])))) : null;
       summary.replaceChildren(...[
         h('span', {}, h('b', {}, String(rows.length)), ` client${rows.length > 1 ? 's' : ''} sur ${city.small.length} · ${n} montant${n > 1 ? 's' : ''}, ${periodLabel(st)}`),
-        part('facture', 'Factures'), part('retour', 'Retours'), part('versement', 'Versements'), part('autre', 'Autre')].filter(Boolean));
+        part('facture', 'Factures'), part('retour', 'Retours'), part('versement', 'Versements'), part('retrait', 'Retraits espèces'), part('autre', 'Autre')].filter(Boolean));
     } else summary.hidden = true;
   }
 
@@ -604,7 +604,7 @@ function smallSelection(city, st) {
   const opsFilter = hasPeriod(st) || st.type || st.kind;
   const items = [];
   let n = 0;
-  const sums = { facture: 0, retour: 0, versement: 0, autre: 0 };
+  const sums = { facture: 0, retour: 0, versement: 0, retrait: 0, autre: 0 };
   for (const c of city.small) {
     if (!matchStatus(c.balance, st)) continue;
     const nameHit = !q || clientHit(c, q);
@@ -622,10 +622,10 @@ function smallSelection(city, st) {
 function printSmall(city, { items, sums, n }, st) {
   const total = items.reduce((a, { c }) => a + c.balance, 0);
   const summary = [['Petits clients', String(items.length)], ['Montants', String(n)]];
-  for (const [t, l] of [['facture', 'Factures'], ['retour', 'Retours'], ['versement', 'Versements'], ['autre', 'Autre']])
-    if (sums[t]) summary.push([l, fmt(Math.abs(sums[t])), t === 'facture' ? '' : 'credit']);
+  for (const [t, l] of [['facture', 'Factures'], ['retour', 'Retours'], ['versement', 'Versements'], ['retrait', 'Retraits espèces'], ['autre', 'Autre']])
+    if (sums[t]) summary.push([l, fmt(Math.abs(sums[t])), t === 'facture' || t === 'retrait' ? '' : 'credit']);
   summary.push(['Solde total', balanceText(total), balanceCls(total)]);
-  const generic = ['Facture', 'Retour', 'Autre', state.settings.label_versement];
+  const generic = ['Facture', 'Retour', 'Retrait espèce', 'Autre', state.settings.label_versement];
   return ({
     title: `Petits clients · ${city.name}`,
     filename: fileName('Petits clients', city.name, st.from && fdate(st.from).replace(/\//g, '-'), st.to && fdate(st.to).replace(/\//g, '-')),
@@ -646,7 +646,7 @@ function smallRow(c, entries, write, reload, cities, notes = {}) {
     const chip = h(write ? 'button' : 'span', { class: `chip ${t.sign < 0 ? 'minus' : t.type} ${k ? 'special' : ''}`, type: write ? 'button' : null, tabindex: '0',
       style: k ? { boxShadow: `inset 0 0 0 1.5px ${k.color}`, background: `${k.color}22` } : null,
       onclick: write ? () => amountDialog(c, reload, t) : null },
-      ['Facture', 'Retour', 'Autre', state.settings.label_versement, k?.name].includes(t.designation) ? null : h('span', { class: 'chip-ref' }, t.designation),
+      ['Facture', 'Retour', 'Retrait espèce', 'Autre', state.settings.label_versement, k?.name].includes(t.designation) ? null : h('span', { class: 'chip-ref' }, t.designation),
       (t.sign < 0 ? '−' : '+') + fmt(t.amount));
     return bubble(chip, () => h('div', {}, h('div', { class: 'b-title' }, `${opLabel(t)} : ${t.designation}`), h('div', { class: 'b-sub' }, fdate(t.date))));
   });

@@ -241,7 +241,7 @@ export function popMenu(anchor, items) {
   menu.querySelector('button')?.focus();
   const off = (e) => { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', off); } };
   setTimeout(() => document.addEventListener('mousedown', off), 0);
-  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { menu.remove(); anchor.focus(); } });
+  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); menu.remove(); anchor.focus(); } });
 }
 
 // ---------- Bulles au survol ----------
@@ -293,7 +293,7 @@ export function segmented(options, value, onChange, cls = '') {
   return wrap;
 }
 
-export const typeLabel = { facture: 'Facture', retour: 'Retour', versement: 'Versement', autre: 'Autre' };
+export const typeLabel = { facture: 'Facture', retour: 'Retour', versement: 'Versement', retrait: 'Retrait espèce', autre: 'Autre' };
 
 // Nomenclatures spéciales définies dans Paramètres : [{ id, type, code, name, color }]
 export function specialKinds(type) {
