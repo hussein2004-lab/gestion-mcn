@@ -32,24 +32,26 @@ function clientIp(req) {
   return full.slice(0, 4).map((x) => parseInt(x, 16).toString(16)).join(':');
 }
 
-// Essais ratés : 5 pour un même compte depuis une adresse, 30 pour une même adresse, 100 pour un même compte
-// toutes adresses confondues (attaque depuis plusieurs endroits), puis 15 minutes d'attente
+// Essais ratés : 5 pour un même compte depuis une adresse, 30 pour une même adresse, puis 15 minutes d'attente.
+// Connexion : aussi 100 pour un même compte toutes adresses confondues (attaque depuis plusieurs endroits). Un appareil
+// déjà connecté à ce compte (known) n'est pas concerné : un inconnu ne peut donc pas en bloquer le propriétaire.
 const WAIT = 15 * 60 * 1000;
 const fails = new Map();
-const LIMITS = (req, who) => [[`${clientIp(req)}|${who}`, 5], [`${clientIp(req)}|*`, 30], [`*|${who}`, 100]];
-function blockedFor(req, who) {
+const LIMITS = (req, who, known) => [[`${clientIp(req)}|${who}`, 5], [`${clientIp(req)}|*`, 30],
+  ...(who.startsWith('login:') && !known ? [[`*|${who}`, 100]] : [])];
+function blockedFor(req, who, known) {
   const now = Date.now();
   let until = 0;
-  for (const [k, max] of LIMITS(req, who)) {
+  for (const [k, max] of LIMITS(req, who, known)) {
     const f = fails.get(k);
     if (f && f.until > now && f.n >= max) until = Math.max(until, f.until);
   }
   return until ? Math.ceil((until - now) / 60000) : 0;
 }
-function fail(req, who) {
+function fail(req, who, known) {
   const now = Date.now();
   if (fails.size > 5000) for (const [k, f] of fails) if (f.until <= now) fails.delete(k);
-  for (const [k] of LIMITS(req, who)) {
+  for (const [k] of LIMITS(req, who, known)) {
     const f = fails.get(k);
     fails.set(k, { n: f && f.until > now ? f.n + 1 : 1, until: now + WAIT });
   }

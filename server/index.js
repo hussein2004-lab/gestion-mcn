@@ -1,5 +1,6 @@
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const { db, getSettings, getPrivate, setPrivate, tx, DATA_DIR } = require('./db');
@@ -50,7 +51,7 @@ function setSessionCookie(res, userId) {
 }
 
 const MIN_PASSWORD = 10;
-const tooMany = (req, who) => { const min = host.blockedFor(req, who); if (min) throw httpError(429, `Trop d’essais. Réessayez dans ${min} minute${min > 1 ? 's' : ''}.`); };
+const tooMany = (req, who, known) => { const min = host.blockedFor(req, who, known); if (min) throw httpError(429, `Trop d’essais. Réessayez dans ${min} minute${min > 1 ? 's' : ''}.`); };
 
 // ---------- Installation (premier gérant) ----------
 // En ligne, un site vide est visible de tous : créer le gérant ou restaurer demande le code d'installation
@@ -135,15 +136,23 @@ api.post('/setup/restore-file', noUsersYet, setupCode, rawFile, restoreUploaded)
 api.post('/setup/restore-mail', noUsersYet, setupCode, wrap(async (req, res) => restoreFromMail(accountFromBody(req.body || {}), res, true)));
 
 // ---------- Connexion ----------
+// Appareil déjà connecté à un compte : cookie signé, qui ne donne aucun accès (il évite seulement le blocage global)
+const deviceKey = () => { let k = getPrivate('device_key'); if (!k) { k = crypto.randomBytes(32).toString('hex'); setPrivate('device_key', k); } return k; };
+const deviceSign = (id) => crypto.createHmac('sha256', deviceKey()).update(`appareil:${id}`).digest('hex');
+const knownDevice = (req, u) => {
+  const got = Buffer.from(String(req.cookies.appareil || '')), want = Buffer.from(u ? deviceSign(u.id) : '');
+  return Boolean(u) && got.length === want.length && crypto.timingSafeEqual(got, want);
+};
 const NO_USER = A.hash('aucun compte');
 api.post('/login', wrap((req, res) => {
   const email = str(req.body.email, 200).toLowerCase();
   const u = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  tooMany(req, email);
+  const who = `login:${email}`, known = knownDevice(req, u);
+  tooMany(req, who, known);
   const pw = String(req.body.password || '');
   // Même durée de réponse si l'e-mail n'existe pas : on ne peut pas deviner les comptes
-  if (!A.verify(pw, u ? u.password_hash : NO_USER) || !u) { host.fail(req, email); throw httpError(401, 'E-mail ou mot de passe incorrect'); }
-  host.success(req, email);
+  if (!A.verify(pw, u ? u.password_hash : NO_USER) || !u) { host.fail(req, who, known); throw httpError(401, 'E-mail ou mot de passe incorrect'); }
+  host.success(req, who);
   if (!u.active) throw httpError(403, 'Ce compte est désactivé. Contactez le gérant.');
   db.prepare("UPDATE users SET last_login = datetime('now','localtime') WHERE id = ?").run(u.id);
   // En ligne, un ancien mot de passe trop court doit être changé dès la connexion
@@ -152,6 +161,7 @@ api.post('/login', wrap((req, res) => {
     db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); // seule cette connexion pourra choisir le nouveau
   }
   setSessionCookie(res, u.id);
+  res.cookie('appareil', deviceSign(u.id), { httpOnly: true, sameSite: 'lax', secure: host.ONLINE, maxAge: 365 * 864e5 });
   res.json({ user: A.publicUser(u) });
 }));
 
