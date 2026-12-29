@@ -13,7 +13,11 @@ if (ONLINE && !DATA_DIR) {
 const PUBLIC_URL = env.APP_URL || (env.FLY_APP_NAME ? `https://${env.FLY_APP_NAME}.fly.dev` : env.RAILWAY_PUBLIC_DOMAIN ? `https://${env.RAILWAY_PUBLIC_DOMAIN}` : '');
 
 // Code demandé à la première ouverture d'un site vide : CODE_INSTALLATION, sinon un code tiré au sort, écrit dans le journal
-const SETUP_CODE = ONLINE ? (env.CODE_INSTALLATION || crypto.randomBytes(5).toString('hex')) : '';
+const SETUP_CODE = ONLINE ? (env.CODE_INSTALLATION || crypto.randomBytes(9).toString('hex')) : '';
+if (SETUP_CODE && SETUP_CODE.length < 12) {
+  console.error('ARRÊT : CODE_INSTALLATION est trop court (12 caractères minimum).');
+  process.exit(1);
+}
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest();
 const decode = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
 const setupCodeOk = (given) => !SETUP_CODE || crypto.timingSafeEqual(sha(decode(String(given || '')).trim()), sha(SETUP_CODE));
@@ -33,12 +37,13 @@ function clientIp(req) {
 }
 
 // Essais ratés : 5 pour un même compte depuis une adresse, 30 pour une même adresse, puis 15 minutes d'attente.
-// Connexion : aussi 100 pour un même compte toutes adresses confondues (attaque depuis plusieurs endroits). Un appareil
-// déjà connecté à ce compte (known) n'est pas concerné : un inconnu ne peut donc pas en bloquer le propriétaire.
+// Aussi 100 pour un même compte toutes adresses confondues (attaque depuis plusieurs endroits). Un appareil déjà connecté
+// à ce compte (known = son numéro) a son propre compteur de 20 : un inconnu ne peut donc pas en bloquer le propriétaire.
+// Le code d'installation n'a pas cette limite : long et tiré au sort, il ne se devine pas, et personne ne peut bloquer l'installation.
 const WAIT = 15 * 60 * 1000;
 const fails = new Map();
 const LIMITS = (req, who, known) => [[`${clientIp(req)}|${who}`, 5], [`${clientIp(req)}|*`, 30],
-  ...(who.startsWith('login:') && !known ? [[`*|${who}`, 100]] : [])];
+  ...(who === 'installation' ? [] : known ? [[`${known}|${who}`, 20]] : [[`*|${who}`, 100]])];
 function blockedFor(req, who, known) {
   const now = Date.now();
   let until = 0;

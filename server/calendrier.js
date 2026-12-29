@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
-const { db } = require('./db');
+const { db, DATA_DIR } = require('./db');
 const A = require('./auth');
 
 db.exec(`
@@ -121,7 +121,7 @@ function transaction(fn) {
 }
 
 // ---------- Web Push (RFC 8291, aes128gcm) sans dépendance ----------
-const VAPID_FILE = path.join(__dirname, '..', 'data', 'vapid.json');
+const VAPID_FILE = path.join(DATA_DIR, 'vapid.json');
 const PUSH_HOTES = ['fcm.googleapis.com', 'android.googleapis.com', 'updates.push.services.mozilla.com',
   'push.services.mozilla.com', 'web.push.apple.com', 'notify.windows.com'];
 const b64u = (buf) => Buffer.from(buf).toString('base64url');

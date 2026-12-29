@@ -137,12 +137,31 @@ api.post('/setup/restore-mail', noUsersYet, setupCode, wrap(async (req, res) => 
 
 // ---------- Connexion ----------
 // Appareil déjà connecté à un compte : cookie signé, qui ne donne aucun accès (il évite seulement le blocage global)
-const deviceKey = () => { let k = getPrivate('device_key'); if (!k) { k = crypto.randomBytes(32).toString('hex'); setPrivate('device_key', k); } return k; };
-const deviceSign = (id) => crypto.createHmac('sha256', deviceKey()).update(`appareil:${id}`).digest('hex');
-const knownDevice = (req, u) => {
-  const got = Buffer.from(String(req.cookies.appareil || '')), want = Buffer.from(u ? deviceSign(u.id) : '');
-  return Boolean(u) && got.length === want.length && crypto.timingSafeEqual(got, want);
-};
+// La clé est dans un fichier à part : elle ne part pas dans les sauvegardes envoyées par e-mail.
+// Le mot de passe entre dans la signature : le changer rend inconnus tous les anciens appareils.
+const DEVICE_DAYS = 365;
+const deviceKey = (() => {
+  let k = null;
+  return () => {
+    if (k) return k;
+    const f = path.join(DATA_DIR, 'appareils.key');
+    try { k = fs.readFileSync(f, 'utf8').trim(); } catch { /* première connexion */ }
+    if (!k || k.length < 64) { k = crypto.randomBytes(32).toString('hex'); fs.writeFileSync(f, k, { mode: 0o600 }); }
+    return k;
+  };
+})();
+setPrivate('device_key', null); // ancienne clé, gardée un temps dans la base
+const deviceSign = (u, id, at) => crypto.createHmac('sha256', deviceKey()).update(`${u.id}|${id}|${at}|${u.password_hash}`).digest('hex');
+function setDeviceCookie(res, u) {
+  const id = crypto.randomBytes(12).toString('hex'), at = Date.now();
+  res.cookie('appareil', `${id}.${at}.${deviceSign(u, id, at)}`, { httpOnly: true, sameSite: 'lax', secure: host.ONLINE, maxAge: DEVICE_DAYS * 864e5 });
+}
+// Numéro de l'appareil s'il est connu pour ce compte, sinon ''
+function knownDevice(req, u) {
+  const m = String(req.cookies.appareil || '').match(/^([0-9a-f]{24})\.(\d{13})\.([0-9a-f]{64})$/);
+  if (!u || !m || Date.now() - Number(m[2]) > DEVICE_DAYS * 864e5) return '';
+  return crypto.timingSafeEqual(Buffer.from(m[3]), Buffer.from(deviceSign(u, m[1], m[2]))) ? m[1] : '';
+}
 const NO_USER = A.hash('aucun compte');
 api.post('/login', wrap((req, res) => {
   const email = str(req.body.email, 200).toLowerCase();
@@ -161,7 +180,7 @@ api.post('/login', wrap((req, res) => {
     db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); // seule cette connexion pourra choisir le nouveau
   }
   setSessionCookie(res, u.id);
-  res.cookie('appareil', deviceSign(u.id), { httpOnly: true, sameSite: 'lax', secure: host.ONLINE, maxAge: 365 * 864e5 });
+  setDeviceCookie(res, u);
   res.json({ user: A.publicUser(u) });
 }));
 
@@ -186,6 +205,7 @@ api.post('/me/password', wrap((req, res) => {
   db.prepare('UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?').run(A.hash(String(nw)), req.user.id);
   // Les autres appareils connectés à ce compte doivent se reconnecter avec le nouveau mot de passe
   db.prepare('DELETE FROM sessions WHERE user_id=? AND token<>?').run(req.user.id, req.cookies.sid);
+  setDeviceCookie(res, db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id));
   res.json({ ok: true });
 }));
 
