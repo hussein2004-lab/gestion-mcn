@@ -1,4 +1,4 @@
-import { h, $, hill, icon, state, GET, POST, toast, canRead, popMenu } from './core.js';
+import { h, $, icon, emblem, bulles, state, GET, POST, toast, canRead, popMenu } from './core.js';
 import { renderDashboard } from './pages/dashboard.js';
 import { renderClients, renderSmallClients } from './pages/clients.js';
 import { renderClient } from './pages/client.js';
@@ -39,13 +39,10 @@ const BRAND = (sub) => [h('img', { class: 'brand-mark', src: '/img/logo-192.png'
 
 function authLayout(title, form) {
   // Page visible sans mot de passe : rien sur l'activité ni sur le contenu de l'application
-  // Le décor (personnage derrière la colline) reste fixe ; seul le formulaire défile s'il est long
-  root.replaceChildren(h('main', { class: 'auth' },
-    h('div', { class: 'auth-scene', 'aria-hidden': 'true' },
-      h('img', { class: 'auth-hero', src: '/img/personnage.webp', alt: '' }), hill()),
-    h('div', { class: 'auth-card' },
-      h('div', { class: 'auth-name' }, 'Gestion'),
-      h('h1', {}, title), form)));
+  // Même ambiance que l'accueil : le logo animé d'un côté, le formulaire de l'autre
+  root.replaceChildren(h('main', { class: 'auth' }, h('div', { class: 'auth-panel' },
+    h('div', { class: 'auth-brand' }, bulles(), emblem(), h('div', { class: 'auth-name' }, 'Gestion')),
+    h('div', { class: 'auth-card' }, h('h1', {}, title), form))));
 }
 
 // Champ mot de passe avec un bouton pour l'afficher
@@ -74,8 +71,8 @@ function renderLogin() {
   const { input: pw, el: pwEl } = passwordField({ id: 'login-pw', autocomplete: 'current-password' });
   const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Se connecter');
   const form = h('form', { style: { display: 'grid', gap: '14px' } },
-    h('label', { class: 'field' }, h('span', {}, 'E-mail'), email),
-    h('div', { class: 'field' }, h('label', { for: 'login-pw' }, 'Mot de passe'), pwEl), err, btn);
+    h('label', { class: 'field with-ico' }, h('span', {}, 'E-mail'), h('div', { class: 'ico-field' }, icon('mail'), email)),
+    h('div', { class: 'field with-ico' }, h('label', { for: 'login-pw' }, 'Mot de passe'), h('div', { class: 'ico-field' }, icon('lock'), pwEl)), err, btn);
   // Après une erreur, les deux champs sont marqués jusqu'à la prochaine frappe
   const mark = (bad) => [email, pw].forEach((i) => (bad ? i.setAttribute('aria-invalid', 'true') : i.removeAttribute('aria-invalid')));
   form.addEventListener('input', () => { mark(false); err.textContent = ''; });
@@ -226,8 +223,7 @@ async function route() {
   if (!state.me || !mainEl) return;
   const hash = location.hash || '#/';
   markNav();
-  mainEl.classList.toggle('main-full', /^#\/calendrier/.test(hash));
-  for (const [re, fn] of ROUTES) {
+  mainEl.classList.toggle('main-full', /^#\/calendrier/.test(hash));  for (const [re, fn] of ROUTES) {
     const m = hash.match(re);
     if (m) {
       mainEl.replaceChildren(h('div', { class: 'muted small' }, 'Chargement…'));

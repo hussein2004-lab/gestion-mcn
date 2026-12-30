@@ -61,6 +61,7 @@ const ICONS = {
   check: 'M20 6 9 17l-5-5',
   close: 'M6 6l12 12M18 6 6 18',
   mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+  lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
   eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   eyeOff: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM4 4l16 16',
   upload: 'M12 21V9M7 14l5-5 5 5M4 3h16',
@@ -76,12 +77,24 @@ export function icon(name) {
   s.append(p);
   return s;
 }
-// La colline du logo (bleu bordé d'orange), décor de la connexion et de l'accueil
-export function hill() {
-  const el = h('div', { class: 'hill', 'aria-hidden': 'true' });
-  el.innerHTML = '<svg viewBox="0 0 1440 90" preserveAspectRatio="none"><path class="hill-fill" d="M0 70C380-10 980-10 1440 60V91H0Z"/><path class="hill-line" d="M0 70C380-10 980-10 1440 60"/></svg>';
+// Le logo MCN animé et les petites bulles du fond : accueil et connexion
+const EMBLEM = `
+  <span class="home-halo"></span>
+  <svg class="home-ring" viewBox="0 0 120 120" aria-hidden="true">
+    <defs><linearGradient id="homeGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1F6FC4"/><stop offset=".42" stop-color="#6FC3E8"/><stop offset=".58" stop-color="#FFD08A"/><stop offset="1" stop-color="#FF7A1A"/></linearGradient></defs>
+    <circle class="home-ring-track" cx="60" cy="60" r="56"/>
+    <circle class="home-ring-draw" cx="60" cy="60" r="56"/>
+  </svg>
+  <span class="home-orbit"><i></i><i></i><i></i></span>
+  <span class="home-logo"><img src="/img/logo-192.png" alt="Logo MCN"></span>`;
+export function emblem() {
+  const el = h('div', { class: 'home-emblem' });
+  el.innerHTML = EMBLEM; // texte fixe, aucune donnée saisie
   return el;
 }
+export const bulles = () => h('div', { class: 'home-sky', 'aria-hidden': 'true' }, Array.from({ length: 12 }, () => h('span', {})));
+
 export const iconBtn = (name, label, onClick, cls = '') =>
   h('button', { type: 'button', class: `btn-icon ${cls}`, 'aria-label': label, title: label, onclick: onClick }, icon(name));
 
