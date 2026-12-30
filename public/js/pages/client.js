@@ -1,18 +1,76 @@
 import { mount,
-  h, GET, POST, PATCH, DEL, fcfa, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
+  h, GET, POST, PATCH, PUT, DEL, fcfa, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
   bubble, segmented, popMenu, amountInput, dateInput, parseAmount, toast, typeLabel, state, fmt, specialKinds, opTag, opLabel,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 import { filterBar, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel, seedFilter } from '../filters.js';
 
+// ---------- Compte commun : plusieurs clients sur une seule page ----------
+// Lignes « nom du membre » qu'on ajoute ou retire ; get() rend [{ id?, name }]
+export function membersEditor(members = []) {
+  const box = h('div', { class: 'members-rows' });
+  const inputs = () => [...box.querySelectorAll('input')];
+  const addRow = (m = {}) => {
+    const input = h('input', { class: 'input', value: m.name || '', maxlength: '100', placeholder: 'Nom du membre', 'aria-label': 'Nom du membre', autocomplete: 'off' });
+    if (m.id) input.dataset.id = m.id;
+    // Entrée passe au membre suivant ; sur une case vide, elle valide la fenêtre
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !input.value.trim()) return;
+      e.preventDefault();
+      const all = inputs();
+      (all[all.indexOf(input) + 1] || addRow()).focus();
+    });
+    const row = h('div', { class: 'member-row' }, input, iconBtn('trash', 'Retirer ce membre', () => { row.remove(); addBtn.focus(); }, 'danger'));
+    box.append(row);
+    return input;
+  };
+  const addBtn = h('button', { type: 'button', class: 'btn btn-sm', onclick: () => addRow().focus() }, icon('plus'), 'Ajouter un membre');
+  members.forEach(addRow);
+  while (inputs().length < 2) addRow();
+  return {
+    el: h('div', { class: 'field' }, h('span', {}, 'Membres'), box, h('div', {}, addBtn)),
+    get: () => inputs().map((i) => ({ id: Number(i.dataset.id) || undefined, name: i.value.trim() })).filter((m) => m.name),
+  };
+}
+// Liste « Fait par » d'une opération : tout le compte, ou un des membres (t : opération corrigée)
+export function memberSelect(members, t = {}) {
+  const list = [...members];
+  if (t.member_id && !list.some((m) => m.id === t.member_id)) list.push({ id: t.member_id, name: `${t.member} (retiré)` });
+  return h('select', { class: 'select input', 'aria-label': 'Fait par' }, h('option', { value: '' }, 'Tout le compte'),
+    list.map((m) => h('option', { value: m.id, selected: m.id === t.member_id }, m.name)));
+}
+function membersDialog(client, reload) {
+  const isGroup = client.members.length > 0;
+  const ed = membersEditor(isGroup ? client.members : [{ name: client.name }]);
+  const save = async (close, members, msg) => { if (await attempt(() => PUT(`/clients/${client.id}/members`, { members }), msg)) { close(); reload(); } };
+  modal({
+    title: isGroup ? `Membres de ${client.name}` : 'Passer en compte commun',
+    body: [ed.el, h('p', { class: 'xs muted', style: { margin: 0 } }, isGroup
+      ? 'Les anciennes opérations d’un membre retiré restent dans l’historique, avec son nom.'
+      : 'Les membres partagent cette page et ce solde. Les opérations déjà saisies restent au nom de tout le compte.')],
+    actions: [
+      isGroup ? { label: 'Un seul client', class: 'push-left', onClick: async (close) => {
+        if (await confirmDialog('Revenir à un seul client', `${client.name} ne sera plus un compte commun. La page, le solde et les opérations sont gardés.`, 'Confirmer', false)) save(close, [], 'Compte d’un seul client');
+      } } : null,
+      { label: 'Annuler' },
+      { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: (close) => {
+        const members = ed.get();
+        if (members.length < 2) return toast('Un compte commun a au moins 2 membres', 'error');
+        save(close, members, 'Membres enregistrés');
+      } }].filter(Boolean),
+  });
+}
+
 const COLS = { date: 'Date', designation: 'Désignation', amount: 'Montant' };
 
 export async function renderClient(main, id) {
   const [{ client, transactions }, { cities }, rnotes] = await Promise.all([GET(`/clients/${id}`), GET('/clients/overview'), rowNotes('tx')]);
+  client.members ||= []; // serveur pas encore redémarré après une mise à jour
   const write = canWrite('clients');
   const reload = () => renderClient(main, id);
   const b = client.balance;
+  const isGroup = client.members.length > 0;
 
   const balanceBox = h('div', { class: `balance-box ${b < 0 ? 'credit-box' : b === 0 ? 'zero-box' : ''}` },
     h('div', { class: 'label' }, b < 0 ? 'Client en avoir' : b === 0 ? 'Compte soldé' : 'Le client doit'),
@@ -32,6 +90,7 @@ export async function renderClient(main, id) {
         h('h1', {}, client.name),
         write ? iconBtn('more', `Options de ${client.name}`, (e) => popMenu(e.currentTarget, [
           { label: 'Modifier la fiche', onClick: () => editClient(client, cities, reload) },
+          client.is_small ? null : { label: isGroup ? 'Ajouter ou retirer un membre' : 'Passer en compte commun', onClick: () => membersDialog(client, reload) },
           { label: 'Supprimer le client', danger: true, onClick: del },
         ])) : null,
         write && client.is_small ? promoteBtn(client, reload) : null),
@@ -41,10 +100,21 @@ export async function renderClient(main, id) {
         client.email ? h('a', { href: `mailto:${client.email}` }, client.email) : null,
         client.ncc ? h('span', {}, `N°CC ${client.ncc}`) : null,
         h('span', {}, `${transactions.length} opération${transactions.length > 1 ? 's' : ''}`),
+        isGroup ? h('span', { class: 'tag' }, 'Compte commun') : null,
         client.is_small ? h('span', { class: 'tag' }, 'Petit client') : null)),
     balanceBox);
 
   const notes = client.notes ? h('div', { class: 'client-note' }, icon('note'), h('span', {}, client.notes)) : null;
+
+  // Compte commun : ce que chaque membre a versé (opérations affichées)
+  const membersEl = isGroup ? h('div', { class: 'member-chips' }) : null;
+  const membersBox = isGroup ? h('section', { class: 'panel members-panel', 'aria-label': 'Membres du compte' },
+    h('h2', {}, 'Membres'), membersEl,
+    write ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => membersDialog(client, reload) }, icon('users'), 'Ajouter ou retirer') : null) : null;
+  // Membres proposés dans les filtres : les actuels, et les anciens qui ont des opérations
+  const people = [...client.members];
+  for (const t of transactions) if (t.member_id && !people.some((m) => m.id === t.member_id)) people.push({ id: t.member_id, name: `${t.member} (retiré)` });
+  const memberFilter = people.length ? [{ key: 'member', label: 'Membre', options: [['', 'Tous les membres'], ...people.map((m) => [String(m.id), m.name]), ['0', 'Tout le compte']] }] : [];
 
   // Totaux par type, calculés sur les opérations affichées
   const isImp = (x) => x.kind === 'impaye' || x.kind === 'frais_impaye';
@@ -56,11 +126,13 @@ export async function renderClient(main, id) {
   const summary = h('div', { class: 'filter-summary' });
 
   const fb = filterBar(`client-${id}`, ['q', 'type', 'period'], () => draw(),
-    { placeholder: 'N° de facture, désignation ou montant…', selects: kindSelect() });
+    { placeholder: 'N° de facture, désignation ou montant…', selects: [...kindSelect(), ...memberFilter] });
+  if (fb.state.member && !memberFilter[0]?.options.some(([v]) => v === fb.state.member)) fb.state.member = ''; // membre qui n'existe plus
   // Comme sur la page Clients : « Nouvelle opération » et « Filtrer » ouvrent chacun leur case
-  const boxes = actionBoxes(`client-${id}`, { title: 'Rechercher dans l’historique', filters: transactions.length ? fb.el : null, form: write ? entryBar(id, reload) : null });
+  const boxes = actionBoxes(`client-${id}`, { title: 'Rechercher dans l’historique', filters: transactions.length ? fb.el : null, form: write ? entryBar(id, reload, client.members) : null });
   const clearBtn = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => { for (const k of Object.keys(fb.state)) fb.state[k] = ''; reload(); } }, 'Effacer les filtres');
-  const filterList = (st) => transactions.filter((t) => inPeriod(t.date, st) && matchType(t, st) && matchKind(t, st) && matchTx(t, st));
+  const filterList = (st) => transactions.filter((t) => inPeriod(t.date, st) && matchType(t, st) && matchKind(t, st) && matchTx(t, st)
+    && (!st.member || String(t.member_id || 0) === st.member));
 
   function draw() {
     const st = fb.state;
@@ -75,8 +147,14 @@ export async function renderClient(main, id) {
       sumType(list, 'retrait') ? tot('retrait', 'Retraits espèces', sumType(list, 'retrait'), '+') : null,
       sumType(list, 'impaye') ? tot('impaye', 'Impayés et frais', sumType(list, 'impaye'), '+') : null,
       autre ? tot('autre', 'Autre', autre, autre < 0 ? '−' : '+') : null] : []).filter(Boolean));
+    if (isGroup) {
+      const paid = (mid) => sumType(list.filter((t) => (t.member_id || 0) === mid), 'versement');
+      const chip = (name, v) => h('div', { class: 'member-chip' }, h('span', { class: 'strong' }, name), h('span', { class: `num ${v ? 'credit' : 'muted'}` }, v ? `a versé ${fcfa(v)}` : 'aucun versement'));
+      membersEl.replaceChildren(...people.filter((m) => client.members.includes(m) || paid(m.id)).map((m) => chip(m.name, paid(m.id))),
+        ...(paid(0) ? [chip('Tout le compte', paid(0))] : []));
+    }
     tbody.replaceChildren(...(list.length
-      ? list.slice().reverse().map((t) => txRow(t, write, reload, rnotes))
+      ? list.slice().reverse().map((t) => txRow(t, write, reload, rnotes, client.members))
       : [h('tr', {}, h('td', { colspan: write ? 6 : 5 }, h('div', { class: 'empty' },
           transactions.length ? [h('strong', {}, 'Aucune opération ne correspond'), 'Modifiez ou effacez les filtres.']
             : [h('strong', {}, 'Aucune opération'), write ? 'Saisissez la première facture ou le premier versement avec « Nouvelle opération ».' : ''])))]));
@@ -100,7 +178,7 @@ export async function renderClient(main, id) {
       write ? h('th', {}, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
     tbody);
 
-  mount(main, head, notes,
+  mount(main, head, notes, membersBox,
     write || transactions.length ? h('div', { class: 'siege-actions' }, boxes.entryBtn, boxes.filterBtn, clearBtn,
       transactions.length ? reportButtons(() => printStatement(client, transactions, filterList(fb.state), fb.state)) : null) : null,
     boxes.entryBox, boxes.filterBox,
@@ -127,18 +205,22 @@ function printStatement(client, all, list, st) {
   if (st.from) { const b = balAt((t) => t.date < st.from); summary.push([`Solde au ${fdate(st.from)} (début)`, balanceText(b), balanceCls(b)]); }
   if (st.to) { const b = balAt((t) => t.date <= st.to); summary.push([`Solde au ${fdate(st.to)} (fin)`, balanceText(b), balanceCls(b)]); }
   summary.push(['Solde actuel', balanceText(client.balance), balanceCls(client.balance)]);
+  const withMember = client.members.length > 0 || list.some((t) => t.member); // colonne « Membre » d'un compte commun
+  const col = (v) => (withMember ? [v] : []);
   return ({
     title: `Relevé de compte · ${client.name}`,
     filename: fileName('Releve', client.name, st.from && fdate(st.from).replace(/\//g, '-'), st.to && fdate(st.to).replace(/\//g, '-')),
-    info: [['Ville', client.city], ['Téléphone', client.phone], ['E-mail', client.email], ['N°CC', client.ncc]],
-    filters: filtersText(st, { typeNames: typeLabel }),
+    info: [['Ville', client.city], ['Téléphone', client.phone], ['E-mail', client.email], ['N°CC', client.ncc],
+      ...(client.members.length ? [['Membres', client.members.map((m) => m.name).join(', ')]] : [])],
+    filters: filtersText(st, { typeNames: typeLabel })
+      + (st.member ? `   ·   Membre : ${st.member === '0' ? 'tout le compte' : client.members.find((m) => String(m.id) === st.member)?.name || all.find((t) => String(t.member_id) === st.member)?.member || ''}` : ''),
     summary,
     sections: [{
-      columns: [{ label: 'Date' }, { label: 'Type' }, { label: 'Désignation' }, { label: 'Montant (F CFA)', align: 'r' }, { label: 'Solde', align: 'r' }],
-      rows: list.map((t) => [fdate(t.date), opLabel(t), t.designation,
+      columns: [{ label: 'Date' }, { label: 'Type' }, ...col({ label: 'Membre' }), { label: 'Désignation' }, { label: 'Montant (F CFA)', align: 'r' }, { label: 'Solde', align: 'r' }],
+      rows: list.map((t) => [fdate(t.date), opLabel(t), ...col(t.member || ''), t.designation,
         { text: (t.sign < 0 ? '−' : '+') + fmt(t.amount), cls: t.sign < 0 ? 'credit' : '' },
         { text: balanceText(t.balance), cls: t.balance < 0 ? 'credit' : '' }]),
-      foot: list.length ? [[`${list.length} opération${list.length > 1 ? 's' : ''}`, '', 'Total de la sélection',
+      foot: list.length ? [[`${list.length} opération${list.length > 1 ? 's' : ''}`, '', ...col(''), 'Total de la sélection',
         { text: (net < 0 ? '−' : '+') + fmt(Math.abs(net)), cls: net < 0 ? 'credit' : 'debt' }, '']] : [],
     }],
   });
@@ -146,7 +228,7 @@ function printStatement(client, all, list, st) {
 
 function amountClass(t) { return t.sign < 0 ? 'credit' : ''; }
 
-function txRow(t, write, reload, rnotes = {}) {
+function txRow(t, write, reload, rnotes = {}, members = []) {
   const cell = (col, content, cls = '') => {
     const note = t.notes?.[col];
     const td = h('td', { class: `${cls} ${note ? 'has-note' : ''}` }, content);
@@ -162,7 +244,7 @@ function txRow(t, write, reload, rnotes = {}) {
   const openSiege = () => { seedFilter('siegeMois', { from: '', to: '' }); location.hash = `#/siege/${t.date.slice(0, 7)}`; };
   const tr = h('tr', { class: write || siegeLinked ? 'clickable' : '', 'data-v': t.amount * t.sign },
     cell('date', fdate(t.date), 'amount op-date'),
-    cell('designation', [opTag(t), ' ', h('span', { class: 'strong' }, t.designation)], 'op-desig'),
+    cell('designation', [opTag(t), ' ', h('span', { class: 'strong' }, t.designation), t.member ? h('span', { class: 'tag member-tag' }, icon('user'), t.member) : null], 'op-desig'),
     cell('amount', (t.sign < 0 ? '−' : '+') + fmt(t.amount), `r amount strong op-amount ${amountClass(t)}`),
     h('td', { class: `r amount op-bal ${t.balance < 0 ? 'credit' : 'muted'}` }, t.balance < 0 ? null : h('span', { class: 'op-bal-k' }, 'Solde '), t.balance < 0 ? `Avoir ${fmt(-t.balance)}` : fmt(t.balance)),
     write ? h('td', { class: 'r op-act' }, h('div', { class: 'row-actions' },
@@ -170,14 +252,14 @@ function txRow(t, write, reload, rnotes = {}) {
         { label: 'Voir dans le compte siège', onClick: openSiege },
         { label: 'Notes de la ligne', onClick: () => notesDialog(t, reload) },
       ] : [
-        { label: 'Corriger l’opération', onClick: () => editTx(t, reload, remove) },
+        { label: 'Corriger l’opération', onClick: () => editTx(t, reload, remove, members) },
         { label: 'Notes de la ligne', onClick: () => notesDialog(t, reload) },
         { label: 'Supprimer', danger: true, onClick: remove },
       ]); }))) : null,
     noteCell('tx', t.id, rnotes, write, `${t.designation} du ${fdate(t.date)}`));
   // Un versement impayé se modifie dans le compte siège, d'où il vient
   if (siegeLinked) tr.title = 'Versement impayé saisi dans le compte siège : cliquez pour l’y retrouver.';
-  if (write || siegeLinked) tr.addEventListener('click', (e) => { if (!e.target.closest('button, a')) (siegeLinked ? openSiege() : editTx(t, reload, remove)); });
+  if (write || siegeLinked) tr.addEventListener('click', (e) => { if (!e.target.closest('button, a')) (siegeLinked ? openSiege() : editTx(t, reload, remove, members)); });
   return tr;
 }
 
@@ -277,14 +359,16 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
   };
 }
 
-function entryBar(clientId, reload) {
+function entryBar(clientId, reload, members = []) {
   const f = txFields();
+  const by = members.length ? memberSelect(members) : null;
   const submitBtn = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), 'Ajouter l’opération');
   f.desigWrap.classList.add('op-desig');
   const form = h('form', { class: 'op-form', 'aria-label': 'Nouvelle opération' },
     h('div', { class: 'field op-types' }, h('span', {}, 'Type'), f.type),
     h('div', { class: 'op-row op-top' },
       h('label', { class: 'field op-day' }, h('span', {}, 'Date'), f.date),
+      by ? h('label', { class: 'field op-member' }, h('span', {}, 'Fait par'), by) : null,
       f.desigWrap,
       h('label', { class: 'field op-amount' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
     h('div', { class: 'op-foot' }, submitBtn));
@@ -292,6 +376,7 @@ function entryBar(clientId, reload) {
     e.preventDefault();
     let v;
     try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
+    if (by) v.member_id = Number(by.value) || null;
     submitBtn.disabled = true;
     const ok = await attempt(() => POST(`/clients/${clientId}/transactions`, v), `${typeLabel[v.type]} ${v.designation} enregistré(e)`);
     submitBtn.disabled = false;
@@ -307,12 +392,14 @@ function entryBar(clientId, reload) {
   return form;
 }
 
-function editTx(t, reload, remove) {
+function editTx(t, reload, remove, members = []) {
   const f = txFields(t);
+  const by = members.length || t.member_id ? memberSelect(members, t) : null;
   modal({
     title: 'Corriger l’opération', wide: true,
     body: [
       h('div', { class: 'field' }, h('span', {}, 'Type'), f.type), f.desigWrap,
+      by ? h('label', { class: 'field' }, h('span', {}, 'Fait par'), by) : null,
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
         h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
         h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
@@ -321,6 +408,7 @@ function editTx(t, reload, remove) {
       remove ? { label: 'Supprimer', class: 'btn-danger push-left', onClick: (close) => { close(); remove(); } } : null,
       { label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
       let v; try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
+      if (by) v.member_id = Number(by.value) || null;
       if (await attempt(() => PATCH(`/transactions/${t.id}`, v), 'Opération modifiée')) { close(); reload(); }
     } }].filter(Boolean),
   });
@@ -370,7 +458,7 @@ export function editClient(c, cities, reload) {
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
         h('label', { class: 'field' }, h('span', {}, 'E-mail'), email),
         h('label', { class: 'field' }, h('span', {}, 'N°CC'), ncc)),
-      h('label', { class: 'check' }, small, 'Petit client (sur une seule ligne, dans la page Petits clients de la ville)'),
+      c.members?.length ? null : h('label', { class: 'check' }, small, 'Petit client (sur une seule ligne, dans la page Petits clients de la ville)'),
       h('label', { class: 'field' }, h('span', {}, 'Note sur le client'), notes),
     ],
     actions: [{ label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {

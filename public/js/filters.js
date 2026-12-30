@@ -204,8 +204,8 @@ export function matchStatus(balance, st) {
   return true;
 }
 export const norm = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[\s  ]/g, '');
-// Une opération correspond au texte si sa désignation ou son montant le contient
-export const matchTx = (t, st) => !st.q || norm(t.designation).includes(norm(st.q)) || String(t.amount).includes(norm(st.q));
+// Une opération correspond au texte si sa désignation, son membre (compte commun) ou son montant le contient
+export const matchTx = (t, st) => !st.q || norm(t.member).includes(norm(st.q)) || norm(t.designation).includes(norm(st.q)) || String(t.amount).includes(norm(st.q));
 
 export function periodLabel(st) {
   if (st.from && st.to) return st.from === st.to ? `le ${fdate(st.from)}` : `du ${fdate(st.from)} au ${fdate(st.to)}`;

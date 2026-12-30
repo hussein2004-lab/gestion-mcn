@@ -380,14 +380,18 @@ api.get('/clients/overview', A.can('clients', 'read'), (req, res) => {
   const cities = db.prepare('SELECT * FROM cities ORDER BY position, name').all();
   const clients = db.prepare(`SELECT c.*, ${balanceSql} AS balance FROM clients c ORDER BY c.name COLLATE NOCASE`).all();
   // Opérations de tous les clients : la page filtre les tableaux par période / type sans autre requête
-  const allTx = db.prepare(`SELECT t.id, t.client_id, t.date, t.type, t.designation, t.amount, t.sign, t.kind FROM transactions t
+  const allTx = db.prepare(`SELECT t.id, t.client_id, t.date, t.type, t.designation, t.amount, t.sign, t.kind, t.member_id, m.name AS member
+                            FROM transactions t LEFT JOIN client_members m ON m.id=t.member_id
                             ORDER BY t.date, t.id`).all();
   const txBy = {};
   for (const t of allTx) (txBy[t.client_id] ||= []).push(t);
+  const membersBy = {};
+  for (const m of db.prepare('SELECT id, client_id, name FROM client_members WHERE active=1 ORDER BY id').all()) (membersBy[m.client_id] ||= []).push({ id: m.id, name: m.name });
+  const full = (c) => ({ ...c, entries: txBy[c.id] || [], members: membersBy[c.id] || [] });
   const out = cities.map((ci) => ({
     ...ci,
-    clients: clients.filter((c) => c.city_id === ci.id && !c.is_small).map((c) => ({ ...c, entries: txBy[c.id] || [] })),
-    small: clients.filter((c) => c.city_id === ci.id && c.is_small).map((c) => ({ ...c, entries: txBy[c.id] || [] })),
+    clients: clients.filter((c) => c.city_id === ci.id && !c.is_small).map(full),
+    small: clients.filter((c) => c.city_id === ci.id && c.is_small).map(full),
   }));
   res.json({ cities: out });
 });
@@ -461,14 +465,65 @@ function cleanEmail(v) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw httpError(400, 'Adresse e-mail invalide');
   return e;
 }
+// ---------- Comptes communs : plusieurs clients sur une seule page ----------
+const activeMembers = (clientId) => db.prepare('SELECT id, name FROM client_members WHERE client_id=? AND active=1 ORDER BY id').all(clientId);
+// Enregistre la liste complète des membres : [{ id?, name }]. Liste vide : le compte redevient celui d'un seul client.
+function saveMembers(clientId, list) {
+  if (!Array.isArray(list)) throw httpError(400, 'Liste des membres invalide');
+  const wanted = list.map((m) => ({ id: Number(m?.id) || null, name: str(m?.name, 100) })).filter((m) => m.name);
+  if (wanted.length === 1) throw httpError(400, 'Un compte commun a au moins 2 membres');
+  if (wanted.length > 50) throw httpError(400, 'Un compte commun a au plus 50 membres');
+  const key = (s) => s.toLocaleLowerCase('fr');
+  if (new Set(wanted.map((m) => key(m.name))).size !== wanted.length) throw httpError(400, 'Deux membres portent le même nom');
+  const known = db.prepare('SELECT * FROM client_members WHERE client_id=?').all(clientId);
+  const keep = new Set();
+  for (const m of wanted) {
+    if (m.id && (keep.has(m.id) || !known.some((k) => k.id === m.id && k.active))) throw httpError(400, 'La liste des membres a changé : rechargez la page');
+    // Un ancien membre ajouté de nouveau retrouve ses opérations
+    const old = m.id ? null : known.find((k) => !k.active && key(k.name) === key(m.name));
+    const id = m.id || old?.id;
+    if (id) { db.prepare('UPDATE client_members SET name=?, active=1 WHERE id=?').run(m.name, id); keep.add(id); }
+    else db.prepare('INSERT INTO client_members(client_id,name) VALUES (?,?)').run(clientId, m.name);
+  }
+  for (const k of known) {
+    if (!k.active || keep.has(k.id)) continue;
+    if (db.prepare('SELECT 1 FROM transactions WHERE member_id=? LIMIT 1').get(k.id)) db.prepare('UPDATE client_members SET active=0 WHERE id=?').run(k.id);
+    else db.prepare('DELETE FROM client_members WHERE id=?').run(k.id);
+  }
+}
+// Membre d'une opération : vide (tout le compte) ou un membre de ce compte (oldId : déjà sur l'opération, même s'il a été retiré)
+function memberFor(clientId, value, oldId = null) {
+  if (!value) return null;
+  const m = db.prepare('SELECT id, active FROM client_members WHERE id=? AND client_id=?').get(Number(value) || 0, clientId);
+  if (!m || (!m.active && m.id !== oldId)) throw httpError(400, 'Ce membre ne fait pas partie du compte');
+  return m.id;
+}
+api.put('/clients/:id/members', A.can('clients', 'write'), wrap((req, res) => {
+  const c = db.prepare('SELECT id, is_small FROM clients WHERE id=?').get(req.params.id);
+  if (!c) throw httpError(404, 'Client introuvable');
+  if (c.is_small) throw httpError(400, 'Créez d’abord la page de ce petit client');
+  tx(() => saveMembers(c.id, req.body.members));
+  res.json({ members: activeMembers(c.id) });
+}));
+
 api.post('/clients', A.can('clients', 'write'), wrap((req, res) => {
   const name = str(req.body.name, 100);
   if (!name) throw httpError(400, 'Nom du client requis');
   if (!db.prepare('SELECT 1 FROM cities WHERE id=?').get(req.body.city_id)) throw httpError(400, 'Ville inconnue');
-  const r = db.prepare('INSERT INTO clients(city_id,name,is_small,phone,email,ncc,notes) VALUES (?,?,?,?,?,?,?)')
-    .run(req.body.city_id, name, req.body.is_small ? 1 : 0, str(req.body.phone, 40) || null,
-      cleanEmail(req.body.email), str(req.body.ncc, 40) || null, str(req.body.notes, 2000) || null);
-  res.json({ id: Number(r.lastInsertRowid) });
+  const group = req.body.members !== undefined;
+  if (group && req.body.is_small) throw httpError(400, 'Un compte commun a sa propre page : il ne peut pas être un petit client');
+  const id = tx(() => {
+    const r = db.prepare('INSERT INTO clients(city_id,name,is_small,phone,email,ncc,notes) VALUES (?,?,?,?,?,?,?)')
+      .run(req.body.city_id, name, req.body.is_small ? 1 : 0, str(req.body.phone, 40) || null,
+        cleanEmail(req.body.email), str(req.body.ncc, 40) || null, str(req.body.notes, 2000) || null);
+    const newId = Number(r.lastInsertRowid);
+    if (group) {
+      saveMembers(newId, req.body.members);
+      if (!activeMembers(newId).length) throw httpError(400, 'Un compte commun a au moins 2 membres');
+    }
+    return newId;
+  });
+  res.json({ id, members: activeMembers(id) });
 }));
 
 api.get('/clients/search', A.can('clients', 'read'), (req, res) => {
@@ -493,17 +548,18 @@ api.get('/transactions', A.can('clients', 'read'), (req, res) => {
   const q = str(req.query.q, 80);
   if (q) {
     const digits = q.replace(/[\s  ]/g, '');
-    where.push("(c.name LIKE ? OR c.phone LIKE ? OR c.ncc LIKE ? OR t.designation LIKE ? OR REPLACE(t.designation, ' ', '') LIKE ? OR CAST(t.amount AS TEXT) = ?)");
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${digits}%`, digits);
+    where.push("(c.name LIKE ? OR c.phone LIKE ? OR c.ncc LIKE ? OR t.designation LIKE ? OR m.name LIKE ? OR REPLACE(t.designation, ' ', '') LIKE ? OR CAST(t.amount AS TEXT) = ?)");
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${digits}%`, digits);
   }
   const LIMIT = 2000;
   const rows = db.prepare(`SELECT t.id, t.client_id, t.date, t.type, t.designation, t.amount, t.sign, t.kind,
-                                  c.name AS client, c.is_small, ci.name AS city
+                                  c.name AS client, c.is_small, ci.name AS city, m.name AS member
                            FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id
+                           LEFT JOIN client_members m ON m.id=t.member_id
                            ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
                            ORDER BY t.date DESC, t.id DESC LIMIT ${LIMIT + 1}`).all(...args);
   const totals = db.prepare(`SELECT CASE WHEN t.kind IN ('impaye','frais_impaye') THEN 'impaye' ELSE t.type END AS type, SUM(t.amount*t.sign) s, COUNT(*) n
-                             FROM transactions t JOIN clients c ON c.id=t.client_id
+                             FROM transactions t JOIN clients c ON c.id=t.client_id LEFT JOIN client_members m ON m.id=t.member_id
                              ${where.length ? 'WHERE ' + where.join(' AND ') : ''} GROUP BY 1`).all(...args);
   res.json({ rows: rows.slice(0, LIMIT), truncated: rows.length > LIMIT, totals });
 });
@@ -511,17 +567,19 @@ api.get('/transactions', A.can('clients', 'read'), (req, res) => {
 api.get('/clients/:id', A.can('clients', 'read'), wrap((req, res) => {
   const c = db.prepare(`SELECT c.*, ci.name AS city FROM clients c JOIN cities ci ON ci.id=c.city_id WHERE c.id=?`).get(req.params.id);
   if (!c) throw httpError(404, 'Client introuvable');
-  const txs = db.prepare(`SELECT t.*, u.name AS author FROM transactions t LEFT JOIN users u ON u.id=t.created_by
+  const txs = db.prepare(`SELECT t.*, u.name AS author, m.name AS member FROM transactions t LEFT JOIN users u ON u.id=t.created_by
+                          LEFT JOIN client_members m ON m.id=t.member_id
                           WHERE t.client_id=? ORDER BY t.date, t.id`).all(c.id);
   let run = 0;
   const rows = txs.map((t) => { run += t.amount * t.sign; return { ...t, notes: parseJSON(t.notes), balance: run }; });
-  res.json({ client: { ...c, balance: run }, transactions: rows });
+  res.json({ client: { ...c, balance: run, members: activeMembers(c.id) }, transactions: rows });
 }));
 
 api.patch('/clients/:id', A.can('clients', 'write'), wrap((req, res) => {
   const c = db.prepare('SELECT * FROM clients WHERE id=?').get(req.params.id);
   if (!c) throw httpError(404, 'Client introuvable');
   const b = req.body;
+  if (b.is_small && !c.is_small && activeMembers(c.id).length) throw httpError(400, 'Un compte commun a sa propre page : il ne peut pas être un petit client');
   db.prepare('UPDATE clients SET name=?, city_id=?, is_small=?, phone=?, email=?, ncc=?, notes=? WHERE id=?').run(
     b.name !== undefined ? (str(b.name, 100) || c.name) : c.name,
     b.city_id !== undefined ? b.city_id : c.city_id,
@@ -566,9 +624,10 @@ function checkAvoir(clientId, amount, exceptId = 0) {
 api.post('/clients/:id/transactions', A.can('clients', 'write'), wrap((req, res) => {
   if (!db.prepare('SELECT 1 FROM clients WHERE id=?').get(req.params.id)) throw httpError(404, 'Client introuvable');
   const t = txFromBody(req.body, getSettings());
+  const member = memberFor(req.params.id, req.body.member_id);
   if (t.type === 'retrait') checkAvoir(req.params.id, t.amount);
-  const r = db.prepare('INSERT INTO transactions(client_id,date,type,designation,amount,sign,kind,created_by) VALUES (?,?,?,?,?,?,?,?)')
-    .run(req.params.id, t.date, t.type, t.designation, t.amount, t.sign, t.kind, req.user.id);
+  const r = db.prepare('INSERT INTO transactions(client_id,date,type,designation,amount,sign,kind,member_id,created_by) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(req.params.id, t.date, t.type, t.designation, t.amount, t.sign, t.kind, member, req.user.id);
   res.json({ id: Number(r.lastInsertRowid) });
 }));
 
@@ -586,8 +645,9 @@ api.patch('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
   if (req.body.type !== undefined) {
     const t = txFromBody({ ...old, ...req.body, sign: req.body.sign ?? old.sign }, getSettings());
     if (t.type === 'retrait' && (old.type !== 'retrait' || t.amount > old.amount)) checkAvoir(old.client_id, t.amount, old.id);
-    db.prepare('UPDATE transactions SET date=?, type=?, designation=?, amount=?, sign=?, kind=? WHERE id=?')
-      .run(t.date, t.type, t.designation, t.amount, t.sign, t.kind, old.id);
+    const member = req.body.member_id === undefined ? old.member_id : memberFor(old.client_id, req.body.member_id, old.member_id);
+    db.prepare('UPDATE transactions SET date=?, type=?, designation=?, amount=?, sign=?, kind=?, member_id=? WHERE id=?')
+      .run(t.date, t.type, t.designation, t.amount, t.sign, t.kind, member, old.id);
   }
   res.json({ ok: true });
 }));
@@ -858,8 +918,8 @@ function cahier(date) {
       UNION SELECT COALESCE(cahier_date, date) FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) < ?1)`).get(date).d;
 
   const book = db.prepare('SELECT * FROM daybook WHERE date=?').get(date) || { date, total_factures: 0, note: '' };
-  const clientLines = (type) => db.prepare(`SELECT t.id, t.amount, t.designation, t.created_at, c.id AS client_id, c.name AS client, c.is_small, ci.name AS city
-      FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id
+  const clientLines = (type) => db.prepare(`SELECT t.id, t.amount, t.designation, t.created_at, c.id AS client_id, c.name AS client, c.is_small, ci.name AS city, m.name AS member
+      FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id LEFT JOIN client_members m ON m.id=t.member_id
       WHERE t.type=? AND t.date=? ORDER BY t.id`).all(type, date);
   const versements = clientLines('versement');
   // Retraits d'avoir des clients : dans la rubrique « Retraits de salaires », comme les avances
@@ -982,6 +1042,8 @@ api.put('/row-notes/:kind/:ref', wrap((req, res) => {
   res.json({ note });
 }));
 
+// « Compte · Membre · Désignation » d'une opération client
+const clientLine = (r) => [r.client, r.member, r.designation].filter(Boolean).join(' · ');
 // Toutes les lignes du cahier sur une période (pour la recherche et les filtres)
 api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
   const from = isDate(req.query.from) ? req.query.from : '0000-01-01';
@@ -989,16 +1051,16 @@ api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
   const lines = [];
   db.prepare('SELECT date, total_factures FROM daybook WHERE total_factures > 0 AND date BETWEEN ? AND ?').all(from, to)
     .forEach((r) => lines.push({ date: r.date, kind: 'factures', designation: 'Total des factures du jour', amount: r.total_factures }));
-  db.prepare(`SELECT t.id, t.date, t.amount, t.designation, c.id AS client_id, c.name AS client FROM transactions t
-              JOIN clients c ON c.id=t.client_id WHERE t.type='versement' AND t.date BETWEEN ? AND ?`).all(from, to)
-    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'versement', designation: `${r.client} · ${r.designation}`, client_id: r.client_id, amount: r.amount }));
+  db.prepare(`SELECT t.id, t.date, t.amount, t.designation, c.id AS client_id, c.name AS client, m.name AS member FROM transactions t
+              JOIN clients c ON c.id=t.client_id LEFT JOIN client_members m ON m.id=t.member_id WHERE t.type='versement' AND t.date BETWEEN ? AND ?`).all(from, to)
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'versement', designation: clientLine(r), client_id: r.client_id, amount: r.amount }));
   db.prepare('SELECT id, date, category, designation, amount FROM expenses WHERE date BETWEEN ? AND ?').all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'depense', category: r.category, designation: r.designation, amount: r.amount }));
   db.prepare('SELECT id, date, designation, amount, red FROM salary_withdrawals WHERE date BETWEEN ? AND ?').all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', designation: r.designation, amount: r.amount, red: Boolean(r.red) }));
-  db.prepare(`SELECT t.id, t.date, t.amount, t.designation, c.id AS client_id, c.name AS client FROM transactions t
-              JOIN clients c ON c.id=t.client_id WHERE t.type='retrait' AND t.date BETWEEN ? AND ?`).all(from, to)
-    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', avoir: true, designation: `${r.client} · ${r.designation}`, client_id: r.client_id, amount: r.amount }));
+  db.prepare(`SELECT t.id, t.date, t.amount, t.designation, c.id AS client_id, c.name AS client, m.name AS member FROM transactions t
+              JOIN clients c ON c.id=t.client_id LEFT JOIN client_members m ON m.id=t.member_id WHERE t.type='retrait' AND t.date BETWEEN ? AND ?`).all(from, to)
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', avoir: true, designation: clientLine(r), client_id: r.client_id, amount: r.amount }));
   db.prepare(`SELECT o.id, o.date, o.type, o.amount, o.designation, e.id AS employee_id, e.name AS employee FROM employee_ops o
               JOIN employees e ON e.id=o.employee_id WHERE o.type IN ('avance','bon') AND o.date BETWEEN ? AND ?`).all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', op: r.type, designation: [r.employee, r.designation].filter(Boolean).join(' · '), employee_id: r.employee_id, amount: r.amount }));

@@ -96,7 +96,7 @@ export async function renderCahier(main, date) {
     const who = h('a', { class: 'who', href: `#/clients/${v.client_id}` }, v.client);
     bubble(who, () => h('div', {},
       h('div', { class: 'b-title' }, v.client), h('div', { class: 'b-sub' }, `${v.is_small ? 'Petit client, ' : ''}${v.city}, saisi à ${v.created_at.slice(11, 16)}`)));
-    return h('div', { class: 'slip-line', 'data-v': v.amount }, h('span', { class: 'tag versement' }, 'Versement'), h('span', {}, who, h('span', { class: 'muted' }, ` ${v.designation}`)), h('span'), h('span', { class: 'amount' }, fcfa(v.amount)));
+    return h('div', { class: 'slip-line', 'data-v': v.amount }, h('span', { class: 'tag versement' }, 'Versement'), h('span', {}, who, h('span', { class: 'muted' }, ` ${[v.member, v.designation].filter(Boolean).join(' · ')}`)), h('span'), h('span', { class: 'amount' }, fcfa(v.amount)));
   });
 
   // ---------- Sorties ----------
@@ -128,7 +128,7 @@ export async function renderCahier(main, date) {
     bubble(who, () => h('div', {},
       h('div', { class: 'b-title' }, r.client), h('div', { class: 'b-sub' }, `${r.is_small ? 'Petit client, ' : ''}${r.city}, saisi à ${r.created_at.slice(11, 16)}`)));
     salLines.push(h('div', { class: 'slip-line', 'data-v': r.amount }, h('span', { class: 'tag retrait' }, 'Retrait d’avoir'),
-      h('span', {}, who, h('span', { class: 'muted' }, ` ${r.designation}`)), h('span'), h('span', { class: 'amount' }, fcfa(r.amount))));
+      h('span', {}, who, h('span', { class: 'muted' }, ` ${[r.member, r.designation].filter(Boolean).join(' · ')}`)), h('span'), h('span', { class: 'amount' }, fcfa(r.amount))));
   });
 
   // Avances et bons : saisis dans la page Salariés, ils se corrigent là-bas

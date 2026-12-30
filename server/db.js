@@ -266,6 +266,16 @@ if (!txCols.includes('kind')) db.exec('ALTER TABLE transactions ADD COLUMN kind 
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
 }
+// Compte commun : plusieurs clients sur une seule page et un seul solde. Une opération peut porter le membre qui l'a faite.
+// Un membre retiré qui a déjà des opérations est gardé (active = 0) : son nom reste dans l'historique.
+db.exec(`CREATE TABLE IF NOT EXISTS client_members (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_members_client ON client_members(client_id);`);
+if (!txCols.includes('member_id')) db.exec('ALTER TABLE transactions ADD COLUMN member_id INTEGER REFERENCES client_members(id) ON DELETE SET NULL');
 // Versement à la banque reporté dans le cahier à un autre jour (la date du compte siège ne change pas)
 const siegeCols = db.prepare('PRAGMA table_info(siege_entries)').all().map((c) => c.name);
 if (!siegeCols.includes('cahier_date')) db.exec('ALTER TABLE siege_entries ADD COLUMN cahier_date TEXT');

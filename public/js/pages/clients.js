@@ -4,7 +4,7 @@ import { mount,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
 import { filterBar, filterHead, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
-import { editClient, promoteBtn, txFields } from './client.js';
+import { editClient, promoteBtn, txFields, membersEditor, memberSelect } from './client.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 
 // Soldes du bas de page masqués (•••••) avec le bouton œil ; le choix est retenu sur ce poste
@@ -79,8 +79,8 @@ export async function renderClients(main) {
     // Période / type / nomenclature : seuls les clients ayant des opérations correspondantes restent
     const pick = periodPick(shown, st);
     // Un n° de facture (ou une désignation) trouve aussi le client qui a cette opération
-    const nameHits = q && shown.some((ci) => [...ci.clients, ...ci.small].some((c) => clientHit(c, q)));
-    const match = (c) => matchStatus(c.balance, st) && (pick ? pick.has(c.id) : (!q || clientHit(c, q) || docHit(c, q)));
+    const nameHits = q && shown.some((ci) => [...ci.clients, ...ci.small].some((c) => clientHit(c, q) || memberHit(c, q)));
+    const match = (c) => matchStatus(c.balance, st) && (pick ? pick.has(c.id) : (!q || clientHit(c, q) || memberHit(c, q) || docHit(c, q)));
 
     // Pendant une recherche ou un filtre d'opérations, on ne garde que les villes concernées
     const visible = q || pick ? shown.filter((c) => [...c.clients, ...c.small].some(match)) : shown;
@@ -203,7 +203,14 @@ function moveItems(city, cities, reload) {
 function quickEntry(cities, reload) {
   const all = cities.flatMap((ci) => [...ci.clients, ...ci.small].map((c) => ({ ...c, city: ci.name })))
     .sort((a, b) => a.name.localeCompare(b.name, 'fr') || a.is_small - b.is_small);
-  const picker = clientPicker(all, cities, reload);
+  // Compte commun choisi : on peut dire quel membre fait l'opération
+  let by = null;
+  const byWrap = h('label', { class: 'field op-member', hidden: true });
+  const picker = clientPicker(all, cities, (c, member) => {
+    by = c?.members?.length ? memberSelect(c.members, { member_id: member?.id }) : null;
+    byWrap.hidden = !by;
+    byWrap.replaceChildren(...(by ? [h('span', {}, 'Fait par'), by] : []));
+  });
   const f = txFields({ type: JSON.parse(sessionStorage.getItem('lastEntry') || 'null')?.type || 'facture' });
   const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), 'Ajouter l’opération');
   f.desigWrap.classList.add('op-desig');
@@ -211,6 +218,7 @@ function quickEntry(cities, reload) {
     h('div', { class: 'field op-types' }, h('span', {}, 'Type'), f.type),
     h('div', { class: 'op-row op-top' },
       h('div', { class: 'field op-client' }, h('span', {}, 'Client'), picker.el),
+      byWrap,
       h('label', { class: 'field op-day' }, h('span', {}, 'Date'), f.date),
       f.desigWrap,
       h('label', { class: 'field op-amount' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
@@ -221,12 +229,13 @@ function quickEntry(cities, reload) {
     if (!c) { toast('Choisissez le client', 'error'); picker.focus(); return; }
     let v;
     try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
+    if (by) v.member_id = Number(by.value) || null;
     btn.disabled = true;
     const ok = await attempt(() => POST(`/clients/${c.id}/transactions`, v));
     btn.disabled = false;
     if (!ok) return;
     sessionStorage.setItem('lastEntry', JSON.stringify({ type: v.type, date: v.date }));
-    toastLink(`${opLabel(v)} ${v.designation} de ${fcfa(v.amount)} ajouté(e) à ${c.name}${c.is_small ? ' (petit client)' : ''}`, `#/clients/${c.id}`);
+    toastLink(`${opLabel(v)} ${v.designation} de ${fcfa(v.amount)} ajouté(e) à ${c.name}${v.member_id ? `, par ${c.members.find((m) => m.id === v.member_id)?.name}` : ''}${c.is_small ? ' (petit client)' : ''}`, `#/clients/${c.id}`);
     await reload();
   });
   return form;
@@ -239,8 +248,50 @@ function toastLink(msg, href) {
   setTimeout(() => t.remove(), 6000);
 }
 
+// Nouveau client : un seul client, ou un compte commun (plusieurs clients, une seule page et un seul solde).
+// city : ville déjà connue ; sinon on la choisit (et le petit client est proposé). then(client créé)
+function newClientDialog(cities, { name = '', city = null }, then) {
+  const nameLabel = h('span');
+  const input = h('input', { class: 'input', value: name, maxlength: '100', autofocus: true });
+  const citySel = city ? null : h('select', { class: 'select input' }, cities.map((ci) => h('option', { value: ci.id }, ci.name)));
+  const small = h('input', { type: 'checkbox' });
+  const smallRow = city ? null : h('label', { class: 'check' }, small, 'Petit client (une seule ligne, dans la page Petits clients)');
+  const ed = membersEditor();
+  const kind = segmented([['un', 'Un seul client'], ['commun', 'Compte commun']], 'un', () => sync());
+  const groupBox = h('div', { class: 'members-box' }, ed.el,
+    h('p', { class: 'xs muted', style: { margin: 0 } }, 'Les membres partagent une seule page et un seul solde. À chaque versement, vous pourrez dire qui l’a fait.'));
+  function sync() {
+    const group = kind.get() === 'commun';
+    nameLabel.textContent = group ? 'Nom du compte (facultatif)' : 'Nom du client';
+    input.placeholder = group ? 'Sinon, les noms des membres' : '';
+    groupBox.hidden = !group;
+    if (smallRow) smallRow.hidden = group;
+  }
+  sync();
+  modal({
+    title: city ? `Nouveau client à ${city.name}` : 'Nouveau client',
+    body: [h('div', { class: 'field' }, h('span', {}, 'Type de compte'), kind),
+      h('label', { class: 'field' }, nameLabel, input),
+      citySel ? h('label', { class: 'field' }, h('span', {}, 'Ville'), citySel) : null, smallRow, groupBox],
+    actions: [{ label: 'Annuler' }, { label: 'Créer le client', class: 'btn-primary', submit: true, onClick: async (close) => {
+      const group = kind.get() === 'commun';
+      const members = group ? ed.get() : [];
+      if (group && members.length < 2) return toast('Un compte commun a au moins 2 membres', 'error');
+      const names = members.map((m) => m.name);
+      const label = input.value.trim() || (group ? `${names.slice(0, -1).join(', ')} et ${names.at(-1)}`.slice(0, 100) : '');
+      if (!label) return input.focus();
+      const ci = city || cities.find((x) => x.id === Number(citySel.value));
+      const isSmall = !group && small.checked;
+      const r = await attempt(() => POST('/clients', { name: label, city_id: ci.id, is_small: isSmall, ...(group ? { members } : {}) }), `${label} ajouté à ${ci.name}`);
+      if (!r) return;
+      close();
+      then({ id: r.id, name: label, is_small: isSmall ? 1 : 0, city: ci.name, balance: 0, members: r.members || [] });
+    } }],
+  });
+}
+
 // Champ client : saisie avec suggestions + liste complète. Les petits clients sont signalés, avec leur ville.
-function clientPicker(all, cities, reload) {
+function clientPicker(all, cities, onChoose) {
   let chosen = null, active = -1, shown = [];
   const input = h('input', { class: 'input', placeholder: 'Nom du client…', autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-label': 'Client' });
   const toggle = h('button', { type: 'button', class: 'picker-toggle', 'aria-label': 'Ouvrir la liste des clients', tabindex: '-1' }, icon('down'));
@@ -250,24 +301,28 @@ function clientPicker(all, cities, reload) {
 
   const label = (c) => `${c.name}${c.is_small ? ' · petit client' : ''} · ${c.city}`;
   function choose(c) {
+    // Trouvé par le nom d'un membre : ce membre est proposé tout de suite
+    const nq = norm(input.value);
+    const found = nq ? (c.members || []).filter((m) => norm(m.name).includes(nq)) : [];
     chosen = c;
+    onChoose(c, found.length === 1 ? found[0] : null);
     input.value = c ? c.name : '';
     close();
     badge.hidden = !c;
     if (c) badge.replaceChildren(
-      c.is_small ? h('span', { class: 'tag small-tag' }, 'Petit client') : h('span', { class: 'tag' }, 'Client avec fiche'),
+      c.is_small ? h('span', { class: 'tag small-tag' }, 'Petit client') : h('span', { class: 'tag' }, c.members?.length ? 'Compte commun' : 'Client avec fiche'),
       h('span', {}, c.city),
       h('span', { class: `num ${c.balance > 0 ? 'debt' : c.balance < 0 ? 'credit' : 'muted'}` }, c.balance < 0 ? `Avoir ${fmt(-c.balance)}` : c.balance > 0 ? `Doit ${fmt(c.balance)}` : 'Soldé'));
   }
   function open(q) {
     const nq = norm(q);
-    shown = all.filter((c) => !nq || norm(c.name).includes(nq) || norm(c.phone).includes(nq) || norm(c.ncc).includes(nq));
+    shown = all.filter((c) => !nq || norm(c.name).includes(nq) || norm(c.phone).includes(nq) || norm(c.ncc).includes(nq) || memberHit(c, nq));
     const exact = all.some((c) => norm(c.name) === nq);
     const items = shown.map((c, i) => h('div', { class: `picker-item ${i === active ? 'on' : ''}`, role: 'option', 'aria-selected': String(i === active),
       onmousedown: (e) => { e.preventDefault(); choose(c); } },
       h('span', { class: 'strong' }, c.name),
       c.is_small ? h('span', { class: 'tag small-tag' }, 'Petit client') : null,
-      h('span', { class: 'muted xs' }, c.city),
+      h('span', { class: 'muted xs' }, [c.city, ...(c.members || []).map((m) => m.name)].join(' · ')),
       h('span', { class: `num xs ${c.balance > 0 ? 'debt' : c.balance < 0 ? 'credit' : 'muted'}`, style: { marginLeft: 'auto' } }, c.balance ? fmt(Math.abs(c.balance)) : '')));
     if (q.trim() && !exact) items.push(h('div', { class: 'picker-item create', role: 'option', onmousedown: (e) => { e.preventDefault(); createClient(q.trim()); } },
       icon('plus'), `Créer le client « ${q.trim()} »`));
@@ -278,24 +333,11 @@ function clientPicker(all, cities, reload) {
     list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
   }
   function close() { list.hidden = true; input.setAttribute('aria-expanded', 'false'); active = -1; }
-  async function createClient(name) {
+  function createClient(name) {
     close();
-    const city = h('select', { class: 'select input' }, cities.map((ci) => h('option', { value: ci.id }, ci.name)));
-    const small = h('input', { type: 'checkbox' });
-    modal({
-      title: `Créer le client « ${name} »`,
-      body: [h('label', { class: 'field' }, h('span', {}, 'Ville'), city), h('label', { class: 'check' }, small, 'Petit client (une seule ligne, dans la page Petits clients)')],
-      actions: [{ label: 'Annuler' }, { label: 'Créer le client', class: 'btn-primary', submit: true, onClick: async (closeM) => {
-        const r = await attempt(() => POST('/clients', { name, city_id: Number(city.value), is_small: small.checked }), `${name} créé`);
-        if (!r) return;
-        closeM();
-        const c = { id: r.id, name, is_small: small.checked ? 1 : 0, city: cities.find((ci) => ci.id === Number(city.value)).name, balance: 0 };
-        all.push(c);
-        choose(c);
-      } }],
-    });
+    newClientDialog(cities, { name }, (c) => { all.push(c); choose(c); });
   }
-  input.addEventListener('input', () => { chosen = null; badge.hidden = true; active = 0; open(input.value); });
+  input.addEventListener('input', () => { if (chosen) onChoose(null); chosen = null; badge.hidden = true; active = 0; open(input.value); });
   input.addEventListener('focus', () => { if (!chosen) open(input.value); });
   input.addEventListener('blur', () => setTimeout(close, 120));
   input.addEventListener('keydown', (e) => {
@@ -346,7 +388,7 @@ function moveCell(m) {
   return h('td', { class: `r amount ${m.net > 0 ? 'debt' : m.net < 0 ? 'credit' : 'muted'}`, title: `${m.n} opération${m.n > 1 ? 's' : ''}` },
     signed(m.net), h('span', { class: 'pill solde' }, `${m.n} op.`));
 }
-const clientMatch = (st) => { const q = norm(st.q); return (c) => (!q || clientHit(c, q)) && matchStatus(c.balance, st); };
+const clientMatch = (st) => { const q = norm(st.q); return (c) => (!q || clientHit(c, q) || memberHit(c, q)) && matchStatus(c.balance, st); };
 
 // Impression / PDF de la page Clients : opérations trouvées puis liste des clients affichés
 async function printClients(cities, st) {
@@ -373,7 +415,7 @@ async function printClients(cities, st) {
     sections.push({
       heading: `${title} (${count})`,
       columns: [{ label: 'Date' }, { label: 'Client' }, { label: 'Ville' }, { label: 'Type' }, { label: 'Désignation' }, { label: 'Montant (F CFA)', align: 'r' }],
-      rows: data.rows.map((t) => [fdate(t.date), t.client + (t.is_small ? ' (petit)' : ''), t.city, opLabel(t), t.designation,
+      rows: data.rows.map((t) => [fdate(t.date), t.client + (t.is_small ? ' (petit)' : t.member ? ` (${t.member})` : ''), t.city, opLabel(t), t.designation,
         { text: (t.sign < 0 ? '−' : '+') + fmt(t.amount), cls: t.sign < 0 ? 'credit' : '' }]),
       foot: data.rows.length ? [['', '', '', '', 'Total', { text: (net < 0 ? '−' : '+') + fmt(Math.abs(net)), cls: net < 0 ? 'credit' : 'debt' }]] : [],
       note: data.truncated ? 'Seules les 2 000 opérations les plus récentes sont listées ; les totaux portent sur toutes.' : '',
@@ -433,7 +475,7 @@ function opsPanel({ rows, truncated, totals }, st, notes = {}) {
         h('td', { class: 'amount' }, fdate(t.date)),
         h('td', {}, h('a', { href: `#/clients/${t.client_id}` }, t.client), t.is_small ? h('span', { class: 'tag', style: { marginLeft: '6px' } }, 'Petit') : null),
         h('td', { class: 'muted' }, t.city),
-        h('td', {}, opTag(t), ' ', h('span', { class: 'strong' }, t.designation)),
+        h('td', {}, opTag(t), ' ', h('span', { class: 'strong' }, t.designation), t.member ? h('span', { class: 'tag member-tag' }, icon('user'), t.member) : null),
         h('td', { class: `r amount strong ${t.sign < 0 ? 'credit' : ''}` }, (t.sign < 0 ? '−' : '+') + fmt(t.amount)),
         noteCell('tx', t.id, notes, write, `${t.designation} du ${fdate(t.date)}`)))))) 
       : h('div', { class: 'empty' }, h('strong', {}, 'Aucune opération trouvée'), 'Essayez une autre période ou un autre type.'),
@@ -442,6 +484,7 @@ function opsPanel({ rows, truncated, totals }, st, notes = {}) {
 }
 
 // Le texte cherché correspond au nom, au téléphone, à l'e-mail ou au N°CC du client
+const memberHit = (c, q) => (c.members || []).some((m) => norm(m.name).includes(q));
 const docHit = (c, q) => (c.entries || []).some((t) => norm(t.designation).includes(q));
 const clientHit = (c, q) => [c.name, c.phone, c.email, c.ncc].some((v) => norm(v).includes(q));
 
@@ -496,16 +539,14 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
       h('div', { class: 'city-icon', 'aria-hidden': 'true' }, icon('store')),
       h('div', { class: 'city-title' }, h('h2', { title: city.name }, city.name),
         h('span', { class: 'count-pill' }, `${n} client${n > 1 ? 's' : ''}`)),
-      write ? iconBtn('plus', `Ajouter un client à ${city.name}`, async () => {
-        const name = (await promptDialog(`Nouveau client à ${city.name}`, 'Nom du client', '', 'Ajouter'))?.trim();
-        if (name && await attempt(() => POST('/clients', { name, city_id: city.id, is_small: false }), `${name} ajouté à ${city.name}`)) reload();
-      }, 'city-add') : null,
+      write ? iconBtn('plus', `Ajouter un client à ${city.name}`, () => newClientDialog(cities, { city }, reload), 'city-add') : null,
       menuBtn),
     h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Client'), h('th', { class: 'r' }, pick ? 'Opérations (F CFA)' : 'Montant (F CFA)'), noteHead())),
       h('tbody', {}, clients.length ? clients.map((c) => h('tr', { class: 'row-link', 'data-v': val(c),
         onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${c.id}`; } },
-        h('td', { class: 'c-name', title: c.name }, h('a', { href: `#/clients/${c.id}` }, c.name)),
+        h('td', { class: 'c-name', title: c.name }, h('a', { href: `#/clients/${c.id}` }, c.name),
+          c.members?.length ? h('div', { class: 'city-members' }, icon('users'), h('span', {}, c.members.map((m) => m.name).join(', '))) : null),
         pick ? moveCell(pick.get(c.id)) : balanceCell(c.balance),
         noteCell('client', c.id, notes, write, c.name)))
         : h('tr', {}, h('td', { colspan: 3, class: 'muted xs' }, filtered ? 'Aucun client ne correspond.' : 'Aucun client dans cette ville.')))),
