@@ -82,6 +82,9 @@ Sans boîte mail réglée, l'envoi est impossible : le gérant donne un nouveau 
 - **Compte commun** : plusieurs clients partagent une seule page et un seul solde (bouton + d'une ville, ou menu d'un client existant). Il a au moins
   2 membres. Chaque opération est faite par un membre ou par tout le compte ; le nom suit dans l'historique, le cahier de jour et les relevés.
   Un membre retiré garde ses anciennes opérations ; ajouté de nouveau sous le même nom, il les retrouve.
+  Le solde d'un membre compte seulement les opérations à son nom ; les soldes des membres et celui de « tout le compte » s'additionnent.
+- **Cacher les montants** (œil du header, ou Alt+M) : tous les montants du site deviennent des points, calendrier compris, et le restent sur ce poste.
+  Un clic sur un montant le montre seul. Excel, PDF et impression gardent les vrais montants.
 - **Versements clients du cahier** : tous les versements saisis dans les fiches clients à cette date.
 - **Compte siège** : un versement est normal, « consommation interne » ou « dépenses ». Les trois se déduisent du solde,
   mais seul le versement normal a un type de paiement et sort de la caisse du cahier de jour ; la banque se choisit pour un chèque ou un virement.

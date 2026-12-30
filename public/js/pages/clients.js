@@ -1,7 +1,7 @@
 import { mount,
   h, GET, POST, PATCH, PUT, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, promptDialog,
   popMenu, bubble, segmented, amountInput, dateInput, parseAmount, toast, typeLabel, state, kindOf, opTag, opLabel,
-  rowNotes, noteHead, noteCell,
+  rowNotes, noteHead, noteCell, money,
 } from '../core.js';
 import { filterBar, filterHead, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
 import { editClient, promoteBtn, txFields, membersEditor, memberSelect } from './client.js';
@@ -688,7 +688,7 @@ function smallRow(c, entries, write, reload, cities, notes = {}) {
       style: k ? { boxShadow: `inset 0 0 0 1.5px ${k.color}`, background: `${k.color}22` } : null,
       onclick: write ? () => amountDialog(c, reload, t) : null },
       ['Facture', 'Retour', 'Retrait espèce', 'Autre', state.settings.label_versement, k?.name].includes(t.designation) ? null : h('span', { class: 'chip-ref' }, t.designation),
-      (t.sign < 0 ? '−' : '+') + fmt(t.amount));
+      money((t.sign < 0 ? '−' : '+') + fmt(t.amount)));
     return bubble(chip, () => h('div', {}, h('div', { class: 'b-title' }, `${opLabel(t)} : ${t.designation}`), h('div', { class: 'b-sub' }, fdate(t.date))));
   });
   const hidden = c.entries.length - entries.length;

@@ -1,4 +1,4 @@
-import { h, $, icon, emblem, bulles, state, GET, POST, toast, canRead, popMenu } from './core.js';
+import { h, $, icon, emblem, bulles, state, GET, POST, toast, canRead, popMenu, moneyHidden, toggleMoney } from './core.js';
 import { renderDashboard } from './pages/dashboard.js';
 import { renderClients, renderSmallClients } from './pages/clients.js';
 import { renderClient } from './pages/client.js';
@@ -243,6 +243,8 @@ const NAV = [
 ];
 
 let mainEl, navEl, subEl;
+let drawEye = () => {}; // bouton œil : cacher ou afficher les montants de tout le site
+window.addEventListener('montants', () => drawEye());
 function renderShell() {
   navEl = h('nav', { class: 'nav', 'aria-label': 'Navigation principale' });
   subEl = h('nav', { class: 'subnav', 'aria-label': 'Pages du compte siège', hidden: true });
@@ -256,8 +258,17 @@ function renderShell() {
     { label: 'Paramètres et mot de passe', onClick: () => { location.hash = '#/parametres'; } },
     { label: 'Se déconnecter', onClick: logout },
   ]));
+  const eyeSlot = h('div', { class: 'money-eye' });
+  drawEye = () => {
+    const off = moneyHidden();
+    const label = off ? 'Afficher les montants' : 'Cacher les montants';
+    const focused = eyeSlot.contains(document.activeElement);
+    eyeSlot.replaceChildren(h('button', { type: 'button', class: off ? 'on' : '', 'aria-label': label, title: `${label} (Alt+M)`, onclick: toggleMoney }, icon(off ? 'eyeOff' : 'eye')));
+    if (focused) eyeSlot.firstChild.focus();
+  };
+  drawEye();
   root.replaceChildren(h('div', { class: 'shell' },
-    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND('Clients, dettes et caisse')), navEl, chip, subEl),
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND('Clients, dettes et caisse')), navEl, eyeSlot, chip, subEl),
     mainEl,
     state.me.is_owner && !state.online ? diskButton() : null)); // en bas à gauche de l'écran
   buildNav();

@@ -187,14 +187,15 @@ function opFields(employees, ops, init = {}) {
     const ym = (date.value || localToday()).slice(0, 7);
     const e = employees.find((x) => x.id === Number(who.value));
     const r = e && monthOf(e, ops.filter((o) => o.id !== init.id), ym);
-    hint.textContent = [{ avance: `Déduite du salaire de ${low(ym)}. Ajoutée au cahier de jour.`, bon: 'S’ajoute à son crédit, sans toucher au salaire. Ajouté au cahier de jour.',
+    const say = (text) => hint.replaceChildren(h('span', {}, text)); // les montants suivent le bouton œil
+    say([{ avance: `Déduite du salaire de ${low(ym)}. Ajoutée au cahier de jour.`, bon: 'S’ajoute à son crédit, sans toucher au salaire. Ajouté au cahier de jour.',
       retenue: `Déduite du salaire de ${low(ym)} et de son crédit. N’apparaît pas dans le cahier de jour.` }[t],
-      r ? `Reste à payer : ${fcfa(r.payer)}. Crédit : ${fcfa(r.fin)}.` : ''].filter(Boolean).join(' ');
+      r ? `Reste à payer : ${fcfa(r.payer)}. Crédit : ${fcfa(r.fin)}.` : ''].filter(Boolean).join(' '));
     // Avance trop grande : on montre le partage avant d'enregistrer
     const n = parseAmount(amount.value) || 0;
     const rest = r ? Math.max(0, r.payer) : 0;
     const over = Boolean(r) && t === 'avance' && n > rest;
-    if (over) hint.textContent = rest ? `Plus que le reste du salaire de ${low(ym)} : ${fcfa(rest)} en avance et ${fcfa(n - rest)} en bon.` : `Il ne reste rien sur le salaire de ${low(ym)} : les ${fcfa(n)} seront un bon.`;
+    if (over) say(rest ? `Plus que le reste du salaire de ${low(ym)} : ${fcfa(rest)} en avance et ${fcfa(n - rest)} en bon.` : `Il ne reste rien sur le salaire de ${low(ym)} : les ${fcfa(n)} seront un bon.`);
     hint.classList.toggle('sal-split', over);
   }
   who.addEventListener('change', sync);

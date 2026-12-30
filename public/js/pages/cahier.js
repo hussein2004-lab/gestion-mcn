@@ -1,8 +1,7 @@
 import { mount,
   h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, fdateLong, addDays, icon, iconBtn, attempt, canWrite, canRead,
   confirmDialog, bubble, amountInput, parseAmount, toast, localToday, modal, segmented,
-  rowNotes, noteHead, noteCell,
-} from '../core.js';
+  rowNotes, noteHead, noteCell, money } from '../core.js';
 import { filterBar, filterHead, periodLabel, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
@@ -175,7 +174,7 @@ export async function renderCahier(main, date) {
           h('div', { class: 'slip-lines' }, versLines.length ? versLines : empty('Aucun versement client ce jour.')))),
       group('g-out', 'Sorties', `− ${fcfa(sorties)}`,
         sec('−', 'Dépenses', t.depenses, null,
-          catSums.length ? h('div', { class: 'cat-sums' }, catSums.map(([k, l, v]) => h('span', { class: `tag cat-${k}` }, `${l} : ${fmt(v)}`))) : null,
+          catSums.length ? h('div', { class: 'cat-sums' }, catSums.map(([k, l, v]) => h('span', { class: `tag cat-${k}` }, `${l} : `, money(fmt(v))))) : null,
           h('div', { class: 'slip-lines' }, expLines.length ? expLines : (write ? null : empty('Aucune dépense ce jour.'))),
           write ? expenseForm(date, reload) : null),
         sec('−', 'Retraits de salaires', t.salaires, `Les avances et les bons sont repris automatiquement de la page Salariés, les retraits d’avoir des fiches clients.${write ? ' Le drapeau met un salaire en rouge.' : ''}`,
@@ -185,7 +184,7 @@ export async function renderCahier(main, date) {
           h('div', { class: 'slip-lines' }, bankLines.length ? bankLines : empty('Aucun versement à la banque ce jour.')))),
       h('section', { class: 'slip-note' }, h('label', { class: 'field' }, h('span', {}, 'Note du jour'), note)),
       h('div', { class: 'fond-formula' },
-        `Calcul : ${fmt(t.precedent)} + ${fmt(t.factures)} + ${fmt(t.versements)} − ${fmt(t.depenses)} − ${fmt(t.salaires)} − ${fmt(t.banque)} = ${fmt(t.fond)} F`)));
+        'Calcul : ', money(fmt(t.precedent)), ' + ', money(fmt(t.factures)), ' + ', money(fmt(t.versements)), ' − ', money(fmt(t.depenses)), ' − ', money(fmt(t.salaires)), ' − ', money(fmt(t.banque)), ' = ', money(fcfa(t.fond)))));
 
   mount(main, head, h('div', { class: 'cahier-page' }, monthPanel(month, date, go), day));
 }

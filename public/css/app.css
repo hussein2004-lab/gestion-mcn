@@ -1486,6 +1486,7 @@ table.grid:not(.stack-sm, .client-ops):not(:has(tfoot)) tbody tr:last-child td, 
 .members-box[hidden], .op-member[hidden] { display: none; }
 .op-row > .op-member { flex: 0 1 200px; }
 .members-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; margin-bottom: 16px; }
+.members-panel p { flex-basis: 100%; order: 1; margin: 0; }
 .members-panel h2 { font-size: var(--fs-lg); font-weight: 700; }
 .member-chips { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; min-width: 0; }
 .member-chip { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); font-size: var(--fs-sm); overflow-wrap: anywhere; }
@@ -1494,3 +1495,28 @@ table.grid:not(.stack-sm, .client-ops):not(:has(tfoot)) tbody tr:last-child td, 
 .city-members { display: flex; align-items: flex-start; gap: 5px; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
 .city-members svg { width: 13px; height: 13px; flex: none; margin-top: 2px; }
 @media (max-width: 640px) { .op-row > .op-member { flex: 1 1 100%; } }
+
+/* ---------- Cacher les montants : bouton œil du header ---------- */
+.money-eye { flex: none; margin-left: auto; }
+.money-eye button { width: 42px; height: 42px; display: grid; place-items: center; border: 1px solid var(--head-line); border-radius: 50%; background: rgba(255,255,255,.1); color: #fff; cursor: pointer; }
+.money-eye button:hover { background: rgba(255,255,255,.22); }
+.money-eye button.on { background: #F2C14E; border-color: #F2C14E; color: #2F4A6E; }
+.money-eye svg { width: 22px; height: 22px; }
+.masked .m:not(.on) { cursor: pointer; border-radius: 6px; }
+.masked .m:not(.on) > .v { display: none; }
+.masked .m:not(.on)::after { content: '•••••'; letter-spacing: 1px; color: var(--ink-2); }
+.masked .m:not(.on):hover { background: var(--primary-soft); }
+/* Bas de la page Clients : ses propres boutons œil, déjà ouverts un par un */
+.masked .secret .m:not(.on) > .v { display: inline; }
+.masked .secret .m:not(.on)::after { content: none; }
+.masked .solde-eye { display: none; }
+/* Montants enregistrés dans un champ : visibles quand on clique dedans, et dans les fenêtres de saisie */
+.masked .amount-input.is-saved:not(:focus) { -webkit-text-security: disc; }
+.masked :is(.modal, .op-box) .amount-input.is-saved:not(:focus) { -webkit-text-security: none; }
+.topbar .money-eye + .user-chip { margin-left: 0; }
+/* Téléphone : titre et bouton sur une ligne, puis un membre par ligne */
+@media (max-width: 640px) {
+  .members-panel h2 { flex: 1; }
+  .member-chips { flex: 1 0 100%; order: 1; }
+  .member-chip { width: 100%; }
+}

@@ -62,6 +62,8 @@ function membersDialog(client, reload) {
   });
 }
 
+// Solde d'un membre : ses opérations seulement (0 : celles au nom de tout le compte). Leur total est le solde du compte.
+const memberBalance = (list, mid) => list.filter((t) => (t.member_id || 0) === mid).reduce((a, t) => a + t.amount * t.sign, 0);
 const COLS = { date: 'Date', designation: 'Désignation', amount: 'Montant' };
 
 export async function renderClient(main, id) {
@@ -110,6 +112,7 @@ export async function renderClient(main, id) {
   const membersEl = isGroup ? h('div', { class: 'member-chips' }) : null;
   const membersBox = isGroup ? h('section', { class: 'panel members-panel', 'aria-label': 'Membres du compte' },
     h('h2', {}, 'Membres'), membersEl,
+    h('p', { class: 'xs muted' }, 'Le solde d’un membre compte seulement les opérations faites à son nom.'),
     write ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => membersDialog(client, reload) }, icon('users'), 'Ajouter ou retirer') : null) : null;
   // Membres proposés dans les filtres : les actuels, et les anciens qui ont des opérations
   const people = [...client.members];
@@ -149,9 +152,14 @@ export async function renderClient(main, id) {
       autre ? tot('autre', 'Autre', autre, autre < 0 ? '−' : '+') : null] : []).filter(Boolean));
     if (isGroup) {
       const paid = (mid) => sumType(list.filter((t) => (t.member_id || 0) === mid), 'versement');
-      const chip = (name, v) => h('div', { class: 'member-chip' }, h('span', { class: 'strong' }, name), h('span', { class: `num ${v ? 'credit' : 'muted'}` }, v ? `a versé ${fcfa(v)}` : 'aucun versement'));
-      membersEl.replaceChildren(...people.filter((m) => client.members.includes(m) || paid(m.id)).map((m) => chip(m.name, paid(m.id))),
-        ...(paid(0) ? [chip('Tout le compte', paid(0))] : []));
+      const chip = (name, mid) => {
+        const v = paid(mid), solde = memberBalance(transactions, mid);
+        return h('div', { class: 'member-chip' }, h('span', { class: 'strong' }, name),
+          h('span', { class: 'muted' }, v ? ['a versé ', h('b', { class: 'num' }, fcfa(v))] : 'aucun versement'),
+          h('span', { class: solde > 0 ? 'debt' : solde < 0 ? 'credit' : 'muted' }, solde ? [solde > 0 ? 'doit ' : 'avoir ', h('b', { class: 'num' }, fcfa(Math.abs(solde)))] : 'soldé'));
+      };
+      membersEl.replaceChildren(...people.map((m) => chip(m.name, m.id)),
+        ...(transactions.some((t) => !t.member_id) ? [chip('Au nom de tout le compte', 0)] : []));
     }
     tbody.replaceChildren(...(list.length
       ? list.slice().reverse().map((t) => txRow(t, write, reload, rnotes, client.members))
@@ -204,6 +212,11 @@ function printStatement(client, all, list, st) {
   if (sum('autre')) summary.push(['Autre', `${sum('autre') < 0 ? '−' : '+'}${fmt(Math.abs(sum('autre')))}`]);
   if (st.from) { const b = balAt((t) => t.date < st.from); summary.push([`Solde au ${fdate(st.from)} (début)`, balanceText(b), balanceCls(b)]); }
   if (st.to) { const b = balAt((t) => t.date <= st.to); summary.push([`Solde au ${fdate(st.to)} (fin)`, balanceText(b), balanceCls(b)]); }
+  if (client.members.length) {
+    const names = new Map(client.members.map((m) => [m.id, m.name]));
+    for (const t of all) if (!names.has(t.member_id || 0)) names.set(t.member_id || 0, t.member ? `${t.member} (retiré)` : 'tout le compte');
+    for (const [mid, name] of names) { const b = memberBalance(all, mid); summary.push([`Solde ${name}`, balanceText(b), balanceCls(b)]); }
+  }
   summary.push(['Solde actuel', balanceText(client.balance), balanceCls(client.balance)]);
   const withMember = client.members.length > 0 || list.some((t) => t.member); // colonne « Membre » d'un compte commun
   const col = (v) => (withMember ? [v] : []);

@@ -198,3 +198,6 @@ html:not([data-theme]) .cal-table th, html:not([data-theme]) .cal-table thead { 
 .grp-nom { flex: 1; min-width: 0; font: inherit; font-size: 15px; font-weight: 800; color: #1F2A37; padding: 6px 8px; margin-left: -8px; border: 1.5px solid transparent; border-radius: 8px; background: transparent; }
 .grp-nom:hover { border-color: #E3E8ED; background: #fff; }
 .grp-del { color: #D1302F !important; }
+
+/* Montants cachés avec le bouton œil de Gestion */
+@media screen { .montants-caches :is(.mnt, .amount-tag, .nl-row-amount, .nl-stat.money .nl-stat-val, .nl-stat.pending .nl-stat-val) { -webkit-text-security: disc; } }

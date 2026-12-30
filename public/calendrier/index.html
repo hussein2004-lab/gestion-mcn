@@ -15,6 +15,12 @@
   <link rel="apple-touch-icon" href="/img/logo-192.png">
   <!-- Applique le thème enregistré AVANT le rendu (évite tout clignotement) -->
   <script>
+    // Bouton œil de Gestion : les montants sont cachés ici aussi
+    (function () {
+      function cacher() { try { document.documentElement.classList.toggle('montants-caches', localStorage.getItem('montantsCaches') === '1'); } catch (e) { } }
+      cacher();
+      window.addEventListener('storage', function (e) { if (e.key === 'montantsCaches') cacher(); });
+    })();
     try { var _t = localStorage.getItem('mcn-theme'); if (_t && _t !== 'light') document.documentElement.setAttribute('data-theme', _t); } catch (e) { }
     /* La page doit TOUJOURS s'ouvrir EN HAUT : on désactive la restauration de défilement
        du navigateur, et on force le haut au chargement (avec quelques relances pour
@@ -5048,7 +5054,7 @@
     <div class="detail-item"><div class="detail-label">Type</div><div class="detail-value"><span class="type-tag ${t.id}">${escapeHtml(t.label)}</span></div></div>
     <div class="detail-item"><div class="detail-label">Horaire</div><div class="detail-value">${timeStr}</div></div>
     <div class="detail-item"><div class="detail-label">Statut</div><div class="detail-value">${statutHtml}</div></div>
-    <div class="detail-item"><div class="detail-label">Montant</div><div class="detail-value">${m ? formatMontant(m) : '<span style="color:var(--gray-400)">—</span>'}</div></div>
+    <div class="detail-item"><div class="detail-label">Montant</div><div class="detail-value">${m ? '<span class="mnt">' + formatMontant(m) + '</span>' : '<span style="color:var(--gray-400)">—</span>'}</div></div>
     <div class="detail-item"><div class="detail-label">Report auto</div><div class="detail-value">${n.rappel ? '<span class="badge-rappel">🔔 Activé</span>' : '<span style="color:var(--gray-400)">Désactivé</span>'}</div></div>
     <div class="detail-item"><div class="detail-label">Date</div><div class="detail-value">${formatDate(n.date)}</div></div>
     <div class="detail-item"><div class="detail-label">Notification</div><div class="detail-value">${escapeHtml(prevenirLabel(n))}</div></div>
@@ -5135,7 +5141,7 @@
             ? `<span class="reminder-time">${n.heureDebut}${n.heureFin ? ' – ' + n.heureFin : ''}</span>`
             : `<span class="reminder-time allday">Journée</span>`;
           const m = noteMontant(n);
-          const montant = m ? ` · <span style="font-family:var(--font-mono);font-size:12px;color:#047857;font-weight:600">${m.toLocaleString('fr-FR')} FCFA</span>` : '';
+          const montant = m ? ` · <span class="mnt" style="font-family:var(--font-mono);font-size:12px;color:#047857;font-weight:600">${m.toLocaleString('fr-FR')} FCFA</span>` : '';
           const mark = n.done ? '✓ ' : (isOverdue(n) ? '⚠ ' : (n.rappel ? '🔔 ' : ''));
           return `<div class="reminder-item ${t.id}" tabindex="0" role="button" onclick="closeModal('modal-day-notes'); showNoteDetail(${n.id});">
         ${time}
@@ -6031,7 +6037,7 @@
       const date = parseYmd(n.date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
       const lignes = [
         `<div class="hc-row"><span>📅</span>${escapeHtml(date)} · ${escapeHtml(horaire)}</div>`,
-        m ? `<div class="hc-row"><span>💰</span>${escapeHtml(formatMontant(m))}</div>` : '',
+        m ? `<div class="hc-row"><span>💰</span><span class="mnt">${escapeHtml(formatMontant(m))}</span></div>` : '',
         `<div class="hc-row"><span>🔔</span>${escapeHtml(prevenirLabel(n))}</div>`,
         n.serie ? `<div class="hc-row"><span>🔁</span>${escapeHtml(serieLabel(n))}</div>` : '',
         n.contenu ? `<div class="hc-note">${escapeHtml(truncate(n.contenu, 160))}</div>` : ''

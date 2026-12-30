@@ -16,11 +16,64 @@ export function h(tag, attrs = {}, ...children) {
   return el;
 }
 function append(el, children) {
+  const plain = NO_MASK.has(el.tagName);
   for (const c of children.flat(Infinity)) {
     if (c === null || c === undefined || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    if (c instanceof Node) el.append(c);
+    else if (plain) el.append(String(c));
+    else el.append(...withMoney(String(c), MONEY_CLASS.test(el.className)));
   }
 }
+
+// ---------- Montants cachés (bouton œil du header) ----------
+// Chaque montant affiché est mis à part dans <data class="m">. Quand les montants sont cachés, le CSS le remplace par des
+// points de longueur fixe : rien à redessiner, et la taille du montant ne se devine pas.
+const NO_MASK = new Set(['OPTION', 'TEXTAREA', 'TITLE', 'STYLE', 'SCRIPT', 'DATA']);
+const MONEY_CLASS = /(^|\s)(num|amount|value|total|dr-value)(\s|$)/;
+const MONEY = /(?:[+−-]\s?)?(?:\d{1,3}(?:\xa0\d{3})+(?: F\b)?|\d+ F\b)/g; // écrit par fmt() ou fcfa()
+const SMALL = /^(\s*(?:Avoir |Doit |Solde )?)([+−-]?\s?\d{1,3})(\s*)$/; // moins de 1 000, dans une case de montant
+export const money = (text) => h('data', { class: 'm' }, h('data', { class: 'v' }, text));
+function withMoney(text, isMoney) {
+  const small = isMoney && text.match(SMALL);
+  if (small) return [small[1], money(small[2]), small[3]].filter(Boolean);
+  const out = [];
+  let at = 0;
+  for (const m of text.matchAll(MONEY)) {
+    if (m.index > at) out.push(text.slice(at, m.index));
+    out.push(money(m[0]));
+    at = m.index + m[0].length;
+  }
+  if (at < text.length || !out.length) out.push(text.slice(at));
+  return out;
+}
+const MASK_KEY = 'montantsCaches'; // retenu sur ce poste ; le calendrier lit la même valeur
+export const moneyHidden = () => localStorage.getItem(MASK_KEY) === '1';
+function applyMask() {
+  document.body.classList.toggle('masked', moneyHidden());
+  document.querySelectorAll('.m.on').forEach((x) => x.classList.remove('on'));
+  window.dispatchEvent(new Event('montants'));
+}
+export function toggleMoney() {
+  localStorage.setItem(MASK_KEY, moneyHidden() ? '0' : '1');
+  applyMask();
+  if (moneyHidden()) toast('Montants cachés. Cliquez sur un montant pour le voir seul.');
+}
+applyMask();
+window.addEventListener('storage', (e) => { if (e.key === MASK_KEY) applyMask(); }); // autre onglet
+window.addEventListener('keydown', (e) => {
+  if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyM' && state.me) { e.preventDefault(); toggleMoney(); }
+});
+// Montant caché : un clic le montre seul (sans ouvrir la ligne ni la sélectionner), un autre le recache.
+// Dans une ligne ou un bouton qui s'ouvre, le clic suivant ouvre comme d'habitude.
+const maskedAt = (e) => (document.body.classList.contains('masked') && !e.target.closest?.('.secret, .picker-list, .menu') ? e.target.closest?.('.m') : null);
+window.addEventListener('mousedown', (e) => { const m = maskedAt(e); if (m && !m.classList.contains('on')) e.stopPropagation(); }, true);
+window.addEventListener('click', (e) => {
+  const m = maskedAt(e);
+  if (!m) return;
+  if (m.classList.contains('on')) { if (!m.closest('a, button, .clickable, .row-link')) m.classList.remove('on'); return; }
+  m.classList.add('on');
+  e.preventDefault(); e.stopPropagation();
+}, true);
 export const $ = (s, root = document) => root.querySelector(s);
 
 // Icônes (traits simples, 24×24)
@@ -125,6 +178,7 @@ export const localToday = () => {
 // Champ montant : espaces de milliers à la volée
 export function amountInput(attrs = {}) {
   const el = h('input', { class: 'input amount-input', inputmode: 'numeric', autocomplete: 'off', placeholder: '0', ...attrs });
+  if (attrs.value) { el.classList.add('is-saved'); el.addEventListener('input', () => el.classList.remove('is-saved')); } // montant déjà enregistré : caché avec les autres
   // Des chiffres seulement : lettres et symboles sont retirés aussitôt, même collés (un « − » au début reste permis)
   const clean = (v) => v.replace(/[−–]/g, '-').replace(/[.,](?=\d{3}(\D|$))/g, '').replace(/[^\d.,\s-]/g, '').replace(/(?!^)-/g, '');
   el.addEventListener('input', () => {
