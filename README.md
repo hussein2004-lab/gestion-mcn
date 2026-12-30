@@ -1,6 +1,6 @@
 # Gestion quincaillerie
 
-Application web : clients par ville, compte siège, cahier de jour et sous-admins.
+Application web : clients par ville, compte siège, cahier de jour, salariés et sous-admins.
 
 ## Lancer
 
@@ -90,12 +90,18 @@ Sans SMTP, le mot de passe s'affiche au gérant à la création du compte et le 
 - **Solde initial** (sous-onglet du compte siège) : solde au début du premier mois d'utilisation, repris en tête de ce mois. Aucune ligne
   ne peut être datée d'avant. On y saisit aussi la marge, la consommation interne, les dépenses et les versements (ou le chiffre d'affaires)
   faits depuis le dernier inventaire : ils comptent dans le bilan par inventaire, jamais dans le bilan par année ni dans le solde.
+- **Salariés**, mois par mois : une **avance** se déduit du salaire du mois ; un **bon** s'ajoute au crédit du salarié, sans toucher au salaire ;
+  une **retenue** se déduit du salaire du mois et du crédit. À payer = salaire − avances − retenues.
+  Crédit après retenue = crédit initial + bons − retenues ; il devient le crédit initial du mois suivant.
+  Une avance plus grande que le reste du salaire est partagée : le reste en avance, la différence en bon (tout en bon s'il ne reste rien).
+  Une retenue ne peut dépasser ni le reste du salaire, ni le crédit. La paie de fin de mois ne va pas dans le cahier de jour. Avances et bons apparaissent tout seuls dans le
+  cahier de jour (« Retraits de salaires »), pas les retenues. Un salaire modifié vaut à partir du mois choisi : les mois d'avant ne changent pas.
 - **Versements à la banque** : lignes « versement » du compte siège à cette date, sauf les chèques.
-- **Fond de caisse du jour** = factures du jour + versements clients − dépenses − retraits de salaires (retraits d'avoir des clients compris) − versements à la banque + fond de caisse précédent.
+- **Fond de caisse du jour** = factures du jour + versements clients − dépenses − retraits de salaires (avances et bons des salariés, retraits d'avoir des clients compris) − versements à la banque + fond de caisse précédent.
   Le fond précédent est le fond du dernier jour saisi (ou le fond initial défini dans Paramètres).
 
 ## Droits
 
-Le gérant a tous les droits. Chaque sous-admin reçoit, pour Clients, Compte siège et Cahier de jour : aucun accès, lecture ou écriture,
+Le gérant a tous les droits. Chaque sous-admin reçoit, pour Clients, Compte siège, Cahier de jour, Salariés et Calendrier : aucun accès, lecture ou écriture,
 plus deux options : gérer les sous-admins et modifier les nomenclatures (FACS, FRCC, libellé des versements).
 Un sous-admin ne peut jamais donner plus de droits qu'il n'en a.

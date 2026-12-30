@@ -4,6 +4,7 @@ import { renderClients, renderSmallClients } from './pages/clients.js';
 import { renderClient } from './pages/client.js';
 import { renderSiege, renderSiegeTab, siegeTabs } from './pages/siege.js';
 import { renderBilan } from './pages/bilan.js';
+import { renderSalaries, renderEmployee } from './pages/salaries.js';
 import { renderCahier, renderCahierSearch } from './pages/cahier.js';
 import { renderUsers } from './pages/users.js';
 import { renderSettings } from './pages/settings.js';
@@ -150,6 +151,7 @@ const NAV = [
   { href: '#/clients', label: 'Clients', icon: 'users', match: /^#\/clients/, perm: 'clients' },
   { href: '#/siege', label: 'Compte siège', icon: 'bank', match: /^#\/siege/, perm: 'siege' },
   { href: '#/cahier', label: 'Cahier de jour', icon: 'book', match: /^#\/cahier/, perm: 'cahier' },
+  { href: '#/salaries', label: 'Salariés', icon: 'cash', match: /^#\/salaries/, perm: 'salaries' },
   { href: '#/calendrier', label: 'Calendrier', icon: 'calendar', match: /^#\/calendrier/, perm: 'calendrier' },
   { sep: true },
   { href: '#/utilisateurs', label: 'Sous-admins', icon: 'shield', match: /^#\/utilisateurs/, flag: 'users' },
@@ -215,6 +217,8 @@ const ROUTES = [
   [/^#\/siege\/(marges|inventaire|solde-initial|listes)\/?$/, (m) => renderSiegeTab(mainEl, m[1])],
   [/^#\/cahier\/recherche$/, () => renderCahierSearch(mainEl)],
   [/^#\/cahier(?:\/(\d{4}-\d{2}-\d{2}))?$/, (m) => renderCahier(mainEl, m[1])],
+  [/^#\/salaries(?:\/(\d{4}-(?:0[1-9]|1[0-2])))?\/?$/, (m) => renderSalaries(mainEl, m[1])],
+  [/^#\/salaries\/employe\/(\d+)$/, (m) => renderEmployee(mainEl, Number(m[1]))],
   [/^#\/calendrier\/?$/, () => renderCalendrier(mainEl)],
   [/^#\/utilisateurs$/, () => renderUsers(mainEl)],
   [/^#\/parametres$/, () => renderSettings(mainEl, { logout, refreshShell })],

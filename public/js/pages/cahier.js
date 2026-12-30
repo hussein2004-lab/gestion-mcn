@@ -1,5 +1,5 @@
 import { mount,
-  h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, fdateLong, addDays, icon, iconBtn, attempt, canWrite,
+  h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, fdateLong, addDays, icon, iconBtn, attempt, canWrite, canRead,
   confirmDialog, bubble, amountInput, parseAmount, toast, localToday, modal, segmented,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
@@ -8,6 +8,7 @@ import { filtersText, fileName } from '../print.js';
 
 const CATS = [['generale', 'Dépenses générales'], ['journalier', 'Journalier'], ['dechargement', 'Déchargement'], ['gazoil', 'Gazoil']];
 const catLabel = Object.fromEntries(CATS);
+const SAL_OPS = { avance: 'Avance', bon: 'Bon' }; // opérations de la page Salariés
 const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
 const WEEK = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 
@@ -130,6 +131,11 @@ export async function renderCahier(main, date) {
       h('span', {}, who, h('span', { class: 'muted' }, ` ${r.designation}`)), h('span'), h('span', { class: 'amount' }, fcfa(r.amount))));
   });
 
+  // Avances et bons : saisis dans la page Salariés, ils se corrigent là-bas
+  (d.avances || []).forEach((o) => salLines.push(h('div', { class: 'slip-line', 'data-v': o.amount }, h('span', { class: `tag ${o.type}` }, SAL_OPS[o.type]),
+    h('span', {}, canRead('salaries') ? h('a', { class: 'who', href: `#/salaries/employe/${o.employee_id}` }, o.employee) : h('span', { class: 'strong' }, o.employee), h('span', { class: 'muted' }, ` ${o.designation}`)),
+    h('span'), h('span', { class: 'amount' }, fcfa(o.amount)))));
+
   const report = async (b, cancel, days = 1) => {
     const r = await attempt(() => POST(`/cahier/banque/${b.id}/report`, { cancel, days }));
     if (!r) return;
@@ -172,7 +178,7 @@ export async function renderCahier(main, date) {
           catSums.length ? h('div', { class: 'cat-sums' }, catSums.map(([k, l, v]) => h('span', { class: `tag cat-${k}` }, `${l} : ${fmt(v)}`))) : null,
           h('div', { class: 'slip-lines' }, expLines.length ? expLines : (write ? null : empty('Aucune dépense ce jour.'))),
           write ? expenseForm(date, reload) : null),
-        sec('−', 'Retraits de salaires', t.salaires, `Les retraits d’avoir sont repris automatiquement des fiches clients.${write ? ' Le drapeau met un salaire en rouge.' : ''}`,
+        sec('−', 'Retraits de salaires', t.salaires, `Les avances et les bons sont repris automatiquement de la page Salariés, les retraits d’avoir des fiches clients.${write ? ' Le drapeau met un salaire en rouge.' : ''}`,
           h('div', { class: 'slip-lines' }, salLines.length ? salLines : (write ? null : empty('Aucun retrait ce jour.'))),
           write ? salaryForm(date, reload) : null),
         sec('−', 'Versements à la banque', t.banque, h('span', {}, 'Repris automatiquement du ', h('a', { href: '#/siege' }, 'compte siège'), '.', write ? ' Les flèches ← → mettent un versement au jour précédent ou suivant, sans changer sa date au compte siège.' : ''),
@@ -291,19 +297,21 @@ const RUBRIQUES = [
   ['salaire', 'Retraits de salaires'],
   ['salaire-rouge', 'Retraits de salaires en rouge'],
   ['salaire-normal', 'Retraits de salaires (sans les rouges)'],
+  ['salaire-op', 'Avances et bons des salariés'],
   ['retrait-avoir', 'Retraits d’avoir des clients'],
   ['banque', 'Versements à la banque'],
 ];
 const rubLabel = Object.fromEntries(RUBRIQUES);
 const KIND = { factures: 'Factures', versement: 'Versement client', salaire: 'Salaire', banque: 'Banque' };
 const isIn = (l) => l.kind === 'factures' || l.kind === 'versement';
-const lineLabel = (l) => (l.kind === 'depense' ? catLabel[l.category] : l.avoir ? 'Retrait d’avoir' : l.kind === 'salaire' && l.red ? 'Salaire (rouge)' : KIND[l.kind]);
+const lineLabel = (l) => (l.kind === 'depense' ? catLabel[l.category] : l.avoir ? 'Retrait d’avoir' : l.op ? SAL_OPS[l.op] : l.kind === 'salaire' && l.red ? 'Salaire (rouge)' : KIND[l.kind]);
 function matchRub(l, r) {
   if (!r) return true;
   if (r === 'entrees') return isIn(l);
   if (r === 'sorties') return !isIn(l);
   if (r === 'salaire-rouge') return l.kind === 'salaire' && l.red;
   if (r === 'salaire-normal') return l.kind === 'salaire' && !l.red;
+  if (r === 'salaire-op') return Boolean(l.op);
   if (r === 'retrait-avoir') return Boolean(l.avoir);
   if (catLabel[r]) return l.kind === 'depense' && l.category === r;
   return l.kind === r;
@@ -318,11 +326,11 @@ export async function renderCahierSearch(main) {
   let data = { lines: [], fond_debut: 0, fond_fin: 0 };
   let loadedFor = null;
   // Note de fin de ligne : chaque rubrique garde ses notes avec la ligne d'origine (opération client, dépense…)
-  const NOTE_OF = [['versement', 'tx'], ['depense', 'depense'], ['salaire', 'salaire'], ['factures', 'factures'], ['banque', 'siege']];
+  const NOTE_OF = [['versement', 'tx'], ['depense', 'depense'], ['salaire', 'salaire'], ['factures', 'factures'], ['banque', 'siege'], ['op', 'salop']];
   let noteMaps = NOTE_OF.map(() => ({}));
   const writeNotes = canWrite('cahier');
   const lineNote = (l) => {
-    const i = NOTE_OF.findIndex(([k]) => k === (l.avoir ? 'versement' : l.kind)); // un retrait d'avoir est une opération client
+    const i = NOTE_OF.findIndex(([k]) => k === (l.avoir ? 'versement' : l.op ? 'op' : l.kind)); // un retrait d'avoir est une opération client
     if (i < 0) return h('td', { class: 'note-col' });
     const ref = l.kind === 'factures' ? l.date : l.kind === 'banque' ? `e${l.id}` : l.id;
     return noteCell(NOTE_OF[i][1], ref, noteMaps[i], writeNotes, `${lineLabel(l)} du ${fdate(l.date)}`);
@@ -365,6 +373,7 @@ export async function renderCahierSearch(main) {
       card('Total des dépenses', sum((l) => l.kind === 'depense'), 'debt', 'depense'),
       card('Retraits de salaires', sum((l) => l.kind === 'salaire'), 'debt', 'salaire'),
       card('Dont en rouge', sum((l) => l.kind === 'salaire' && l.red), 'debt red-card', 'salaire-rouge'),
+      card('Dont avances et bons', sum((l) => l.op), 'debt', 'salaire-op'),
       card('Dont retraits d’avoir', sum((l) => l.avoir), 'debt', 'retrait-avoir'),
       card('Versements à la banque', sum((l) => l.kind === 'banque'), 'debt', 'banque'),
       h('div', { class: 'cahier-card fond' }, h('span', {}, 'Fond de caisse début → fin'),
@@ -373,8 +382,8 @@ export async function renderCahierSearch(main) {
     const total = list.reduce((a, l) => a + signed(l), 0);
     tbody.replaceChildren(...(list.length ? list.map((l) => h('tr', { class: l.red ? 'sal-red' : '', 'data-v': signed(l) },
       h('td', { class: 'amount' }, h('a', { href: `#/cahier/${l.date}` }, fdate(l.date))),
-      h('td', {}, h('span', { class: `tag ${l.kind === 'depense' ? `cat-${l.category}` : l.avoir ? 'retrait' : ''}`, style: l.red ? { background: 'var(--debt-soft)', color: 'var(--debt)' } : null }, lineLabel(l))),
-      h('td', {}, l.client_id ? h('a', { href: `#/clients/${l.client_id}` }, l.designation) : (l.designation || h('span', { class: 'muted' }, 'Sans désignation'))),
+      h('td', {}, h('span', { class: `tag ${l.kind === 'depense' ? `cat-${l.category}` : l.avoir ? 'retrait' : l.op || ''}`, style: l.red ? { background: 'var(--debt-soft)', color: 'var(--debt)' } : null }, lineLabel(l))),
+      h('td', {}, l.client_id ? h('a', { href: `#/clients/${l.client_id}` }, l.designation) : l.employee_id && canRead('salaries') ? h('a', { href: `#/salaries/employe/${l.employee_id}` }, l.designation) : (l.designation || h('span', { class: 'muted' }, 'Sans désignation'))),
       h('td', { class: `r amount strong ${isIn(l) ? 'credit' : 'debt'}` }, `${isIn(l) ? '+' : '−'}${fmt(l.amount)}`),
       lineNote(l)))
       : [h('tr', {}, h('td', { colspan: 5 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne'), 'Essayez une autre période ou une autre rubrique.')))]));
@@ -415,6 +424,7 @@ function cahierReport(data, list, st) {
     summary.push(['Factures du jour', fmt(sum((l) => l.kind === 'factures'))], ['Versements clients', fmt(sum((l) => l.kind === 'versement')), 'credit']);
     for (const [k, l] of CATS) { const v = sum((x) => x.kind === 'depense' && x.category === k); if (v) summary.push([l, fmt(v), 'debt']); }
     summary.push(['Salaires', fmt(sum((l) => l.kind === 'salaire')), 'debt'], ['Dont en rouge', fmt(sum((l) => l.kind === 'salaire' && l.red)), 'debt'],
+      ['Dont avances et bons', fmt(sum((l) => l.op)), 'debt'],
       ['Dont retraits d’avoir', fmt(sum((l) => l.avoir)), 'debt'],
       ['Versements banque', fmt(sum((l) => l.kind === 'banque')), 'debt']);
   }

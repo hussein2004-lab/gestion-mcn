@@ -3,7 +3,7 @@ const bcrypt = require('bcryptjs');
 const { db } = require('./db');
 
 const SESSION_DAYS = 7;
-const MODULES = ['clients', 'siege', 'cahier', 'calendrier'];
+const MODULES = ['clients', 'siege', 'cahier', 'salaries', 'calendrier'];
 const LEVELS = ['none', 'read', 'write'];
 
 // Mot de passe simple : syllabes + 4 chiffres (ex. "bamoli4821")

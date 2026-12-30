@@ -1156,6 +1156,7 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .tone-amber { --c: 226, 125, 26; --c2: #FFCB6B; }
 .tone-violet { --c: 124, 77, 220; --c2: #D9C6FA; }
 .tone-green { --c: 30, 138, 76; --c2: #9ADBA6; }
+.tone-rose { --c: 200, 62, 104; --c2: #F7B9CB; }
 .tone-grey { --c: 107, 118, 133; --c2: #CBD5E1; }
 
 @media (max-width: 640px) {
@@ -1434,3 +1435,33 @@ body:has(> .modal-back) .hl-bar.sel-bar { z-index: 200; }
 .balance-box.credit-box { border-color: #86C29D; }
 .day-result { border-color: #DDAE55; }
 .grand-total { border-color: #4FA9B6; }
+
+/* ---------- Tous les tableaux comme une feuille Excel : un trait autour de chaque case ---------- */
+table.grid:not(.stack-sm, .client-ops) :is(th, td) { border-right: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
+table.grid:not(.stack-sm, .client-ops) tr > :last-child { border-right: 0; }
+table.grid:not(.stack-sm, .client-ops):not(:has(tfoot)) tbody tr:last-child td, table.grid:not(.stack-sm, .client-ops) tfoot tr:last-child td { border-bottom: 0; }
+@media (min-width: 641px) {
+  table.grid:is(.stack-sm, .client-ops) :is(th, td) { border-right: 1px solid var(--line-strong); border-bottom: 1px solid var(--line-strong); }
+  table.grid:is(.stack-sm, .client-ops) tr > :last-child { border-right: 0; }
+  table.grid:is(.stack-sm, .client-ops) tbody tr:last-child td { border-bottom: 0; }
+}
+
+/* ---------- Salariés ---------- */
+.tag.avance { background: #FFF1D6; color: #8A5A00; }
+.tag.bon { background: #E6EEFB; color: #2759A6; }
+.tag.retenue { background: #FBE3E0; color: #A93226; }
+.sal-panel { margin-bottom: 16px; }
+.sal-scroll { overflow-x: auto; }
+.sal-table .sal-name { white-space: nowrap; }
+.sal-table :is(th, td):has(.row-actions), .sal-table th:has(.sr-only) { width: 1%; text-align: center; }
+.sal-table .sal-pay { background: #EAF7EF; }
+.op-form .op-three > .seg { grid-template-columns: repeat(3, 1fr); }
+.op-row > .sal-who, .op-row > .sal-why { flex: 1 1 200px; }
+.sal-hint { margin: 0 auto 0 0; }
+.sal-hint.sal-split { color: #8A5A00; font-weight: 600; }
+
+/* Accueil à 7 rubriques : quatre par ligne sur un grand écran */
+@media (min-width: 1001px) {
+  .home-doors:has(> :nth-child(7)) > .home-door { flex-basis: calc((100% - 54px) / 4); gap: 12px; padding-inline: 14px; }
+  .home-doors:has(> :nth-child(7)) .home-door-txt b { font-size: 1.125rem; }
+}

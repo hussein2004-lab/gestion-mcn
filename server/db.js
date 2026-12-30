@@ -163,6 +163,37 @@ CREATE TABLE IF NOT EXISTS salary_withdrawals (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_sal_date ON salary_withdrawals(date);
+-- Salariés : premier et dernier mois (AAAA-MM), crédit déjà en cours au début du premier mois
+CREATE TABLE IF NOT EXISTS employees (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  start TEXT NOT NULL,
+  end TEXT,
+  credit INTEGER NOT NULL DEFAULT 0 CHECK (credit >= 0),
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+-- Salaire à partir d'un mois : une augmentation ne change pas les mois d'avant
+CREATE TABLE IF NOT EXISTS employee_salaries (
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  month TEXT NOT NULL,
+  amount INTEGER NOT NULL CHECK (amount >= 0),
+  PRIMARY KEY (employee_id, month)
+);
+-- Avance : déduite du salaire du mois. Bon : ajouté au crédit. Retenue : déduite du salaire du mois et du crédit.
+-- Avances et bons sortent de la caisse (cahier de jour), pas les retenues.
+CREATE TABLE IF NOT EXISTS employee_ops (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE RESTRICT,
+  date TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('avance','bon','retenue')),
+  designation TEXT NOT NULL DEFAULT '',
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  created_by INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_empops_date ON employee_ops(date);
+CREATE INDEX IF NOT EXISTS idx_empops_emp ON employee_ops(employee_id);
 -- Note libre en fin de ligne d'un tableau : kind = sorte de ligne (client, tx, siege…), ref = identifiant de la ligne
 CREATE TABLE IF NOT EXISTS row_notes (
   kind TEXT NOT NULL,

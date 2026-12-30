@@ -2,7 +2,7 @@ import { mount, h, GET, POST, PATCH, DEL, fdate, icon, iconBtn, attempt, modal, 
 import { reportButtons } from '../filters.js';
 import { fileName } from '../print.js';
 
-const MODULES = [['clients', 'Clients', 'Villes, fiches clients, petits clients'], ['siege', 'Compte siège', 'Factures et versements au siège'], ['cahier', 'Cahier de jour', 'Factures du jour, dépenses, salaires'], ['calendrier', 'Calendrier', 'Commandes, chèques, rendez-vous, rappels']];
+const MODULES = [['clients', 'Clients', 'Villes, fiches clients, petits clients'], ['siege', 'Compte siège', 'Factures et versements au siège'], ['cahier', 'Cahier de jour', 'Factures du jour, dépenses, salaires'], ['salaries', 'Salariés', 'Salaires, avances, bons et retenues'], ['calendrier', 'Calendrier', 'Commandes, chèques, rendez-vous, rappels']];
 const LEVELS = [['none', 'Aucun'], ['read', 'Lecture'], ['write', 'Écriture']];
 const LEVEL_TXT = { none: 'aucun accès', read: 'lecture', write: 'écriture' };
 

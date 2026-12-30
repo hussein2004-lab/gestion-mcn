@@ -772,7 +772,7 @@ api.post('/siege/highlight', A.can('siege', 'write'), wrap((req, res) => {
 // ---------- Cahier de jour ----------
 
 function dailyNets(upTo) {
-  // Net de chaque journée : factures + versements clients - dépenses - salaires et retraits d'avoir - versements banque
+  // Net de chaque journée : factures + versements clients - dépenses - salaires (avances et bons des salariés compris) et retraits d'avoir - versements banque
   const q = (sql) => db.prepare(sql).all(upTo);
   const map = {};
   const add = (rows, sign) => rows.forEach((r) => { map[r.date] = (map[r.date] || 0) + sign * r.total; });
@@ -781,6 +781,7 @@ function dailyNets(upTo) {
   add(q('SELECT date, SUM(amount) total FROM expenses WHERE date <= ? GROUP BY date'), -1);
   add(q('SELECT date, SUM(amount) total FROM salary_withdrawals WHERE date <= ? GROUP BY date'), -1);
   add(q("SELECT date, SUM(amount) total FROM transactions WHERE type='retrait' AND date <= ? GROUP BY date"), -1);
+  add(q("SELECT date, SUM(amount) total FROM employee_ops WHERE type IN ('avance','bon') AND date <= ? GROUP BY date"), -1);
   add(q(`SELECT COALESCE(cahier_date, date) AS date, SUM(amount) total FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) <= ? GROUP BY 1`), -1);
   return map;
 }
@@ -793,6 +794,7 @@ function cahier(date) {
   const prevDay = db.prepare(`SELECT MAX(date) d FROM (
       SELECT date FROM daybook WHERE date < ?1 UNION SELECT date FROM transactions WHERE type IN ('versement','retrait') AND date < ?1
       UNION SELECT date FROM expenses WHERE date < ?1 UNION SELECT date FROM salary_withdrawals WHERE date < ?1
+      UNION SELECT date FROM employee_ops WHERE type IN ('avance','bon') AND date < ?1
       UNION SELECT COALESCE(cahier_date, date) FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) < ?1)`).get(date).d;
 
   const book = db.prepare('SELECT * FROM daybook WHERE date=?').get(date) || { date, total_factures: 0, note: '' };
@@ -804,16 +806,19 @@ function cahier(date) {
   const retraits = clientLines('retrait');
   const expenses = db.prepare('SELECT * FROM expenses WHERE date=? ORDER BY id').all(date);
   const salaries = db.prepare('SELECT * FROM salary_withdrawals WHERE date=? ORDER BY id').all(date);
+  // Avances et bons saisis dans la page Salariés
+  const avances = db.prepare(`SELECT o.id, o.type, o.amount, o.designation, o.created_at, e.id AS employee_id, e.name AS employee
+      FROM employee_ops o JOIN employees e ON e.id=o.employee_id WHERE o.type IN ('avance','bon') AND o.date=? ORDER BY o.id`).all(date);
   const bank = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date)=? ORDER BY id`).all(date);
   // Versements de ce jour au compte siège, reportés dans le cahier à un autre jour (affichés pour info, non comptés)
   const bankMoved = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND unpaid=0 AND date=? AND cahier_date IS NOT NULL AND cahier_date<>date ORDER BY id`).all(date);
   const sum = (a) => a.reduce((x, r) => x + r.amount, 0);
   const totals = {
     factures: book.total_factures, versements: sum(versements), depenses: sum(expenses),
-    salaires: sum(salaries) + sum(retraits), banque: sum(bank), precedent: previous,
+    salaires: sum(salaries) + sum(retraits) + sum(avances), banque: sum(bank), precedent: previous,
   };
   totals.fond = totals.factures + totals.versements - totals.depenses - totals.salaires - totals.banque + totals.precedent;
-  return { date, previous_date: prevDay, book, versements, expenses, salaries, retraits, bank, bank_moved: bankMoved, totals };
+  return { date, previous_date: prevDay, book, versements, expenses, salaries, retraits, avances, bank, bank_moved: bankMoved, totals };
 }
 
 api.get('/cahier/:date', A.can('cahier', 'read'), wrap((req, res) => {
@@ -843,7 +848,8 @@ api.get('/cahier-mois/:ym', A.can('cahier', 'read'), wrap((req, res) => {
     versements: sum("SELECT SUM(amount) t FROM transactions WHERE type='versement' AND date BETWEEN ? AND ?"),
     depenses: sum('SELECT SUM(amount) t FROM expenses WHERE date BETWEEN ? AND ?'),
     salaires: sum('SELECT SUM(amount) t FROM salary_withdrawals WHERE date BETWEEN ? AND ?')
-      + sum("SELECT SUM(amount) t FROM transactions WHERE type='retrait' AND date BETWEEN ? AND ?"),
+      + sum("SELECT SUM(amount) t FROM transactions WHERE type='retrait' AND date BETWEEN ? AND ?")
+      + sum("SELECT SUM(amount) t FROM employee_ops WHERE type IN ('avance','bon') AND date BETWEEN ? AND ?"),
     banque: sum("SELECT SUM(amount) t FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) BETWEEN ? AND ?"),
   };
   const categories = Object.fromEntries(EXP_CATS.map((c) => [c, 0]));
@@ -870,10 +876,12 @@ api.get('/cahier-mois/:ym', A.can('cahier', 'read'), wrap((req, res) => {
 const NOTE_KINDS = {
   client: ['clients'], tx: ['clients', 'cahier'], siege: ['siege', 'cahier'],
   depense: ['cahier'], salaire: ['cahier'], factures: ['cahier'], user: ['users'],
+  employe: ['salaries'], salop: ['salaries', 'cahier'],
 };
 const CAHIER_ROWS = {
   tx: "SELECT CAST(id AS TEXT) FROM transactions WHERE type IN ('versement','retrait')",
   siege: "SELECT 'e' || id FROM siege_entries WHERE nature='versement' AND unpaid=0",
+  salop: "SELECT CAST(id AS TEXT) FROM employee_ops WHERE type IN ('avance','bon')",
 };
 // 'all' : toutes les notes de cette sorte ; 'cahier' : seulement les lignes du cahier ; null : refusé
 const noteScope = (req, kind, level) => {
@@ -931,6 +939,9 @@ api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
   db.prepare(`SELECT t.id, t.date, t.amount, t.designation, c.id AS client_id, c.name AS client FROM transactions t
               JOIN clients c ON c.id=t.client_id WHERE t.type='retrait' AND t.date BETWEEN ? AND ?`).all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', avoir: true, designation: `${r.client} · ${r.designation}`, client_id: r.client_id, amount: r.amount }));
+  db.prepare(`SELECT o.id, o.date, o.type, o.amount, o.designation, e.id AS employee_id, e.name AS employee FROM employee_ops o
+              JOIN employees e ON e.id=o.employee_id WHERE o.type IN ('avance','bon') AND o.date BETWEEN ? AND ?`).all(from, to)
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', op: r.type, designation: [r.employee, r.designation].filter(Boolean).join(' · '), employee_id: r.employee_id, amount: r.amount }));
   db.prepare(`SELECT id, COALESCE(cahier_date, date) AS date, payment_type, bank, designation, amount FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) BETWEEN ? AND ?`).all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'banque', designation: [r.payment_type, r.bank, r.designation].filter(Boolean).join(' · '), amount: r.amount }));
   lines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -1008,6 +1019,134 @@ api.delete('/salaries/:id', A.can('cahier', 'write'), (req, res) => {
   db.prepare('DELETE FROM salary_withdrawals WHERE id=?').run(req.params.id);
   res.json({ ok: true });
 });
+
+// ---------- Salariés ----------
+const isMonth = (s) => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+const monthName = (ym) => new Date(`${ym}-15T12:00:00`).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+const francs = (n) => `${String(n).replace(/\B(?=(\d{3})+$)/g, ' ')} F`;
+const getEmployee = (id) => {
+  const e = db.prepare('SELECT * FROM employees WHERE id=?').get(id);
+  if (!e) throw httpError(404, 'Salarié introuvable');
+  return e;
+};
+const salariesOf = (id) => db.prepare('SELECT month, amount FROM employee_salaries WHERE employee_id=? ORDER BY month').all(id);
+// Vérifié après chaque écriture, dans la même transaction. Chaque mois : avances + retenues ne dépassent pas le salaire,
+// et les retenues ne dépassent pas le crédit de l'employé.
+function checkEmployee(id) {
+  const e = getEmployee(id);
+  if (e.end && e.end < e.start) throw httpError(400, 'Le dernier mois ne peut pas être avant le premier');
+  const list = salariesOf(id);
+  const months = db.prepare(`SELECT substr(date,1,7) ym, SUM(CASE WHEN type='avance' THEN amount ELSE 0 END) avances,
+      SUM(CASE WHEN type='bon' THEN amount ELSE 0 END) bons, SUM(CASE WHEN type='retenue' THEN amount ELSE 0 END) retenues
+      FROM employee_ops WHERE employee_id=? GROUP BY 1 ORDER BY 1`).all(id);
+  let credit = e.credit;
+  for (const m of months) {
+    if (m.ym < e.start) throw httpError(400, `${e.name} commence en ${monthName(e.start)} : aucune opération avant ce mois`);
+    if (e.end && m.ym > e.end) throw httpError(400, `${e.name} ne travaille plus ici depuis la fin de ${monthName(e.end)}`);
+    const salary = [...list].reverse().find((s) => s.month <= m.ym)?.amount ?? list[0]?.amount ?? 0;
+    if (m.avances + m.retenues > salary) throw httpError(400, `${e.name}, ${monthName(m.ym)} : avances et retenues (${francs(m.avances + m.retenues)}) dépassent le salaire (${francs(salary)})`);
+    credit += m.bons;
+    if (m.retenues > credit) throw httpError(400, `${e.name}, ${monthName(m.ym)} : les retenues (${francs(m.retenues)}) dépassent son crédit (${francs(credit)})`);
+    credit -= m.retenues;
+  }
+}
+const setSalary = (id, month, amount) => db.prepare(`INSERT INTO employee_salaries(employee_id,month,amount) VALUES (?,?,?)
+  ON CONFLICT(employee_id,month) DO UPDATE SET amount=excluded.amount`).run(id, month, amount);
+const OP_TYPES = ['avance', 'bon', 'retenue'];
+function opFromBody(b) {
+  if (!OP_TYPES.includes(b.type)) throw httpError(400, 'Type d’opération invalide');
+  if (!isDate(b.date)) throw httpError(400, 'Date invalide');
+  const amount = toAmount(b.amount);
+  if (!amount) throw httpError(400, 'Saisissez un montant');
+  return { employee: getEmployee(b.employee_id).id, date: b.date, type: b.type, designation: str(b.designation, 200), amount };
+}
+
+// Avance plus grande que le reste du salaire : le reste est une avance, la différence devient un bon.
+// Renvoie les opérations à enregistrer (la première remplace celle qu'on modifie, except).
+function splitAvance(o, except = 0) {
+  if (o.type !== 'avance') return [o];
+  const ym = o.date.slice(0, 7);
+  const list = salariesOf(o.employee);
+  const salary = [...list].reverse().find((s) => s.month <= ym)?.amount ?? list[0]?.amount ?? 0;
+  const used = db.prepare("SELECT SUM(amount) t FROM employee_ops WHERE employee_id=? AND type IN ('avance','retenue') AND substr(date,1,7)=? AND id<>?").get(o.employee, ym, except).t || 0;
+  const rest = Math.max(0, salary - used);
+  if (o.amount <= rest) return [o];
+  const bon = { ...o, type: 'bon', amount: o.amount - rest, designation: str(['Surplus d’avance', o.designation].filter(Boolean).join(' · '), 200) };
+  return rest ? [{ ...o, amount: rest }, bon] : [bon];
+}
+const addOp = (o, userId) => Number(db.prepare('INSERT INTO employee_ops(employee_id,date,type,designation,amount,created_by) VALUES (?,?,?,?,?,?)')
+  .run(o.employee, o.date, o.type, o.designation, o.amount, userId).lastInsertRowid);
+
+api.get('/employes', A.can('salaries', 'read'), wrap((req, res) => {
+  const pay = {};
+  for (const s of db.prepare('SELECT * FROM employee_salaries ORDER BY month').all()) (pay[s.employee_id] ||= []).push({ month: s.month, amount: s.amount });
+  res.json({
+    employees: db.prepare('SELECT id, name, start, end, credit FROM employees ORDER BY name COLLATE NOCASE').all().map((e) => ({ ...e, salaries: pay[e.id] || [] })),
+    ops: db.prepare('SELECT id, employee_id, date, type, designation, amount FROM employee_ops ORDER BY date, id').all(),
+  });
+}));
+api.post('/employes', A.can('salaries', 'write'), wrap((req, res) => {
+  const name = str(req.body.name, 100);
+  if (!name) throw httpError(400, 'Indiquez le nom du salarié');
+  if (!isMonth(req.body.start)) throw httpError(400, 'Mois invalide');
+  const id = tx(() => {
+    const r = db.prepare('INSERT INTO employees(name,start,credit,created_by) VALUES (?,?,?,?)').run(name, req.body.start, toAmount(req.body.credit || 0), req.user.id);
+    setSalary(r.lastInsertRowid, req.body.start, toAmount(req.body.salary || 0));
+    return Number(r.lastInsertRowid);
+  });
+  res.json({ id });
+}));
+// { salary, from } change le salaire à partir du mois « from » ; { end: null } : il travaille de nouveau ici
+api.patch('/employes/:id', A.can('salaries', 'write'), wrap((req, res) => {
+  const old = getEmployee(req.params.id);
+  const b = { ...old, ...req.body };
+  const name = str(b.name, 100);
+  if (!name) throw httpError(400, 'Indiquez le nom du salarié');
+  if (!isMonth(b.start) || (b.end && !isMonth(b.end))) throw httpError(400, 'Mois invalide');
+  tx(() => {
+    db.prepare('UPDATE employees SET name=?, start=?, end=?, credit=? WHERE id=?').run(name, b.start, b.end || null, toAmount(b.credit), old.id);
+    if (b.salary !== undefined) {
+      if (!isMonth(b.from)) throw httpError(400, 'Mois invalide');
+      setSalary(old.id, b.from, toAmount(b.salary));
+    }
+    checkEmployee(old.id);
+  });
+  res.json({ ok: true });
+}));
+api.delete('/employes/:id', A.can('salaries', 'write'), wrap((req, res) => {
+  const e = getEmployee(req.params.id);
+  if (db.prepare('SELECT 1 FROM employee_ops WHERE employee_id=?').get(e.id)) throw httpError(400, `${e.name} a des opérations, dont certaines comptent dans le cahier de jour : choisissez plutôt « Ne travaille plus ici »`);
+  db.prepare('DELETE FROM employees WHERE id=?').run(e.id);
+  res.json({ ok: true });
+}));
+api.post('/employes-operations', A.can('salaries', 'write'), wrap((req, res) => {
+  const o = opFromBody(req.body);
+  const saved = splitAvance(o);
+  tx(() => { saved.forEach((x) => addOp(x, req.user.id)); checkEmployee(o.employee); });
+  res.json({ saved });
+}));
+const getOp = (id) => {
+  const o = db.prepare('SELECT * FROM employee_ops WHERE id=?').get(id);
+  if (!o) throw httpError(404, 'Opération introuvable');
+  return o;
+};
+api.patch('/employes-operations/:id', A.can('salaries', 'write'), wrap((req, res) => {
+  const old = getOp(req.params.id);
+  const o = opFromBody({ ...old, ...req.body });
+  const [first, ...more] = splitAvance(o, old.id);
+  tx(() => {
+    db.prepare('UPDATE employee_ops SET employee_id=?, date=?, type=?, designation=?, amount=? WHERE id=?').run(first.employee, first.date, first.type, first.designation, first.amount, old.id);
+    more.forEach((x) => addOp(x, req.user.id));
+    checkEmployee(o.employee);
+    if (o.employee !== old.employee_id) checkEmployee(old.employee_id);
+  });
+  res.json({ saved: [first, ...more] });
+}));
+api.delete('/employes-operations/:id', A.can('salaries', 'write'), wrap((req, res) => {
+  const o = getOp(req.params.id);
+  tx(() => { db.prepare('DELETE FROM employee_ops WHERE id=?').run(o.id); checkEmployee(o.employee_id); });
+  res.json({ ok: true });
+}));
 
 // ---------- Tableau de bord ----------
 api.get('/dashboard', (req, res) => {
