@@ -322,20 +322,20 @@ export function popMenu(anchor, items) {
 // ---------- Bulles au survol ----------
 let bubbleEl = null, hideTimer = null;
 function hideBubble() { bubbleEl?.remove(); bubbleEl = null; }
-export function bubble(target, content) {
+export function bubble(target, content, cls = '') {
   const show = () => {
     clearTimeout(hideTimer);
     hideBubble();
     const c = typeof content === 'function' ? content() : content;
     if (!c) return;
-    bubbleEl = h('div', { class: 'bubble', role: 'tooltip' }, c);
+    bubbleEl = h('div', { class: `bubble ${cls}`, role: 'tooltip' }, c);
     bubbleEl.addEventListener('mouseenter', () => clearTimeout(hideTimer));
     bubbleEl.addEventListener('mouseleave', () => { hideTimer = setTimeout(hideBubble, 150); });
     document.body.append(bubbleEl);
     const r = target.getBoundingClientRect();
     const b = bubbleEl.getBoundingClientRect();
     let top = r.top - b.height - 8;
-    if (top < 8) top = r.bottom + 8;
+    if (top < 8) { top = r.bottom + 8; bubbleEl.classList.add('below'); }
     bubbleEl.style.top = `${top}px`;
     bubbleEl.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - b.width / 2, innerWidth - b.width - 8))}px`;
   };
@@ -435,4 +435,20 @@ export function noteCell(kind, ref, notes, write, label = 'cette ligne') {
   for (const ev of ['click', 'mousedown', 'contextmenu']) td.addEventListener(ev, (e) => e.stopPropagation());
   draw();
   return td;
+}
+
+// Flèche pour plier / déplier un tableau ; l'état est gardé dans le navigateur
+export function foldBtn(key, panel, forceOpen = false) {
+  const k = `fold:${key}`;
+  const btn = h('button', { type: 'button', class: 'btn-icon fold-btn' }, icon('down'));
+  const set = (closed) => {
+    panel.classList.toggle('folded', closed);
+    btn.setAttribute('aria-expanded', String(!closed));
+    btn.setAttribute('aria-label', closed ? 'Déplier' : 'Plier');
+  };
+  set(!forceOpen && localStorage.getItem(k) === '1');
+  btn.addEventListener('click', () => { const c = !panel.classList.contains('folded'); localStorage.setItem(k, c ? '1' : '0'); set(c); if (hover) btn.dispatchEvent(new Event('mouseenter')); });
+  // Petite bulle « Plier » / « Déplier », sauf au doigt où elle resterait affichée
+  const hover = matchMedia('(hover: hover)').matches;
+  return hover ? bubble(btn, () => btn.getAttribute('aria-label'), 'tip') : btn;
 }

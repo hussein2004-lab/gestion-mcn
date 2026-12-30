@@ -1,10 +1,9 @@
 import { mount,
   h, GET, POST, PATCH, PUT, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, promptDialog,
   popMenu, bubble, segmented, amountInput, dateInput, parseAmount, toast, typeLabel, state, kindOf, opTag, opLabel,
-  rowNotes, noteHead, noteCell, money,
-} from '../core.js';
+  rowNotes, noteHead, noteCell, money, foldBtn } from '../core.js';
 import { filterBar, filterHead, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
-import { editClient, promoteBtn, txFields, membersEditor, memberSelect, chosenMember, memberBalances } from './client.js';
+import { editClient, promoteBtn, txFields, membersEditor, memberSelect, chosenMember } from './client.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 
 // Soldes du bas de page masqués (•••••) avec le bouton œil ; le choix est retenu sur ce poste
@@ -498,13 +497,6 @@ function balanceCell(b) {
   return h('td', { class: 'r amount muted' }, '0', h('span', { class: 'pill solde' }, 'Soldé'));
 }
 
-// Solde de chaque membre, sous le nom d'un compte commun
-function memberLines(c) {
-  const list = memberBalances(c.members, c.entries || []).filter((m) => m.balance || c.members.some((x) => x.id === m.id));
-  return h('div', { class: 'city-members' }, list.map((m) => h('div', {}, h('span', {}, m.name),
-    h('span', { class: `num ${m.balance > 0 ? 'debt' : m.balance < 0 ? 'credit' : 'muted'}` }, m.balance < 0 ? `Avoir ${fmt(-m.balance)}` : fmt(m.balance)))));
-}
-
 function cityPanel(city, cities, match, write, reload, filtered, pick = null, st = {}, notes = {}) {
   const clients = city.clients.filter(match);
   const smallMatch = city.small.filter(match);
@@ -552,7 +544,7 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
       h('tbody', {}, clients.length ? clients.map((c) => h('tr', { class: 'row-link', 'data-v': val(c),
         onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${c.id}`; } },
         h('td', { class: 'c-name', title: c.name }, h('a', { href: `#/clients/${c.id}` }, c.name),
-          c.members?.length ? memberLines(c) : null),
+          c.members?.length ? h('div', { class: 'city-members' }, icon('users'), h('span', {}, c.members.map((m) => m.name).join(', '))) : null),
         pick ? moveCell(pick.get(c.id)) : balanceCell(c.balance),
         noteCell('client', c.id, notes, write, c.name)))
         : h('tr', {}, h('td', { colspan: 3, class: 'muted xs' }, filtered ? 'Aucun client ne correspond.' : 'Aucun client dans cette ville.')))),
@@ -571,21 +563,6 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
       secret(`ville-${city.id}`, `Solde ${city.name}`, `num ${solde > 0 ? 'debt' : solde < 0 ? 'credit' : 'muted'}`,
         (pick ? `${signed(solde)} F` : fcfa(Math.abs(solde))) + (!pick && solde < 0 ? ' (avoir)' : ''))));
   return panel;
-}
-
-// Flèche pour plier / déplier un tableau ; l'état est gardé dans le navigateur
-function foldBtn(key, panel, forceOpen = false) {
-  const k = `fold:${key}`;
-  const btn = h('button', { type: 'button', class: 'btn-icon fold-btn' }, icon('down'));
-  const set = (closed) => {
-    panel.classList.toggle('folded', closed);
-    btn.setAttribute('aria-expanded', String(!closed));
-    btn.title = closed ? 'Déplier' : 'Plier';
-    btn.setAttribute('aria-label', btn.title);
-  };
-  set(!forceOpen && localStorage.getItem(k) === '1');
-  btn.addEventListener('click', () => { const c = !panel.classList.contains('folded'); localStorage.setItem(k, c ? '1' : '0'); set(c); });
-  return btn;
 }
 
 // ---------- Page des petits clients d'une ville : un client = une ligne ----------

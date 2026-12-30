@@ -1,7 +1,7 @@
 import { mount,
   h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, fdateLong, addDays, icon, iconBtn, attempt, canWrite, canRead,
   confirmDialog, bubble, amountInput, parseAmount, toast, localToday, modal, segmented,
-  rowNotes, noteHead, noteCell, money } from '../core.js';
+  rowNotes, noteHead, noteCell, money, foldBtn } from '../core.js';
 import { filterBar, filterHead, periodLabel, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
@@ -46,25 +46,25 @@ export async function renderCahier(main, date) {
       h('div', { class: 'dr-label' }, 'Fond de caisse du jour'),
       h('div', { class: `dr-value ${t.fond < 0 ? 'neg' : ''}` }, fcfa(t.fond))),
     h('div', { class: 'dr-parts' },
-      h('div', {}, h('span', {}, 'Fond précédent'), h('b', { class: 'num' }, fcfa(t.precedent))),
+      d.previous_date ? h('div', {}, h('a', { href: `#/cahier/${d.previous_date}` }, `Fond du ${fdate(d.previous_date)}`), h('b', { class: 'num' }, fcfa(t.precedent))) : null,
       h('div', { class: 'in' }, h('span', {}, 'Entrées'), h('b', { class: 'num' }, `+ ${fcfa(entrees)}`)),
       h('div', { class: 'out' }, h('span', {}, 'Sorties'), h('b', { class: 'num' }, `− ${fcfa(sorties)}`))));
 
-  const sec = (op, title, total, hint, ...content) => h('section', { class: 'slip-sec' },
-    h('div', { class: `slip-op ${op === '+' ? 'plus' : op === '−' ? 'minus' : ''}`, 'aria-hidden': 'true' }, op),
-    h('div', { class: 'slip-body' },
-      h('div', { class: 'slip-title' }, h('h2', {}, title), total !== null ? h('div', { class: 'total' }, fcfa(total)) : null),
-      hint ? h('div', { class: 'slip-hint' }, hint) : null, ...content));
-  const group = (cls, title, sub, ...secs) => h('div', { class: `slip-group ${cls}` },
-    h('div', { class: 'slip-group-head' }, h('h2', {}, title), h('span', { class: 'num' }, sub)), ...secs);
+  // Une couleur par rubrique : la même sur la case et dans la recherche
+  // La flèche (ou le titre) plie la rubrique, comme les villes de la page Clients ; son total reste visible
+  const sec = (key, op, title, total, hint, ...content) => {
+    const box = h('section', { class: `cj cj-${key}` });
+    const fold = op ? foldBtn(`cahier-${key}`, box) : null;
+    box.append(
+      h('div', { class: 'cj-head' }, fold, h('h2', { onclick: () => fold?.click() }, op ? h('span', { class: `cj-op ${op === '+' ? 'plus' : ''}`, 'aria-hidden': 'true' }) : null, title), total !== null ? h('div', { class: 'total' }, fcfa(total)) : null),
+      h('div', { class: 'cj-body' }, hint ? h('div', { class: 'cj-hint' }, hint) : null, ...content));
+    return box;
+  };
   const empty = (txt) => h('div', { class: 'muted xs' }, txt);
 
-  // ---------- Fond de caisse précédent ----------
-  let fondSec;
-  if (d.previous_date) {
-    fondSec = sec('', 'Fond de caisse précédent', t.precedent,
-      h('span', {}, 'Reporté automatiquement du ', h('a', { href: `#/cahier/${d.previous_date}` }, fdate(d.previous_date)), '.'));
-  } else {
+  // ---------- Fond de caisse de départ (premier jour seulement : ensuite il se reporte tout seul) ----------
+  let fondSec = null;
+  if (!d.previous_date) {
     const fondInput = amountInput({ value: t.precedent ? fmt(t.precedent) : '', 'aria-label': 'Fond de caisse de départ', disabled: !write });
     const saveFond = async () => {
       const n = parseAmount(fondInput.value || '0');
@@ -73,10 +73,9 @@ export async function renderCahier(main, date) {
       if (await attempt(() => PUT('/fond-initial', { amount: n }), 'Fond de caisse de départ enregistré')) reload();
     };
     fondInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveFond(); } });
-    fondSec = sec('', 'Fond de caisse de départ', null,
+    fondSec = sec('fond', '', 'Fond de caisse de départ', null,
       'Premier jour du cahier : saisissez l’argent déjà en caisse. Ensuite, il se reporte tout seul d’un jour à l’autre.',
       h('div', { class: 'big-input' }, fondInput, write ? h('button', { class: 'btn btn-primary', onclick: saveFond }, 'Enregistrer') : null));
-    fondSec.classList.add('fond-first');
   }
 
   // ---------- Entrées ----------
@@ -95,11 +94,13 @@ export async function renderCahier(main, date) {
     const who = h('a', { class: 'who', href: `#/clients/${v.client_id}` }, v.client);
     bubble(who, () => h('div', {},
       h('div', { class: 'b-title' }, v.client), h('div', { class: 'b-sub' }, `${v.is_small ? 'Petit client, ' : ''}${v.city}, saisi à ${v.created_at.slice(11, 16)}`)));
-    return h('div', { class: 'slip-line', 'data-v': v.amount }, h('span', { class: 'tag versement' }, 'Versement'), h('span', {}, who, h('span', { class: 'muted' }, ` ${[v.member, v.designation].filter(Boolean).join(' · ')}`)), h('span'), h('span', { class: 'amount' }, fcfa(v.amount)));
+    return h('div', { class: 'slip-line no-tag', 'data-v': v.amount }, h('span', {}, who, h('span', { class: 'muted' }, ` ${[v.member, norm(v.designation) === 'versement' ? '' : v.designation].filter(Boolean).join(' · ')}`)), h('span'), h('span', { class: 'amount' }, fcfa(v.amount)));
   });
 
   // ---------- Sorties ----------
-  const expLines = d.expenses.map((x) => h('div', { class: 'slip-line', 'data-v': x.amount },
+  // Dépenses rangées par catégorie
+  const catRank = (x) => CATS.findIndex(([k]) => k === x.category);
+  const expLines = [...d.expenses].sort((a, b) => catRank(a) - catRank(b)).map((x) => h('div', { class: 'slip-line', 'data-v': x.amount },
     h('span', { class: `tag cat-${x.category}` }, catLabel[x.category]), h('span', {}, x.designation || h('span', { class: 'muted' }, 'Sans désignation')),
     write ? h('span', { class: 'row-actions' },
       iconBtn('edit', 'Modifier la dépense', () => editExpense(x, reload)),
@@ -111,7 +112,7 @@ export async function renderCahier(main, date) {
   const catSums = CATS.map(([k, l]) => [k, l, d.expenses.filter((x) => x.category === k).reduce((a, x) => a + x.amount, 0)]).filter(([, , v]) => v);
 
   const salLines = d.salaries.map((s) => h('div', { class: `slip-line ${s.red ? 'red' : ''}`, 'data-v': s.amount },
-    h('span', { class: 'tag', style: s.red ? { background: 'var(--debt-soft)', color: 'var(--debt)' } : null }, 'Salaire'),
+    h('span', { class: `tag ${s.red ? 'salaire-rouge' : 'salaire'}` }, s.red ? 'Salaire (rouge)' : 'Salaire'),
     h('span', { class: 'strong' }, s.designation),
     write ? h('span', { class: 'row-actions' },
       iconBtn('flag', s.red ? 'Retirer le rouge' : 'Mettre en rouge', () => attempt(() => PATCH(`/salaries/${s.id}`, { red: !s.red })).then(reload)),
@@ -127,7 +128,7 @@ export async function renderCahier(main, date) {
     bubble(who, () => h('div', {},
       h('div', { class: 'b-title' }, r.client), h('div', { class: 'b-sub' }, `${r.is_small ? 'Petit client, ' : ''}${r.city}, saisi à ${r.created_at.slice(11, 16)}`)));
     salLines.push(h('div', { class: 'slip-line', 'data-v': r.amount }, h('span', { class: 'tag retrait' }, 'Retrait d’avoir'),
-      h('span', {}, who, h('span', { class: 'muted' }, ` ${[r.member, r.designation].filter(Boolean).join(' · ')}`)), h('span'), h('span', { class: 'amount' }, fcfa(r.amount))));
+      h('span', {}, who, h('span', { class: 'muted' }, ` ${[r.member, norm(r.designation).startsWith('retrait') ? '' : r.designation].filter(Boolean).join(' · ')}`)), h('span'), h('span', { class: 'amount' }, fcfa(r.amount))));
   });
 
   // Avances et bons : saisis dans la page Salariés, ils se corrigent là-bas
@@ -146,7 +147,7 @@ export async function renderCahier(main, date) {
   const bankLines = d.bank.map((b) => {
     const moved = b.cahier_date && b.cahier_date !== b.date;
     return h('div', { class: 'slip-line', 'data-v': b.amount },
-      h('span', { class: 'tag' }, b.payment_type),
+      h('span', { class: 'tag banque' }, b.payment_type),
       h('span', {}, bankLabel(b), moved ? h('span', { class: 'tag moved-tag' }, `${verb(b)} du ${fdate(b.date)}`) : null),
       write ? h('span', { class: 'row-actions' },
         moved ? iconBtn('undo', `Remettre au ${fdate(b.date)} (date du compte siège)`, () => report(b, true)) : null,
@@ -155,7 +156,7 @@ export async function renderCahier(main, date) {
       h('span', { class: 'amount' }, fcfa(b.amount)));
   });
   d.bank_moved.forEach((b) => bankLines.push(h('div', { class: 'slip-line moved-out' },
-    h('span', { class: 'tag' }, b.payment_type),
+    h('span', { class: 'tag banque' }, b.payment_type),
     h('span', {}, bankLabel(b), ' ', h('a', { class: 'tag moved-tag', href: `#/cahier/${b.cahier_date}` }, `${verb(b)} au ${fdate(b.cahier_date)}`)),
     write ? h('span', { class: 'row-actions' }, iconBtn('undo', 'Annuler le report', () => report(b, true))) : h('span'),
     h('span', { class: 'amount' }, fcfa(b.amount)))));
@@ -165,26 +166,22 @@ export async function renderCahier(main, date) {
 
   const day = h('div', { class: 'cahier-day' },
     result,
-    h('div', { class: 'slip' },
-      fondSec,
-      group('g-in', 'Entrées', `+ ${fcfa(entrees)}`,
-        sec('+', 'Total des factures du jour', t.factures, 'Saisi à la main. Appuyez sur Entrée pour enregistrer.',
-          h('div', { class: 'big-input' }, factInput, write ? h('button', { class: 'btn', onclick: saveFact }, 'Enregistrer') : null)),
-        sec('+', 'Versements clients', t.versements, 'Repris automatiquement des fiches clients.',
-          h('div', { class: 'slip-lines' }, versLines.length ? versLines : empty('Aucun versement client ce jour.')))),
-      group('g-out', 'Sorties', `− ${fcfa(sorties)}`,
-        sec('−', 'Dépenses', t.depenses, null,
-          catSums.length ? h('div', { class: 'cat-sums' }, catSums.map(([k, l, v]) => h('span', { class: `tag cat-${k}` }, `${l} : `, money(fmt(v))))) : null,
-          h('div', { class: 'slip-lines' }, expLines.length ? expLines : (write ? null : empty('Aucune dépense ce jour.'))),
-          write ? expenseForm(date, reload) : null),
-        sec('−', 'Retraits de salaires', t.salaires, `Les avances et les bons sont repris automatiquement de la page Salariés, les retraits d’avoir des fiches clients.${write ? ' Le drapeau met un salaire en rouge.' : ''}`,
-          h('div', { class: 'slip-lines' }, salLines.length ? salLines : (write ? null : empty('Aucun retrait ce jour.'))),
-          write ? salaryForm(date, reload) : null),
-        sec('−', 'Versements à la banque', t.banque, h('span', {}, 'Repris automatiquement du ', h('a', { href: '#/siege' }, 'compte siège'), '.', write ? ' Les flèches ← → mettent un versement au jour précédent ou suivant, sans changer sa date au compte siège.' : ''),
-          h('div', { class: 'slip-lines' }, bankLines.length ? bankLines : empty('Aucun versement à la banque ce jour.')))),
-      h('section', { class: 'slip-note' }, h('label', { class: 'field' }, h('span', {}, 'Note du jour'), note)),
-      h('div', { class: 'fond-formula' },
-        'Calcul : ', money(fmt(t.precedent)), ' + ', money(fmt(t.factures)), ' + ', money(fmt(t.versements)), ' − ', money(fmt(t.depenses)), ' − ', money(fmt(t.salaires)), ' − ', money(fmt(t.banque)), ' = ', money(fcfa(t.fond)))));
+    fondSec,
+    sec('factures', '+', 'Factures du jour', t.factures, write ? 'Tapez le total des factures, puis Entrée.' : null,
+      write ? h('div', { class: 'big-input' }, factInput, h('button', { class: 'btn', onclick: saveFact }, 'Enregistrer')) : null),
+    sec('versements', '+', 'Versements clients', t.versements, null,
+      h('div', { class: 'slip-lines' }, versLines.length ? versLines : empty('Aucun versement client ce jour. Ils viennent des fiches clients.'))),
+    sec('depenses', '−', 'Dépenses', t.depenses, null,
+      catSums.length > 1 ? h('div', { class: 'cat-sums' }, catSums.map(([k, l, v]) => h('span', { class: `tag cat-${k}` }, `${l} : `, money(fmt(v))))) : null,
+      expLines.length ? h('div', { class: 'slip-lines' }, expLines) : (write ? null : empty('Aucune dépense ce jour.')),
+      write ? expenseForm(date, reload) : null),
+    sec('salaires', '−', 'Retraits de salaires', t.salaires, null,
+      salLines.length ? h('div', { class: 'slip-lines' }, salLines) : (write ? null : empty('Aucun retrait ce jour.')),
+      write ? salaryForm(date, reload) : null),
+    sec('banque', '−', 'Versements à la banque', t.banque, null,
+      h('div', { class: 'slip-lines' }, bankLines.length ? bankLines : empty(h('span', {}, 'Aucun versement à la banque ce jour. Ils viennent du ', h('a', { href: '#/siege' }, 'compte siège'), '.'))),
+      write && bankLines.length ? h('div', { class: 'cj-hint' }, 'Les flèches changent le jour dans le cahier, pas dans le compte siège.') : null),
+    h('section', { class: 'cj cj-note' }, h('label', { class: 'cj-body field' }, h('span', {}, 'Note du jour'), note)));
 
   mount(main, head, h('div', { class: 'cahier-page' }, monthPanel(month, date, go), day));
 }
@@ -258,7 +255,9 @@ function expenseForm(date, reload) {
 function salaryForm(date, reload) {
   const des = h('input', { class: 'input', placeholder: 'Nom de l’employé', 'aria-label': 'Nom de l’employé' });
   const amt = amountInput({ 'aria-label': 'Montant du retrait', placeholder: 'Montant' });
-  const form = h('form', { class: 'slip-add two' }, des, amt, h('button', { class: 'btn btn-sm', type: 'submit' }, icon('plus'), 'Ajouter'));
+  const form = h('form', { class: 'slip-add-wrap' },
+    h('div', { class: 'slip-add-label' }, 'Nouveau retrait :'),
+    h('div', { class: 'slip-add two' }, des, amt, h('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, icon('plus'), 'Ajouter')));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const n = parseAmount(amt.value);
@@ -315,6 +314,7 @@ function matchRub(l, r) {
   if (catLabel[r]) return l.kind === 'depense' && l.category === r;
   return l.kind === r;
 }
+const lineTag = (l) => (l.kind === 'depense' ? `cat-${l.category}` : l.avoir ? 'retrait' : l.op || (l.red ? 'salaire-rouge' : l.kind === 'factures' ? 'facture' : l.kind)); // couleur de la rubrique
 const signed = (l) => (isIn(l) ? l.amount : -l.amount);
 
 export async function renderCahierSearch(main) {
@@ -362,7 +362,7 @@ export async function renderCahierSearch(main) {
     const sum = (f) => inPeriodText.filter(f).reduce((a, l) => a + l.amount, 0);
 
     // Totaux de la période, rubrique par rubrique
-    const card = (label, v, cls, rub) => h('button', { type: 'button', class: `cahier-card ${st.rub === rub ? 'on' : ''}`,
+    const card = (label, v, cls, rub) => h('button', { type: 'button', class: `cahier-card cc-${rub} ${st.rub === rub ? 'on' : ''}`,
       title: 'Afficher seulement ces lignes', onclick: () => setRub(rub) },
       h('span', {}, label), h('b', { class: `num ${cls}` }, fcfa(v)));
     cards.replaceChildren(
@@ -381,7 +381,7 @@ export async function renderCahierSearch(main) {
     const total = list.reduce((a, l) => a + signed(l), 0);
     tbody.replaceChildren(...(list.length ? list.map((l) => h('tr', { class: l.red ? 'sal-red' : '', 'data-v': signed(l) },
       h('td', { class: 'amount' }, h('a', { href: `#/cahier/${l.date}` }, fdate(l.date))),
-      h('td', {}, h('span', { class: `tag ${l.kind === 'depense' ? `cat-${l.category}` : l.avoir ? 'retrait' : l.op || ''}`, style: l.red ? { background: 'var(--debt-soft)', color: 'var(--debt)' } : null }, lineLabel(l))),
+      h('td', {}, h('span', { class: `tag ${lineTag(l)}` }, lineLabel(l))),
       h('td', {}, l.client_id ? h('a', { href: `#/clients/${l.client_id}` }, l.designation) : l.employee_id && canRead('salaries') ? h('a', { href: `#/salaries/employe/${l.employee_id}` }, l.designation) : (l.designation || h('span', { class: 'muted' }, 'Sans désignation'))),
       h('td', { class: `r amount strong ${isIn(l) ? 'credit' : 'debt'}` }, `${isIn(l) ? '+' : '−'}${fmt(l.amount)}`),
       lineNote(l)))

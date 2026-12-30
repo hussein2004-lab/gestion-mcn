@@ -124,18 +124,22 @@ export function filterBar(key, fields, onChange, opts = {}) {
 }
 
 // Boutons « Excel », « PDF » et « Imprimer » (même document dans les trois) : getReport() construit le rapport (voir print.js) au moment du clic
-// Deux boutons, « Nouvelle opération » et « Filtrer » : chacun ouvre sa case sous la barre et ferme l'autre.
+// Boutons « Nouvelle opération », « Filtrer » et, si la page en donne une, une case en plus (extra : { box, label, icon }) :
+// chacun ouvre sa case sous la barre et ferme les autres.
 // La case ouverte est retenue par page (id) quand la page est redessinée.
 const openBoxes = {};
-export function actionBoxes(id, { form, filters, title }) {
+export function actionBoxes(id, { form, filters, title, extra }) {
   const closeBtn = () => iconBtn('close', 'Fermer', () => show(''), 'box-close');
   const entryBox = form ? h('section', { class: 'op-box', id: `${id}-saisie`, 'aria-label': 'Nouvelle opération' }, closeBtn(), entryHead(), form) : null;
   const filterBox = filters ? h('section', { class: 'panel-filters standalone filter-zone siege-filter', id: `${id}-filtres` }, closeBtn(), filterHead(title), filters) : null;
   const entryBtn = form ? h('button', { type: 'button', class: 'btn btn-primary', 'aria-controls': `${id}-saisie`, onclick: () => show('entry', true) }, icon('plus'), 'Nouvelle opération') : null;
   const filterBtn = filters ? h('button', { type: 'button', class: 'btn', 'aria-controls': `${id}-filtres`, onclick: () => show('filter', true) }, icon('search'), h('span', {}, 'Filtrer')) : null;
+  const extraBox = extra?.box;
+  extraBox?.append(closeBtn());
+  const extraBtn = extra ? h('button', { type: 'button', class: 'btn', onclick: () => show('extra', true) }, icon(extra.icon), extra.label) : null;
   function show(name, toggle = false) {
     openBoxes[id] = toggle && openBoxes[id] === name ? '' : name;
-    [['entry', entryBox, entryBtn], ['filter', filterBox, filterBtn]].forEach(([key, box, btn]) => {
+    [['entry', entryBox, entryBtn], ['filter', filterBox, filterBtn], ['extra', extraBox, extraBtn]].forEach(([key, box, btn]) => {
       if (!box) return;
       const open = openBoxes[id] === key;
       box.hidden = !open;
@@ -145,7 +149,7 @@ export function actionBoxes(id, { form, filters, title }) {
   }
   show(openBoxes[id] || '');
   const mark = (active) => { filterBtn?.classList.toggle('has-filter', active); if (filterBtn) filterBtn.lastChild.textContent = active ? 'Filtres actifs' : 'Filtrer'; };
-  return { entryBtn, filterBtn, entryBox, filterBox, mark };
+  return { entryBtn, filterBtn, extraBtn, entryBox, filterBox, extraBox, mark };
 }
 
 // Logos des boutons : feuille Excel (vert), document PDF (rouge), imprimante (bleu)

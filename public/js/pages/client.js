@@ -171,7 +171,9 @@ export async function renderClient(main, id) {
     { placeholder: 'N° de facture, désignation ou montant…', selects: [...kindSelect(), ...memberFilter] });
   if (fb.state.member && !memberFilter[0]?.options.some(([v]) => v === fb.state.member)) fb.state.member = ''; // membre qui n'existe plus
   // Comme sur la page Clients : « Nouvelle opération » et « Filtrer » ouvrent chacun leur case
-  const boxes = actionBoxes(`client-${id}`, { title: 'Rechercher dans l’historique', filters: transactions.length ? fb.el : null, form: write ? entryBar(id, reload, client.members) : null });
+  const boxes = actionBoxes(`client-${id}`, { title: 'Rechercher dans l’historique', filters: transactions.length ? fb.el : null, form: write ? entryBar(id, reload, client.members) : null,
+    extra: membersBox && { box: membersBox, label: 'Solde par membre', icon: 'users' } });
+  if (orphans) boxes.extraBtn?.classList.add('has-filter'); // jaune : des opérations attendent leur membre
   const balHead = h('th', { class: 'r' }, 'Solde');
   const clearBtn = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => { for (const k of Object.keys(fb.state)) fb.state[k] = ''; reload(); } }, 'Effacer les filtres');
   const filterList = (st) => ofMember(transactions, st.member).filter((t) => inPeriod(t.date, st) && matchType(t, st) && matchKind(t, st) && matchTx(t, st));
@@ -220,10 +222,10 @@ export async function renderClient(main, id) {
       write ? h('th', {}, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
     tbody);
 
-  mount(main, head, notes, membersBox,
-    write || transactions.length ? h('div', { class: 'siege-actions' }, boxes.entryBtn, boxes.filterBtn, clearBtn,
+  mount(main, head, notes,
+    write || transactions.length || membersBox ? h('div', { class: 'siege-actions' }, boxes.entryBtn, boxes.filterBtn, boxes.extraBtn, clearBtn,
       transactions.length ? reportButtons(() => printStatement(client, transactions, filterList(fb.state), fb.state)) : null) : null,
-    boxes.entryBox, boxes.filterBox,
+    boxes.entryBox, boxes.filterBox, boxes.extraBox,
     h('section', { class: 'panel client-history' },
       h('div', { class: 'panel-head' }, h('h2', {}, 'Historique'), totals),
       summary,
