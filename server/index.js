@@ -188,7 +188,7 @@ api.post('/login', wrap((req, res) => {
 // Un code de 8 chiffres part à l'adresse du compte, valable 15 minutes et 5 essais. Il ne vaut qu'avec le numéro (ref) donné au
 // navigateur qui l'a demandé : la demande d'un inconnu ne gêne pas celle du propriétaire. La réponse est la même si le compte
 // n'existe pas. Codes gardés en mémoire seulement : jamais dans la base, ni dans les sauvegardes.
-const RESET_MS = 15 * 60 * 1000, RESET_TRIES = 5, RESET_MAILS = 5; // e-mails par heure et par compte (à part pour un appareil connu)
+const RESET_MS = 15 * 60 * 1000, RESET_TRIES = 5, RESET_MAILS = 4, RESET_MAILS_ALL = 20; // e-mails par heure pour un compte : depuis une adresse (ou un appareil connu), et en tout
 const resets = new Map();
 const resetMails = new Map();
 const oldResets = () => {
@@ -206,12 +206,13 @@ api.post('/password/forgot', wrap((req, res) => {
   host.fail(req, who, known); // chaque demande compte
   oldResets();
   const ref = crypto.randomBytes(24).toString('hex');
-  const key = `${u?.id}|${known}`;
-  const recent = (resetMails.get(key) || []).filter((t) => t > Date.now() - 36e5);
-  if (u && u.active && recent.length < RESET_MAILS) {
+  // Le compteur dépend de qui demande : un inconnu ne peut pas user celui du propriétaire (un appareil connu échappe au total)
+  const mine = `${u?.id}|${known || host.clientIp(req)}`, all = `${u?.id}|*`;
+  const recent = (k) => (resetMails.get(k) || []).filter((t) => t > Date.now() - 36e5);
+  if (u && u.active && recent(mine).length < RESET_MAILS && (known || recent(all).length < RESET_MAILS_ALL)) {
     const code = String(crypto.randomInt(1e7, 1e8));
-    resets.set(ref, { user: u.id, code, n: 0, until: Date.now() + RESET_MS });
-    resetMails.set(key, [...recent, Date.now()]);
+    resets.set(ref, { user: u.id, pw: u.password_hash, code, n: 0, until: Date.now() + RESET_MS });
+    for (const k of known ? [mine] : [mine, all]) resetMails.set(k, [...recent(k), Date.now()]);
     // Sans attendre l'envoi : la durée de la réponse ne dit pas si le compte existe
     mail.sendMail(mail.resetMail({ name: u.name, email: u.email, code })).then((m) => { if (!m.sent) console.error('Mot de passe oublié :', m.reason); })
       .catch((e) => console.error('Mot de passe oublié :', e.message));
@@ -227,7 +228,8 @@ api.post('/password/reset', wrap((req, res) => {
   const r = resets.get(ref);
   const given = String(req.body.code || '').replace(/\D/g, '');
   const good = Boolean(r) && given.length === r.code.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(r.code));
-  const u = good && db.prepare('SELECT * FROM users WHERE id=? AND active=1').get(r.user);
+  // Mot de passe changé entre-temps (par le compte ou par le gérant) : le code ne vaut plus rien
+  const u = good && db.prepare('SELECT * FROM users WHERE id=? AND active=1 AND password_hash=?').get(r.user, r.pw);
   if (!u) {
     host.fail(req, who);
     if (r && ++r.n >= RESET_TRIES) resets.delete(ref);

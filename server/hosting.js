@@ -63,4 +63,4 @@ function fail(req, who, known) {
 }
 const success = (req, who) => fails.delete(LIMITS(req, who)[0][0]);
 
-module.exports = { ONLINE, DATA_DIR, PUBLIC_URL, SETUP_CODE, setupCodeOk, blockedFor, fail, success };
+module.exports = { clientIp, ONLINE, DATA_DIR, PUBLIC_URL, SETUP_CODE, setupCodeOk, blockedFor, fail, success };
