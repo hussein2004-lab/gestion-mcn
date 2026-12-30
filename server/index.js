@@ -476,6 +476,7 @@ function saveMembers(clientId, list) {
   const key = (s) => s.toLocaleLowerCase('fr');
   if (new Set(wanted.map((m) => key(m.name))).size !== wanted.length) throw httpError(400, 'Deux membres portent le même nom');
   const known = db.prepare('SELECT * FROM client_members WHERE client_id=?').all(clientId);
+  const wasGroup = known.some((k) => k.active);
   const keep = new Set();
   for (const m of wanted) {
     if (m.id && (keep.has(m.id) || !known.some((k) => k.id === m.id && k.active))) throw httpError(400, 'La liste des membres a changé : rechargez la page');
@@ -490,10 +491,18 @@ function saveMembers(clientId, list) {
     if (db.prepare('SELECT 1 FROM transactions WHERE member_id=? LIMIT 1').get(k.id)) db.prepare('UPDATE client_members SET active=0 WHERE id=?').run(k.id);
     else db.prepare('DELETE FROM client_members WHERE id=?').run(k.id);
   }
+  // Un client devient un compte commun : ses opérations sans membre vont au premier de la liste
+  if (!wasGroup && wanted.length) {
+    const first = db.prepare('SELECT id, name FROM client_members WHERE client_id=? AND active=1').all(clientId).find((m) => key(m.name) === key(wanted[0].name));
+    db.prepare('UPDATE transactions SET member_id=? WHERE client_id=? AND member_id IS NULL').run(first.id, clientId);
+  }
 }
-// Membre d'une opération : vide (tout le compte) ou un membre de ce compte (oldId : déjà sur l'opération, même s'il a été retiré)
+// Membre d'une opération : obligatoire dans un compte commun, vide ailleurs (oldId : déjà sur l'opération, même s'il a été retiré)
 function memberFor(clientId, value, oldId = null) {
-  if (!value) return null;
+  if (!value) {
+    if (activeMembers(clientId).length) throw httpError(400, 'Compte commun : choisissez le membre');
+    return null;
+  }
   const m = db.prepare('SELECT id, active FROM client_members WHERE id=? AND client_id=?').get(Number(value) || 0, clientId);
   if (!m || (!m.active && m.id !== oldId)) throw httpError(400, 'Ce membre ne fait pas partie du compte');
   return m.id;
@@ -615,17 +624,20 @@ function txFromBody(b, s) {
 }
 
 // Retrait espèce : le client reprend son avoir, jamais plus (exceptId : le retrait en cours de correction)
-function checkAvoir(clientId, amount, exceptId = 0) {
-  const bal = db.prepare('SELECT COALESCE(SUM(amount*sign),0) b FROM transactions WHERE client_id=? AND id<>?').get(clientId, exceptId).b;
-  if (bal >= 0) throw httpError(400, 'Retrait impossible : ce client n’a pas d’avoir');
-  if (amount > -bal) throw httpError(400, `Retrait impossible : l’avoir de ce client est de ${(-bal).toLocaleString('fr-FR')} F CFA`);
+// Dans un compte commun, c'est l'avoir du membre qui compte.
+function checkAvoir(clientId, amount, exceptId = 0, member = null) {
+  const own = member && activeMembers(clientId).length ? member : null;
+  const bal = db.prepare('SELECT COALESCE(SUM(amount*sign),0) b FROM transactions WHERE client_id=? AND id<>? AND (? IS NULL OR member_id=?)').get(clientId, exceptId, own, own).b;
+  const who = own ? 'ce membre' : 'ce client';
+  if (bal >= 0) throw httpError(400, `Retrait impossible : ${who} n’a pas d’avoir`);
+  if (amount > -bal) throw httpError(400, `Retrait impossible : l’avoir de ${who} est de ${(-bal).toLocaleString('fr-FR')} F CFA`);
 }
 
 api.post('/clients/:id/transactions', A.can('clients', 'write'), wrap((req, res) => {
   if (!db.prepare('SELECT 1 FROM clients WHERE id=?').get(req.params.id)) throw httpError(404, 'Client introuvable');
   const t = txFromBody(req.body, getSettings());
   const member = memberFor(req.params.id, req.body.member_id);
-  if (t.type === 'retrait') checkAvoir(req.params.id, t.amount);
+  if (t.type === 'retrait') checkAvoir(req.params.id, t.amount, 0, member);
   const r = db.prepare('INSERT INTO transactions(client_id,date,type,designation,amount,sign,kind,member_id,created_by) VALUES (?,?,?,?,?,?,?,?,?)')
     .run(req.params.id, t.date, t.type, t.designation, t.amount, t.sign, t.kind, member, req.user.id);
   res.json({ id: Number(r.lastInsertRowid) });
@@ -644,8 +656,8 @@ api.patch('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
   }
   if (req.body.type !== undefined) {
     const t = txFromBody({ ...old, ...req.body, sign: req.body.sign ?? old.sign }, getSettings());
-    if (t.type === 'retrait' && (old.type !== 'retrait' || t.amount > old.amount)) checkAvoir(old.client_id, t.amount, old.id);
-    const member = req.body.member_id === undefined ? old.member_id : memberFor(old.client_id, req.body.member_id, old.member_id);
+    const member = memberFor(old.client_id, req.body.member_id === undefined ? old.member_id : req.body.member_id, old.member_id);
+    if (t.type === 'retrait' && (old.type !== 'retrait' || t.amount > old.amount || member !== old.member_id)) checkAvoir(old.client_id, t.amount, old.id, member);
     db.prepare('UPDATE transactions SET date=?, type=?, designation=?, amount=?, sign=?, kind=?, member_id=? WHERE id=?')
       .run(t.date, t.type, t.designation, t.amount, t.sign, t.kind, member, old.id);
   }
@@ -672,7 +684,7 @@ api.get('/siege/options', A.can('siege', 'read'), (req, res) => {
     banks: db.prepare('SELECT * FROM banks ORDER BY name').all(),
     // Pour les versements impayés : à quel client ils appartiennent
     clients: A.allows(req, 'clients', 'read')
-      ? db.prepare('SELECT c.id, c.name, ci.name AS city FROM clients c JOIN cities ci ON ci.id=c.city_id ORDER BY c.name COLLATE NOCASE').all() : [],
+      ? db.prepare('SELECT c.id, c.name, ci.name AS city FROM clients c JOIN cities ci ON ci.id=c.city_id ORDER BY c.name COLLATE NOCASE').all().map((c) => ({ ...c, members: activeMembers(c.id) })) : [],
     // Noms déjà saisis dans la désignation des versements (personnes qui ne sont pas clientes comprises)
     names: db.prepare(`SELECT designation AS name, COUNT(*) n FROM siege_entries WHERE nature='versement' AND designation <> ''
                        GROUP BY designation COLLATE NOCASE ORDER BY n DESC, designation LIMIT 400`).all().map((r) => r.name),
@@ -694,11 +706,12 @@ api.get('/siege', A.can('siege', 'read'), (req, res) => {
   const from = isDate(req.query.from) ? req.query.from : '0000-01-01';
   const to = isDate(req.query.to) ? req.query.to : '9999-12-31';
   const seeClients = A.allows(req, 'clients', 'read');
-  const rows = db.prepare(`SELECT s.*, u.name AS author, c.name AS client, o.date AS orig_date, o.designation AS orig_designation
+  const rows = db.prepare(`SELECT s.*, u.name AS author, c.name AS client, t.member_id, m.name AS member, o.date AS orig_date, o.designation AS orig_designation
                            FROM siege_entries s LEFT JOIN users u ON u.id=s.created_by
                            LEFT JOIN clients c ON c.id=s.client_id LEFT JOIN siege_entries o ON o.id=s.orig_id
+                           LEFT JOIN transactions t ON t.id=s.tx_id LEFT JOIN client_members m ON m.id=t.member_id
                            WHERE s.date BETWEEN ? AND ? ORDER BY s.date, s.id`).all(from, to)
-    .map((r) => ({ ...r, client: seeClients || !r.client ? r.client : 'Client', highlights: parseJSON(r.highlights), notes: parseJSON(r.notes) }));
+    .map((r) => ({ ...r, client: seeClients || !r.client ? r.client : 'Client', member: seeClients ? r.member : null, highlights: parseJSON(r.highlights), notes: parseJSON(r.notes) }));
   const inventories = db.prepare('SELECT id, start, end, note FROM siege_inventories ORDER BY start').all();
   res.json({ entries: rows, inventories, depart: getDepart() });
 });
@@ -764,7 +777,8 @@ function margeFromBody(b, id) {
   if (!abs) throw httpError(400, 'Saisissez le montant de la marge');
   return { date, payment_type: '', bank: null, nature: 'marge', designation: `Marge ${mois}`, amount: /^[-−]/.test(raw) ? -abs : abs, unpaid: 0, client_id: null, orig_id: null, fee: 0 };
 }
-function siegeFromBody(b, id = 0) {
+// oldMember : membre déjà choisi pour ce versement impayé (compte commun)
+function siegeFromBody(b, id = 0, oldMember = null) {
   const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'conso', 'depense', 'marge'].includes(b.nature) ? b.nature : null;
   if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement, consommation interne, dépense ou marge');
   const dep = getDepart();
@@ -792,11 +806,12 @@ function siegeFromBody(b, id = 0) {
   const unpaid = (b.unpaid === true || b.unpaid === 1 || b.unpaid === '1') ? 1 : 0;
   const client_id = unpaid ? Number(b.client_id) || null : null;
   if (client_id && !db.prepare('SELECT 1 FROM clients WHERE id=?').get(client_id)) throw httpError(400, 'Client introuvable');
+  const member_id = client_id ? memberFor(client_id, b.member_id === undefined ? oldMember : b.member_id, oldMember) : null;
   if (unpaid && isCash(payment_type)) throw httpError(400, 'Un versement impayé est toujours un versement bancaire, jamais en espèces');
   const orig_id = unpaid && Number(b.orig_id) && db.prepare(`SELECT 1 FROM siege_entries WHERE id=? AND nature='versement' AND unpaid=0 AND NOT ${isCashSql}`).get(Number(b.orig_id)) ? Number(b.orig_id) : null;
   // Frais d'impayé : montant des Paramètres par défaut, modifiable sur la ligne
   const fee = unpaid ? (b.fee === undefined || b.fee === null || b.fee === '' ? defaultFee() : toAmount(b.fee)) : 0;
-  return { date: dateOr(b.date), payment_type: canonical, bank: bankName, nature, designation: str(b.designation, 200), amount: toAmount(b.amount), unpaid, client_id, orig_id, fee };
+  return { date: dateOr(b.date), payment_type: canonical, bank: bankName, nature, designation: str(b.designation, 200), amount: toAmount(b.amount), unpaid, client_id, member_id, orig_id, fee };
 }
 
 // La ligne « Versement impayé » sur la page du client suit la ligne du compte siège (création, modification, suppression).
@@ -813,11 +828,11 @@ function syncUnpaid(id, e, userId) {
       return;
     }
     if (txId) {
-      db.prepare("UPDATE transactions SET client_id=?, date=?, type='autre', designation=?, amount=?, sign=1, kind=? WHERE id=?")
-        .run(e.client_id, e.date, label, amount, kind, txId);
+      db.prepare("UPDATE transactions SET client_id=?, member_id=?, date=?, type='autre', designation=?, amount=?, sign=1, kind=? WHERE id=?")
+        .run(e.client_id, e.member_id, e.date, label, amount, kind, txId);
     } else {
-      const r = db.prepare("INSERT INTO transactions(client_id,date,type,designation,amount,sign,kind,created_by) VALUES (?,?,'autre',?,?,1,?,?)")
-        .run(e.client_id, e.date, label, amount, kind, userId);
+      const r = db.prepare("INSERT INTO transactions(client_id,member_id,date,type,designation,amount,sign,kind,created_by) VALUES (?,?,?,'autre',?,?,1,?,?)")
+        .run(e.client_id, e.member_id, e.date, label, amount, kind, userId);
       db.prepare(`UPDATE siege_entries SET ${col}=? WHERE id=?`).run(Number(r.lastInsertRowid), id);
     }
   };
@@ -850,7 +865,7 @@ api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
   }
   if (req.body.amount !== undefined) {
     tx(() => {
-      const e = siegeFromBody({ ...old, ...req.body }, old.id);
+      const e = siegeFromBody({ ...old, ...req.body }, old.id, old.tx_id && db.prepare('SELECT member_id FROM transactions WHERE id=?').get(old.tx_id)?.member_id);
       clientsGuard(req, e.client_id, old.client_id, old.tx_id, old.fee_tx_id);
       db.prepare('UPDATE siege_entries SET date=?,payment_type=?,bank=?,nature=?,designation=?,amount=?,unpaid=?,client_id=?,orig_id=?,fee=? WHERE id=?')
         .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, e.unpaid, e.client_id, e.orig_id, e.fee, old.id);

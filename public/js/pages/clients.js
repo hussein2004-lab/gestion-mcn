@@ -4,7 +4,7 @@ import { mount,
   rowNotes, noteHead, noteCell, money,
 } from '../core.js';
 import { filterBar, filterHead, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
-import { editClient, promoteBtn, txFields, membersEditor, memberSelect } from './client.js';
+import { editClient, promoteBtn, txFields, membersEditor, memberSelect, chosenMember, memberBalances } from './client.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 
 // Soldes du bas de page masqués (•••••) avec le bouton œil ; le choix est retenu sur ce poste
@@ -203,13 +203,13 @@ function moveItems(city, cities, reload) {
 function quickEntry(cities, reload) {
   const all = cities.flatMap((ci) => [...ci.clients, ...ci.small].map((c) => ({ ...c, city: ci.name })))
     .sort((a, b) => a.name.localeCompare(b.name, 'fr') || a.is_small - b.is_small);
-  // Compte commun choisi : on peut dire quel membre fait l'opération
+  // Compte commun choisi : l'opération appartient à un des membres
   let by = null;
   const byWrap = h('label', { class: 'field op-member', hidden: true });
   const picker = clientPicker(all, cities, (c, member) => {
     by = c?.members?.length ? memberSelect(c.members, { member_id: member?.id }) : null;
     byWrap.hidden = !by;
-    byWrap.replaceChildren(...(by ? [h('span', {}, 'Fait par'), by] : []));
+    byWrap.replaceChildren(...(by ? [h('span', {}, 'Membre'), by] : []));
   });
   const f = txFields({ type: JSON.parse(sessionStorage.getItem('lastEntry') || 'null')?.type || 'facture' });
   const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), 'Ajouter l’opération');
@@ -228,8 +228,7 @@ function quickEntry(cities, reload) {
     const c = picker.get();
     if (!c) { toast('Choisissez le client', 'error'); picker.focus(); return; }
     let v;
-    try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
-    if (by) v.member_id = Number(by.value) || null;
+    try { v = f.values(); if (by) v.member_id = chosenMember(by); } catch (x) { toast(x.message, 'error'); return; }
     btn.disabled = true;
     const ok = await attempt(() => POST(`/clients/${c.id}/transactions`, v));
     btn.disabled = false;
@@ -248,7 +247,7 @@ function toastLink(msg, href) {
   setTimeout(() => t.remove(), 6000);
 }
 
-// Nouveau client : un seul client, ou un compte commun (plusieurs clients, une seule page et un seul solde).
+// Nouveau client : un seul client, ou un compte commun (plusieurs clients sur une seule page, chacun son solde).
 // city : ville déjà connue ; sinon on la choisit (et le petit client est proposé). then(client créé)
 function newClientDialog(cities, { name = '', city = null }, then) {
   const nameLabel = h('span');
@@ -259,7 +258,7 @@ function newClientDialog(cities, { name = '', city = null }, then) {
   const ed = membersEditor();
   const kind = segmented([['un', 'Un seul client'], ['commun', 'Compte commun']], 'un', () => sync());
   const groupBox = h('div', { class: 'members-box' }, ed.el,
-    h('p', { class: 'xs muted', style: { margin: 0 } }, 'Les membres partagent une seule page et un seul solde. À chaque versement, vous pourrez dire qui l’a fait.'));
+    h('p', { class: 'xs muted', style: { margin: 0 } }, 'Une seule page pour tous. Chaque opération est au nom d’un membre, et chaque membre a son solde. Le solde du compte est leur somme.'));
   function sync() {
     const group = kind.get() === 'commun';
     nameLabel.textContent = group ? 'Nom du compte (facultatif)' : 'Nom du client';
@@ -499,6 +498,13 @@ function balanceCell(b) {
   return h('td', { class: 'r amount muted' }, '0', h('span', { class: 'pill solde' }, 'Soldé'));
 }
 
+// Solde de chaque membre, sous le nom d'un compte commun
+function memberLines(c) {
+  const list = memberBalances(c.members, c.entries || []).filter((m) => m.balance || c.members.some((x) => x.id === m.id));
+  return h('div', { class: 'city-members' }, list.map((m) => h('div', {}, h('span', {}, m.name),
+    h('span', { class: `num ${m.balance > 0 ? 'debt' : m.balance < 0 ? 'credit' : 'muted'}` }, m.balance < 0 ? `Avoir ${fmt(-m.balance)}` : fmt(m.balance)))));
+}
+
 function cityPanel(city, cities, match, write, reload, filtered, pick = null, st = {}, notes = {}) {
   const clients = city.clients.filter(match);
   const smallMatch = city.small.filter(match);
@@ -546,7 +552,7 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
       h('tbody', {}, clients.length ? clients.map((c) => h('tr', { class: 'row-link', 'data-v': val(c),
         onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${c.id}`; } },
         h('td', { class: 'c-name', title: c.name }, h('a', { href: `#/clients/${c.id}` }, c.name),
-          c.members?.length ? h('div', { class: 'city-members' }, icon('users'), h('span', {}, c.members.map((m) => m.name).join(', '))) : null),
+          c.members?.length ? memberLines(c) : null),
         pick ? moveCell(pick.get(c.id)) : balanceCell(c.balance),
         noteCell('client', c.id, notes, write, c.name)))
         : h('tr', {}, h('td', { colspan: 3, class: 'muted xs' }, filtered ? 'Aucun client ne correspond.' : 'Aucun client dans cette ville.')))),

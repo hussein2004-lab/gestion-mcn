@@ -33,12 +33,31 @@ export function membersEditor(members = []) {
     get: () => inputs().map((i) => ({ id: Number(i.dataset.id) || undefined, name: i.value.trim() })).filter((m) => m.name),
   };
 }
-// Liste « Fait par » d'une opération : tout le compte, ou un des membres (t : opération corrigée)
+// Liste des membres pour une opération : elle appartient toujours à l'un d'eux (t : opération corrigée)
 export function memberSelect(members, t = {}) {
   const list = [...members];
   if (t.member_id && !list.some((m) => m.id === t.member_id)) list.push({ id: t.member_id, name: `${t.member} (retiré)` });
-  return h('select', { class: 'select input', 'aria-label': 'Fait par' }, h('option', { value: '' }, 'Tout le compte'),
+  return h('select', { class: 'select input', 'aria-label': 'Membre' }, h('option', { value: '' }, 'Choisir le membre…'),
     list.map((m) => h('option', { value: m.id, selected: m.id === t.member_id }, m.name)));
+}
+// Membre choisi ; une erreur s'il manque
+export function chosenMember(select) {
+  if (!select.value) { select.focus(); throw new Error('Choisissez le membre'); }
+  return Number(select.value);
+}
+// Solde de chaque membre : ses opérations. Leur somme est le solde du compte.
+// Un membre retiré reste compté tant qu'il a des opérations ; id 0 : opérations qui n'ont pas encore de membre.
+export function memberBalances(members, list) {
+  const out = new Map(members.map((m) => [m.id, { id: m.id, name: m.name, balance: 0, paid: 0, n: 0 }]));
+  for (const t of list) {
+    const id = t.member_id || 0;
+    if (!out.has(id)) out.set(id, { id, name: id ? `${t.member} (retiré)` : 'Sans membre', balance: 0, paid: 0, n: 0 });
+    const m = out.get(id);
+    m.n++;
+    m.balance += t.amount * t.sign;
+    if (t.type === 'versement') m.paid += t.amount;
+  }
+  return [...out.values()];
 }
 function membersDialog(client, reload) {
   const isGroup = client.members.length > 0;
@@ -48,7 +67,7 @@ function membersDialog(client, reload) {
     title: isGroup ? `Membres de ${client.name}` : 'Passer en compte commun',
     body: [ed.el, h('p', { class: 'xs muted', style: { margin: 0 } }, isGroup
       ? 'Les anciennes opérations d’un membre retiré restent dans l’historique, avec son nom.'
-      : 'Les membres partagent cette page et ce solde. Les opérations déjà saisies restent au nom de tout le compte.')],
+      : 'Chaque membre a son solde sur cette page. Les opérations déjà saisies vont au premier membre de la liste ; vous pourrez ensuite corriger celles des autres.')],
     actions: [
       isGroup ? { label: 'Un seul client', class: 'push-left', onClick: async (close) => {
         if (await confirmDialog('Revenir à un seul client', `${client.name} ne sera plus un compte commun. La page, le solde et les opérations sont gardés.`, 'Confirmer', false)) save(close, [], 'Compte d’un seul client');
@@ -62,8 +81,12 @@ function membersDialog(client, reload) {
   });
 }
 
-// Solde d'un membre : ses opérations seulement (0 : celles au nom de tout le compte). Leur total est le solde du compte.
-const memberBalance = (list, mid) => list.filter((t) => (t.member_id || 0) === mid).reduce((a, t) => a + t.amount * t.sign, 0);
+// Opérations d'un membre (filtre « Membre ») ou de tout le compte, et solde après chacune
+const ofMember = (list, member) => (member ? list.filter((t) => String(t.member_id || 0) === member) : list);
+function runningBalances(list) {
+  let run = 0;
+  return new Map(list.map((t) => { run += t.amount * t.sign; return [t.id, run]; }));
+}
 const COLS = { date: 'Date', designation: 'Désignation', amount: 'Montant' };
 
 export async function renderClient(main, id) {
@@ -108,16 +131,32 @@ export async function renderClient(main, id) {
 
   const notes = client.notes ? h('div', { class: 'client-note' }, icon('note'), h('span', {}, client.notes)) : null;
 
-  // Compte commun : ce que chaque membre a versé (opérations affichées)
-  const membersEl = isGroup ? h('div', { class: 'member-chips' }) : null;
+  // Compte commun : solde de chaque membre, puis leur somme. Un clic sur un membre ne montre que ses opérations.
+  const people = isGroup || transactions.some((t) => t.member_id) ? memberBalances(client.members, transactions) : [];
+  const memberFilter = people.length ? [{ key: 'member', label: 'Membre', options: [['', 'Tous les membres'], ...people.map((m) => [String(m.id), m.name])] }] : [];
+  const memberRows = new Map();
+  const pickMember = (mid) => {
+    const s = fb.el.querySelector('select[aria-label="Membre"]');
+    s.value = fb.state.member === String(mid) ? '' : String(mid);
+    s.dispatchEvent(new Event('change'));
+  };
+  const soldeCell = (v) => h('td', { class: `r amount strong ${v > 0 ? 'debt' : v < 0 ? 'credit' : 'muted'}` }, fmt(Math.abs(v)),
+    h('span', { class: `pill ${v > 0 ? 'dette' : v < 0 ? 'avoir' : 'solde'}` }, v > 0 ? 'Dette' : v < 0 ? 'Avoir' : 'Soldé'));
+  const orphans = people.find((m) => !m.id)?.n;
   const membersBox = isGroup ? h('section', { class: 'panel members-panel', 'aria-label': 'Membres du compte' },
-    h('h2', {}, 'Membres'), membersEl,
-    h('p', { class: 'xs muted' }, 'Le solde d’un membre compte seulement les opérations faites à son nom.'),
-    write ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => membersDialog(client, reload) }, icon('users'), 'Ajouter ou retirer') : null) : null;
-  // Membres proposés dans les filtres : les actuels, et les anciens qui ont des opérations
-  const people = [...client.members];
-  for (const t of transactions) if (t.member_id && !people.some((m) => m.id === t.member_id)) people.push({ id: t.member_id, name: `${t.member} (retiré)` });
-  const memberFilter = people.length ? [{ key: 'member', label: 'Membre', options: [['', 'Tous les membres'], ...people.map((m) => [String(m.id), m.name]), ['0', 'Tout le compte']] }] : [];
+    h('div', { class: 'panel-head' }, h('h2', {}, 'Solde par membre'),
+      write ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => membersDialog(client, reload) }, icon('users'), 'Ajouter ou retirer') : null),
+    h('table', { class: 'grid members-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Membre'), h('th', { class: 'r' }, 'A versé (F CFA)'), h('th', { class: 'r' }, 'Solde (F CFA)'))),
+      h('tbody', {}, people.map((m) => {
+        const tr = h('tr', { class: 'row-link', title: `Voir seulement les opérations de ${m.name}`, onclick: () => (transactions.length ? pickMember(m.id) : null) },
+          h('td', {}, h('button', { type: 'button', class: 'member-name', 'aria-pressed': 'false' }, m.name)),
+          h('td', { class: 'r amount' }, fmt(m.paid)), soldeCell(m.balance));
+        memberRows.set(String(m.id), tr);
+        return tr;
+      })),
+      h('tfoot', {}, h('tr', {}, h('td', {}, 'Solde du compte'), h('td', { class: 'r amount' }, fmt(people.reduce((a, m) => a + m.paid, 0))), soldeCell(b)))),
+    orphans ? h('p', { class: 'members-todo' }, `${orphans} opération${orphans > 1 ? 's n’ont' : ' n’a'} pas encore de membre. Cliquez sur « Sans membre », puis ouvrez chaque ligne pour choisir le sien.`) : null) : null;
 
   // Totaux par type, calculés sur les opérations affichées
   const isImp = (x) => x.kind === 'impaye' || x.kind === 'frais_impaye';
@@ -133,9 +172,9 @@ export async function renderClient(main, id) {
   if (fb.state.member && !memberFilter[0]?.options.some(([v]) => v === fb.state.member)) fb.state.member = ''; // membre qui n'existe plus
   // Comme sur la page Clients : « Nouvelle opération » et « Filtrer » ouvrent chacun leur case
   const boxes = actionBoxes(`client-${id}`, { title: 'Rechercher dans l’historique', filters: transactions.length ? fb.el : null, form: write ? entryBar(id, reload, client.members) : null });
+  const balHead = h('th', { class: 'r' }, 'Solde');
   const clearBtn = h('button', { type: 'button', class: 'btn', hidden: true, onclick: () => { for (const k of Object.keys(fb.state)) fb.state[k] = ''; reload(); } }, 'Effacer les filtres');
-  const filterList = (st) => transactions.filter((t) => inPeriod(t.date, st) && matchType(t, st) && matchKind(t, st) && matchTx(t, st)
-    && (!st.member || String(t.member_id || 0) === st.member));
+  const filterList = (st) => ofMember(transactions, st.member).filter((t) => inPeriod(t.date, st) && matchType(t, st) && matchKind(t, st) && matchTx(t, st));
 
   function draw() {
     const st = fb.state;
@@ -150,26 +189,21 @@ export async function renderClient(main, id) {
       sumType(list, 'retrait') ? tot('retrait', 'Retraits espèces', sumType(list, 'retrait'), '+') : null,
       sumType(list, 'impaye') ? tot('impaye', 'Impayés et frais', sumType(list, 'impaye'), '+') : null,
       autre ? tot('autre', 'Autre', autre, autre < 0 ? '−' : '+') : null] : []).filter(Boolean));
-    if (isGroup) {
-      const paid = (mid) => sumType(list.filter((t) => (t.member_id || 0) === mid), 'versement');
-      const chip = (name, mid) => {
-        const v = paid(mid), solde = memberBalance(transactions, mid);
-        return h('div', { class: 'member-chip' }, h('span', { class: 'strong' }, name),
-          h('span', { class: 'muted' }, v ? ['a versé ', h('b', { class: 'num' }, fcfa(v))] : 'aucun versement'),
-          h('span', { class: solde > 0 ? 'debt' : solde < 0 ? 'credit' : 'muted' }, solde ? [solde > 0 ? 'doit ' : 'avoir ', h('b', { class: 'num' }, fcfa(Math.abs(solde)))] : 'soldé'));
-      };
-      membersEl.replaceChildren(...people.map((m) => chip(m.name, m.id)),
-        ...(transactions.some((t) => !t.member_id) ? [chip('Au nom de tout le compte', 0)] : []));
-    }
+    // Un membre choisi : la colonne « Solde » suit son solde à lui
+    const scope = ofMember(transactions, st.member);
+    const running = st.member ? runningBalances(scope) : null;
+    const chosen = people.find((m) => String(m.id) === st.member);
+    balHead.textContent = chosen?.id ? `Solde de ${chosen.name}` : 'Solde';
+    memberRows.forEach((tr, mid) => { const on = mid === st.member; tr.classList.toggle('on', on); tr.querySelector('.member-name').setAttribute('aria-pressed', String(on)); });
     tbody.replaceChildren(...(list.length
-      ? list.slice().reverse().map((t) => txRow(t, write, reload, rnotes, client.members))
+      ? list.slice().reverse().map((t) => txRow(running ? { ...t, balance: running.get(t.id) } : t, write, reload, rnotes, client.members))
       : [h('tr', {}, h('td', { colspan: write ? 6 : 5 }, h('div', { class: 'empty' },
           transactions.length ? [h('strong', {}, 'Aucune opération ne correspond'), 'Modifiez ou effacez les filtres.']
             : [h('strong', {}, 'Aucune opération'), write ? 'Saisissez la première facture ou le premier versement avec « Nouvelle opération ».' : ''])))]));
     // Résumé : nombre d'opérations, solde avant et après la période
     if (isActive(st)) {
-      const before = st.from ? transactions.filter((t) => t.date < st.from).reduce((a, t) => a + t.amount * t.sign, 0) : null;
-      const until = st.to ? transactions.filter((t) => t.date <= st.to).reduce((a, t) => a + t.amount * t.sign, 0) : null;
+      const before = st.from ? scope.filter((t) => t.date < st.from).reduce((a, t) => a + t.amount * t.sign, 0) : null;
+      const until = st.to ? scope.filter((t) => t.date <= st.to).reduce((a, t) => a + t.amount * t.sign, 0) : null;
       const bal = (v) => h('b', { class: `num ${v > 0 ? 'debt' : v < 0 ? 'credit' : ''}` }, v < 0 ? `avoir ${fcfa(-v)}` : fcfa(v));
       summary.hidden = false;
       summary.replaceChildren(...[
@@ -182,7 +216,7 @@ export async function renderClient(main, id) {
   const table = h('table', { class: 'grid client-ops' },
     h('thead', {}, h('tr', {},
       h('th', { class: 'op-date-h' }, 'Date'), h('th', {}, 'Désignation'),
-      h('th', { class: 'r' }, 'Montant (F CFA)'), h('th', { class: 'r' }, 'Solde'),
+      h('th', { class: 'r' }, 'Montant (F CFA)'), balHead,
       write ? h('th', {}, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
     tbody);
 
@@ -202,7 +236,11 @@ export async function renderClient(main, id) {
 function printStatement(client, all, list, st) {
   const sum = (t) => list.filter((x) => x.type === t).reduce((a, x) => a + x.amount * (t === 'autre' ? x.sign : 1), 0);
   const net = list.reduce((a, t) => a + t.amount * t.sign, 0);
-  const balAt = (pred) => all.filter(pred).reduce((a, t) => a + t.amount * t.sign, 0);
+  const people = client.members.length || all.some((t) => t.member_id) ? memberBalances(client.members, all) : [];
+  const chosen = people.find((m) => String(m.id) === st.member); // relevé d'un seul membre
+  const scope = ofMember(all, st.member);
+  const running = runningBalances(scope);
+  const balAt = (pred) => scope.filter(pred).reduce((a, t) => a + t.amount * t.sign, 0);
   const summary = [
     ['Factures', `+${fmt(sum('facture'))}`],
     ['Retours', `−${fmt(sum('retour'))}`, 'credit'],
@@ -212,27 +250,23 @@ function printStatement(client, all, list, st) {
   if (sum('autre')) summary.push(['Autre', `${sum('autre') < 0 ? '−' : '+'}${fmt(Math.abs(sum('autre')))}`]);
   if (st.from) { const b = balAt((t) => t.date < st.from); summary.push([`Solde au ${fdate(st.from)} (début)`, balanceText(b), balanceCls(b)]); }
   if (st.to) { const b = balAt((t) => t.date <= st.to); summary.push([`Solde au ${fdate(st.to)} (fin)`, balanceText(b), balanceCls(b)]); }
-  if (client.members.length) {
-    const names = new Map(client.members.map((m) => [m.id, m.name]));
-    for (const t of all) if (!names.has(t.member_id || 0)) names.set(t.member_id || 0, t.member ? `${t.member} (retiré)` : 'tout le compte');
-    for (const [mid, name] of names) { const b = memberBalance(all, mid); summary.push([`Solde ${name}`, balanceText(b), balanceCls(b)]); }
-  }
-  summary.push(['Solde actuel', balanceText(client.balance), balanceCls(client.balance)]);
+  for (const m of chosen ? [chosen] : people) summary.push([m.id ? `Solde de ${m.name}` : 'Solde sans membre', balanceText(m.balance), balanceCls(m.balance)]);
+  if (!chosen) summary.push([people.length ? 'Solde du compte' : 'Solde actuel', balanceText(client.balance), balanceCls(client.balance)]);
   const withMember = client.members.length > 0 || list.some((t) => t.member); // colonne « Membre » d'un compte commun
   const col = (v) => (withMember ? [v] : []);
   return ({
-    title: `Relevé de compte · ${client.name}`,
-    filename: fileName('Releve', client.name, st.from && fdate(st.from).replace(/\//g, '-'), st.to && fdate(st.to).replace(/\//g, '-')),
+    title: `Relevé de compte · ${client.name}${chosen ? ` · ${chosen.name}` : ''}`,
+    filename: fileName('Releve', client.name, chosen?.name, st.from && fdate(st.from).replace(/\//g, '-'), st.to && fdate(st.to).replace(/\//g, '-')),
     info: [['Ville', client.city], ['Téléphone', client.phone], ['E-mail', client.email], ['N°CC', client.ncc],
       ...(client.members.length ? [['Membres', client.members.map((m) => m.name).join(', ')]] : [])],
     filters: filtersText(st, { typeNames: typeLabel })
-      + (st.member ? `   ·   Membre : ${st.member === '0' ? 'tout le compte' : client.members.find((m) => String(m.id) === st.member)?.name || all.find((t) => String(t.member_id) === st.member)?.member || ''}` : ''),
+      + (chosen ? `   ·   Membre : ${chosen.name}` : ''),
     summary,
     sections: [{
       columns: [{ label: 'Date' }, { label: 'Type' }, ...col({ label: 'Membre' }), { label: 'Désignation' }, { label: 'Montant (F CFA)', align: 'r' }, { label: 'Solde', align: 'r' }],
       rows: list.map((t) => [fdate(t.date), opLabel(t), ...col(t.member || ''), t.designation,
         { text: (t.sign < 0 ? '−' : '+') + fmt(t.amount), cls: t.sign < 0 ? 'credit' : '' },
-        { text: balanceText(t.balance), cls: t.balance < 0 ? 'credit' : '' }]),
+        { text: balanceText(running.get(t.id)), cls: running.get(t.id) < 0 ? 'credit' : '' }]),
       foot: list.length ? [[`${list.length} opération${list.length > 1 ? 's' : ''}`, '', ...col(''), 'Total de la sélection',
         { text: (net < 0 ? '−' : '+') + fmt(Math.abs(net)), cls: net < 0 ? 'credit' : 'debt' }, '']] : [],
     }],
@@ -381,15 +415,14 @@ function entryBar(clientId, reload, members = []) {
     h('div', { class: 'field op-types' }, h('span', {}, 'Type'), f.type),
     h('div', { class: 'op-row op-top' },
       h('label', { class: 'field op-day' }, h('span', {}, 'Date'), f.date),
-      by ? h('label', { class: 'field op-member' }, h('span', {}, 'Fait par'), by) : null,
+      by ? h('label', { class: 'field op-member' }, h('span', {}, 'Membre'), by) : null,
       f.desigWrap,
       h('label', { class: 'field op-amount' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
     h('div', { class: 'op-foot' }, submitBtn));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     let v;
-    try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
-    if (by) v.member_id = Number(by.value) || null;
+    try { v = f.values(); if (by) v.member_id = chosenMember(by); } catch (x) { toast(x.message, 'error'); return; }
     submitBtn.disabled = true;
     const ok = await attempt(() => POST(`/clients/${clientId}/transactions`, v), `${typeLabel[v.type]} ${v.designation} enregistré(e)`);
     submitBtn.disabled = false;
@@ -407,12 +440,12 @@ function entryBar(clientId, reload, members = []) {
 
 function editTx(t, reload, remove, members = []) {
   const f = txFields(t);
-  const by = members.length || t.member_id ? memberSelect(members, t) : null;
+  const by = members.length ? memberSelect(members, t) : null;
   modal({
     title: 'Corriger l’opération', wide: true,
     body: [
       h('div', { class: 'field' }, h('span', {}, 'Type'), f.type), f.desigWrap,
-      by ? h('label', { class: 'field' }, h('span', {}, 'Fait par'), by) : null,
+      by ? h('label', { class: 'field' }, h('span', {}, 'Membre'), by) : null,
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
         h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
         h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
@@ -420,8 +453,7 @@ function editTx(t, reload, remove, members = []) {
     actions: [
       remove ? { label: 'Supprimer', class: 'btn-danger push-left', onClick: (close) => { close(); remove(); } } : null,
       { label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
-      let v; try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
-      if (by) v.member_id = Number(by.value) || null;
+      let v; try { v = f.values(); if (by) v.member_id = chosenMember(by); } catch (x) { toast(x.message, 'error'); return; }
       if (await attempt(() => PATCH(`/transactions/${t.id}`, v), 'Opération modifiée')) { close(); reload(); }
     } }].filter(Boolean),
   });

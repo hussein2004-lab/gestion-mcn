@@ -453,9 +453,9 @@ function printSiege(list, st, { page, prev, report, solde }) {
   // Le nom de la nature n'est pas répété quand la désignation le dit déjà (marge, consommation interne, dépenses)
   const describe = (r) => {
     const label = entryLabel(r);
-    const same = r.unpaid && r.client && norm(r.designation) === norm(r.client);
+    const same = r.unpaid && r.client && [r.client, r.member].some((n) => n && norm(n) === norm(r.designation));
     return [norm(r.designation).startsWith(norm(label)) ? '' : label, same ? '' : r.designation, r.payment_type, r.bank,
-      r.unpaid && r.client_id ? `Client : ${r.client || 'supprimé'}` : '',
+      r.unpaid && r.client_id ? `Client : ${r.client ? r.client + (r.member ? ` · ${r.member}` : '') : 'supprimé'}` : '',
       r.orig_date ? `impayé du versement du ${fdate(r.orig_date)}` : '',
       moved(r) ? `${moved(r).toLowerCase()} au cahier le ${fdate(r.cahier_date)}` : ''].filter(Boolean).join(' · ');
   };
@@ -537,7 +537,7 @@ function siegeFields(opts, init = {}) {
   const seen = new Set();
   const nameOpts = [];
   const addName = (name, hint) => { const k = norm(name); if (!name || seen.has(k)) return; seen.add(k); nameOpts.push(h('option', { value: name }, hint)); };
-  (opts.clients || []).forEach((c) => addName(c.name, 'Client'));
+  (opts.clients || []).forEach((c) => { addName(c.name, 'Client'); (c.members || []).forEach((m) => addName(m.name, c.name)); });
   (opts.names || []).filter((n) => !/\d{4,}/.test(n)).forEach((n) => addName(n, 'Déjà saisi'));
   designation.setAttribute('list', listId);
   const namesList = h('datalist', { id: listId }, nameOpts);
@@ -573,9 +573,16 @@ function siegeFields(opts, init = {}) {
   });
   const feeInput = amountInput({ value: fmt(init.unpaid ? init.fee || 0 : Number(state.settings?.frais_impaye ?? 6600)), 'aria-label': 'Frais d’impayé', title: 'Frais d’impayé (Paramètres), modifiable' });
   const feeField = h('label', { class: 'unpaid-fee' }, h('span', { class: 'xs muted' }, 'Frais'), feeInput);
+  const picks = (opts.clients || []).flatMap((c) => (c.members?.length
+    ? [{ key: `${c.id}:`, name: c.name, label: `${c.name} (${c.city}) : choisissez le membre` }, ...c.members.map((m) => ({ key: `${c.id}:${m.id}`, name: m.name, label: `${c.name} · ${m.name} (${c.city})` }))]
+    : [{ key: String(c.id), name: c.name, label: `${c.name} (${c.city})` }]));
   const clientSel = h('select', { class: 'select input', 'aria-label': 'Client du versement impayé' },
     h('option', { value: '' }, 'Pas de page client'),
-    (opts.clients || []).map((c) => h('option', { value: c.id, selected: Number(init.client_id) === c.id }, `${c.name} (${c.city})`)));
+    // Compte commun : une ligne par membre, valeur « client:membre »
+    picks.map((p) => h('option', { value: p.key }, p.label)));
+  const initKey = init.client_id ? `${init.client_id}${picks.some((p) => p.key === `${init.client_id}:`) ? `:${init.member_id || ''}` : ''}` : '';
+  if (init.member_id && initKey.includes(':') && !picks.some((p) => p.key === initKey)) clientSel.append(h('option', { value: initKey }, `${init.client} · ${init.member} (retiré)`));
+  clientSel.value = initKey;
   // Versement d'origine : le choisir reprend son montant (et le client si la désignation est son nom)
   const versements = (opts.versements || []).filter((v) => v.id !== init.id);
   const origSel = h('select', { class: 'select input', 'aria-label': 'Versement d’origine' },
@@ -591,12 +598,12 @@ function siegeFields(opts, init = {}) {
     ptype.set(v.payment_type); if (v.bank) bank.set(v.bank); syncBank();
     if (!designation.value.trim()) designation.value = v.designation || '';
     // Le client du versement d'origine, s'il a une page client ; sinon « Pas de page client »
-    clientSel.value = String(clientFor(v.designation)?.id || '');
+    clientSel.value = clientFor(v.designation)?.key || '';
     syncClientHint();
   });
-  const clientFor = (name) => (opts.clients || []).find((x) => norm(x.name) === norm(name));
+  const clientFor = (name) => picks.find((x) => norm(x.name) === norm(name));
   // Taper le nom d'un client dans la désignation le choisit aussi, si aucun client n'est encore choisi
-  designation.addEventListener('change', () => { if (isUnpaid() && !clientSel.value) { const c = clientFor(designation.value); if (c) clientSel.value = String(c.id); syncClientHint(); } });
+  designation.addEventListener('change', () => { if (isUnpaid() && !clientSel.value) { const c = clientFor(designation.value); if (c) clientSel.value = c.key; syncClientHint(); } });
   const syncClientHint = () => clientSel.classList.toggle('no-page', !clientSel.value);
   clientSel.addEventListener('change', syncClientHint);
   syncClientHint();
@@ -658,8 +665,10 @@ function siegeFields(opts, init = {}) {
       const des = hasNum() ? (number.value.trim() ? prefix.value.trim() + number.value.trim() : '') : isVersement() ? designation.value.trim() : natureLabel[subcat.get()];
       if (hasNum() && !des) throw new Error('Saisissez le numéro');
       if (isUnpaid() && isCash(pt)) throw new Error('Un versement impayé est toujours bancaire : choisissez chèque ou un autre paiement bancaire');
+      const [cid, mid] = isUnpaid() ? clientSel.value.split(':') : [''];
+      if (mid === '') throw new Error('Compte commun : choisissez le membre');
       return { date: date.value, payment_type: pt, bank: bk, nature: inVersement() ? subcat.get() : nature.get(), designation: des, amount: n,
-        unpaid: isUnpaid(), client_id: isUnpaid() ? Number(clientSel.value) : null, orig_id: isUnpaid() && origSel.value ? Number(origSel.value) : null,
+        unpaid: isUnpaid(), client_id: isUnpaid() ? Number(cid) : null, member_id: Number(mid) || null, orig_id: isUnpaid() && origSel.value ? Number(origSel.value) : null,
         fee: isUnpaid() ? parseAmount(feeInput.value || '0') || 0 : 0 };
     },
     reset() { number.value = ''; amount.value = ''; },
@@ -836,10 +845,10 @@ function buildSheet(entries, write, reload, { page, prev, report, rnotes = {}, o
     }
     if (c === 'amount') return fmt(shownAmount(r));
     if (c === 'designation' && r.unpaid) {
-      const who = r.client_id ? h('a', { class: 'who', href: `#/clients/${r.client_id}`, title: 'Ouvrir la page du client' }, r.client || 'Client supprimé')
+      const who = r.client_id ? h('a', { class: 'who', href: `#/clients/${r.client_id}`, title: 'Ouvrir la page du client' }, r.client ? r.client + (r.member ? ` · ${r.member}` : '') : 'Client supprimé')
         : h('span', { class: 'muted' }, 'pas de page client');
       who?.addEventListener('mousedown', (e) => e.stopPropagation());
-      const same = r.client_id && r.client && norm(r.designation) === norm(r.client);
+      const same = r.client_id && r.client && [r.client, r.member].some((n) => n && norm(n) === norm(r.designation));
       return h('span', {}, r.designation && !same ? `${r.designation} · ` : '', who,
         r.orig_date ? h('span', { class: 'muted' }, ` · impayé du versement du ${fdate(r.orig_date)}`) : null);
     }

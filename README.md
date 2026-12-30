@@ -79,10 +79,11 @@ Sans boîte mail réglée, l'envoi est impossible : le gérant donne un nouveau 
 - **Solde client** = factures − retours − versements + retraits espèces (± « autre »). Un solde négatif signifie que le client est en avoir.
 - **Retrait espèce** : un client en avoir reprend son argent, jamais plus que son avoir. Le retrait diminue l'avoir et apparaît tout seul
   dans le cahier de jour, à sa date, dans « Retraits de salaires » (étiquette « Retrait d'avoir »). Il se corrige dans la fiche client.
-- **Compte commun** : plusieurs clients partagent une seule page et un seul solde (bouton + d'une ville, ou menu d'un client existant). Il a au moins
-  2 membres. Chaque opération est faite par un membre ou par tout le compte ; le nom suit dans l'historique, le cahier de jour et les relevés.
-  Un membre retiré garde ses anciennes opérations ; ajouté de nouveau sous le même nom, il les retrouve.
-  Le solde d'un membre compte seulement les opérations à son nom ; les soldes des membres et celui de « tout le compte » s'additionnent.
+- **Compte commun** : plusieurs clients sur une seule page (bouton + d'une ville, ou menu d'un client existant), au moins 2 membres.
+  Chaque opération appartient à un membre, versements impayés du compte siège compris. **Solde d'un membre** = ses opérations ;
+  **solde du compte** = somme des soldes des membres. Un retrait espèce ne dépasse jamais l'avoir du membre.
+  Un client qui devient un compte commun donne ses anciennes opérations au premier membre de la liste.
+  Un membre retiré garde ses opérations et son solde ; ajouté de nouveau sous le même nom, il les retrouve.
 - **Cacher les montants** (œil du header, ou Alt+M) : tous les montants du site deviennent des points, calendrier compris, et le restent sur ce poste.
   Un clic sur un montant le montre seul. Excel, PDF et impression gardent les vrais montants.
 - **Versements clients du cahier** : tous les versements saisis dans les fiches clients à cette date.

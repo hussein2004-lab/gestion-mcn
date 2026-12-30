@@ -1485,15 +1485,8 @@ table.grid:not(.stack-sm, .client-ops):not(:has(tfoot)) tbody tr:last-child td, 
 .member-row .input { flex: 1; min-width: 0; }
 .members-box[hidden], .op-member[hidden] { display: none; }
 .op-row > .op-member { flex: 0 1 200px; }
-.members-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; margin-bottom: 16px; }
-.members-panel p { flex-basis: 100%; order: 1; margin: 0; }
-.members-panel h2 { font-size: var(--fs-lg); font-weight: 700; }
-.member-chips { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; min-width: 0; }
-.member-chip { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 6px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .member-tag { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; background: var(--steel-2); color: var(--ink); }
 .member-tag svg { width: 12px; height: 12px; flex: none; }
-.city-members { display: flex; align-items: flex-start; gap: 5px; margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
-.city-members svg { width: 13px; height: 13px; flex: none; margin-top: 2px; }
 @media (max-width: 640px) { .op-row > .op-member { flex: 1 1 100%; } }
 
 /* ---------- Cacher les montants : bouton œil du header ---------- */
@@ -1514,9 +1507,18 @@ table.grid:not(.stack-sm, .client-ops):not(:has(tfoot)) tbody tr:last-child td, 
 .masked .amount-input.is-saved:not(:focus) { -webkit-text-security: disc; }
 .masked :is(.modal, .op-box) .amount-input.is-saved:not(:focus) { -webkit-text-security: none; }
 .topbar .money-eye + .user-chip { margin-left: 0; }
-/* Téléphone : titre et bouton sur une ligne, puis un membre par ligne */
+/* Compte commun : solde par membre, puis leur somme */
+.members-panel { margin-bottom: 16px; overflow: hidden; }
+.members-table :is(td, th) { padding-inline: 16px; }
+.members-table tbody tr { cursor: pointer; }
+.members-table tbody tr:hover td { background: var(--primary-soft); }
+.members-table tbody tr.on td { background: #D3EDF1; }
+.members-table .member-name { border: 0; padding: 0; background: none; font: inherit; font-weight: 600; color: var(--ink); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.members-table tfoot td { background: var(--head); font-weight: 700; }
+.members-todo { margin: 0; padding: 10px 16px; background: #FFF6E3; border-top: 1px solid #DDAE55; font-size: var(--fs-sm); }
+.city-members { display: grid; gap: 1px; margin-top: 3px; font-size: var(--fs-xs); color: var(--muted); }
+.city-members > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; }
 @media (max-width: 640px) {
-  .members-panel h2 { flex: 1; }
-  .member-chips { flex: 1 0 100%; order: 1; }
-  .member-chip { width: 100%; }
+  .members-table :is(td, th) { padding-inline: 10px; white-space: normal; }
+  .members-table .pill { display: table; margin: 2px 0 0 auto; }
 }
