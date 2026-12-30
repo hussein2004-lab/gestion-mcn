@@ -104,4 +104,14 @@ Cordialement.`;
   return { to: email, subject: 'Vos accès à l’application de gestion', text };
 }
 
-module.exports = { sendMail, credentialsMail, isConfigured, loadConfig, savedAccount, account, provider, verifyAccount, explain, PROVIDERS };
+function resetMail({ name, email, code }) {
+  const text = `Bonjour ${name},
+
+Votre code pour choisir un nouveau mot de passe : ${code.slice(0, 4)} ${code.slice(4)}
+
+Il est valable 15 minutes. Ne le donnez à personne.
+Si vous n'avez rien demandé, ignorez ce message : votre mot de passe ne change pas.`;
+  return { to: email, subject: 'Gestion : code pour votre mot de passe', text };
+}
+
+module.exports = { sendMail, credentialsMail, resetMail, isConfigured, loadConfig, savedAccount, account, provider, verifyAccount, explain, PROVIDERS };

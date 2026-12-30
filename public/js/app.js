@@ -66,24 +66,108 @@ function passwordField(attrs) {
   return { input, el: h('div', { class: 'pw-wrap' }, h('div', { class: 'pw-field' }, input, eye), caps) };
 }
 
+// « Se souvenir de moi » : seulement les adresses e-mail, dans ce navigateur. Le mot de passe n'est jamais gardé.
+const EMAILS = 'emails-connexion';
+const savedEmails = () => { try { const l = JSON.parse(localStorage.getItem(EMAILS)); return Array.isArray(l) ? l.filter((e) => typeof e === 'string') : []; } catch { return []; } };
+const storeEmails = (list) => { try { localStorage.setItem(EMAILS, JSON.stringify(list.slice(0, 6))); } catch { /* navigation privée */ } };
+const keepEmail = (email, on) => { const others = savedEmails().filter((e) => e !== email); storeEmails(on ? [email, ...others] : others); };
+
+// Champ e-mail avec la liste déroulante des adresses gardées
+function emailField(value = '') {
+  const input = h('input', { class: 'input', type: 'email', autocomplete: savedEmails().length ? 'off' : 'username', required: true, value, 'aria-label': 'E-mail' });
+  const list = h('div', { class: 'mail-list', hidden: true });
+  const toggle = h('button', { type: 'button', class: 'pw-eye', tabindex: '-1', 'aria-label': 'Adresses gardées', title: 'Adresses gardées' }, icon('down'));
+  const show = (on) => { list.hidden = !on || !savedEmails().length; };
+  const pick = (e) => { input.value = e; show(false); input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('picked')); };
+  const draw = () => {
+    const all = savedEmails();
+    toggle.hidden = !all.length;
+    list.replaceChildren(...all.map((e) => h('div', { class: 'mail-item' },
+      h('button', { type: 'button', class: 'mail-pick', onclick: () => pick(e) }, e),
+      h('button', { type: 'button', class: 'mail-del', 'aria-label': `Retirer ${e} de la liste`, title: 'Retirer de la liste', onclick: () => { keepEmail(e, false); draw(); show(true); input.focus(); } }, icon('close')))));
+  };
+  toggle.addEventListener('click', () => { show(list.hidden); input.focus(); });
+  input.addEventListener('click', () => show(true));
+  input.addEventListener('input', () => show(false));
+  const el = h('div', { class: 'ico-field mail-field' }, icon('mail'), input, toggle, list);
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { show(false); input.focus(); return; }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault(); show(true);
+    const items = [...list.querySelectorAll('.mail-pick')];
+    if (!items.length) return;
+    const i = items.indexOf(document.activeElement);
+    const to = e.key === 'ArrowDown' ? Math.min(items.length - 1, i + 1) : i - 1;
+    (to < 0 ? input : items[to]).focus();
+  });
+  el.addEventListener('focusout', (e) => { if (!el.contains(e.relatedTarget)) show(false); });
+  list.addEventListener('mousedown', (e) => e.preventDefault()); // le curseur reste dans le champ
+  draw();
+  return { input, el };
+}
+
 function renderLogin() {
   const err = h('div', { class: 'form-error', role: 'alert' });
-  const email = h('input', { class: 'input', type: 'email', autocomplete: 'username', required: true, autofocus: true });
+  const { input: email, el: emailEl } = emailField(savedEmails()[0]);
+  const keep = h('input', { type: 'checkbox', checked: savedEmails().length > 0 });
   const { input: pw, el: pwEl } = passwordField({ id: 'login-pw', autocomplete: 'current-password' });
   const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Se connecter');
   const form = h('form', { style: { display: 'grid', gap: '14px' } },
-    h('label', { class: 'field with-ico' }, h('span', {}, 'E-mail'), h('div', { class: 'ico-field' }, icon('mail'), email)),
-    h('div', { class: 'field with-ico' }, h('label', { for: 'login-pw' }, 'Mot de passe'), h('div', { class: 'ico-field' }, icon('lock'), pwEl)), err, btn);
+    h('div', { class: 'field with-ico' }, h('span', {}, 'E-mail'), emailEl),
+    h('div', { class: 'field with-ico' }, h('label', { for: 'login-pw' }, 'Mot de passe'), h('div', { class: 'ico-field' }, icon('lock'), pwEl)),
+    h('div', { class: 'auth-row' }, h('label', { class: 'check' }, keep, 'Se souvenir de moi'),
+      h('button', { type: 'button', class: 'btn-link', onclick: () => renderForgot(email.value) }, 'Mot de passe oublié ?')),
+    err, btn);
+  email.addEventListener('picked', () => { keep.checked = true; pw.focus(); });
   // Après une erreur, les deux champs sont marqués jusqu'à la prochaine frappe
   const mark = (bad) => [email, pw].forEach((i) => (bad ? i.setAttribute('aria-invalid', 'true') : i.removeAttribute('aria-invalid')));
   form.addEventListener('input', () => { mark(false); err.textContent = ''; });
   form.addEventListener('submit', async (e) => {
     e.preventDefault(); err.textContent = ''; mark(false); btn.disabled = true; btn.textContent = 'Connexion en cours…';
-    try { await POST('/login', { email: email.value, password: pw.value }); boot(); }
+    try { await POST('/login', { email: email.value, password: pw.value }); keepEmail(email.value.trim().toLowerCase(), keep.checked); boot(); }
     catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = 'Se connecter'; if (x.status === 401) mark(true); pw.select(); }
   });
   authLayout('Connexion', form);
+  (email.value ? pw : email).focus();
+}
+
+// Mot de passe oublié : un code part par e-mail, puis on choisit un nouveau mot de passe
+function renderForgot(value = '') {
+  const err = h('div', { class: 'form-error', role: 'alert' });
+  const { input: email, el } = emailField(value);
+  const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Recevoir un code');
+  const form = h('form', { style: { display: 'grid', gap: '14px' } },
+    h('p', { class: 'muted small', style: { margin: 0 } }, 'Un code vous sera envoyé par e-mail pour choisir un nouveau mot de passe.'),
+    h('div', { class: 'field with-ico' }, h('span', {}, 'E-mail'), el), err, btn,
+    h('button', { class: 'btn btn-ghost', type: 'button', onclick: renderLogin }, 'Retour à la connexion'));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); err.textContent = ''; btn.disabled = true;
+    try { const { ref } = await POST('/password/forgot', { email: email.value }); renderReset(email.value, ref); }
+    catch (x) { err.textContent = x.message; btn.disabled = false; }
+  });
+  authLayout('Mot de passe oublié', form);
   email.focus();
+}
+function renderReset(email, ref) {
+  const err = h('div', { class: 'form-error', role: 'alert' });
+  const code = h('input', { class: 'input', inputmode: 'numeric', autocomplete: 'one-time-code', required: true, maxlength: 9, placeholder: '0000 0000' });
+  code.addEventListener('input', () => { code.value = code.value.replace(/\D/g, '').slice(0, 8).replace(/^(\d{4})(?=\d)/, '$1 '); });
+  const { input: pw, el: pwEl } = passwordField({ id: 'reset-pw', minlength: 10, autocomplete: 'new-password' });
+  const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Changer le mot de passe');
+  const form = h('form', { style: { display: 'grid', gap: '14px' } },
+    h('p', { class: 'muted small', style: { margin: 0 } }, `Si un compte existe pour ${email}, un code vient d’y être envoyé. Il est valable 15 minutes. Regardez aussi dans les spams.`),
+    h('label', { class: 'field' }, h('span', {}, 'Code reçu par e-mail'), code),
+    h('div', { class: 'field' }, h('label', { for: 'reset-pw' }, 'Nouveau mot de passe (10 caractères minimum)'), pwEl),
+    err, btn,
+    h('div', { class: 'auth-row' }, h('button', { class: 'btn-link', type: 'button', onclick: () => renderForgot(email) }, 'Demander un nouveau code'),
+      h('button', { class: 'btn-link', type: 'button', onclick: renderLogin }, 'Retour à la connexion')));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault(); err.textContent = ''; btn.disabled = true;
+    try { await POST('/password/reset', { ref, code: code.value, next: pw.value }); toast('Mot de passe changé'); boot(); }
+    catch (x) { err.textContent = x.message; btn.disabled = false; }
+  });
+  authLayout('Nouveau mot de passe', form);
+  code.focus();
 }
 
 function renderSetup() {

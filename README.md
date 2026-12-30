@@ -70,6 +70,10 @@ La copie sur disque externe n'existe qu'à la boutique : en ligne, régler la bo
 Copiez `config.example.json` en `config.json` et renseignez votre serveur SMTP (pour Gmail : un « mot de passe d'application »).
 Sans SMTP, le mot de passe s'affiche au gérant à la création du compte et le message est gardé dans `data/outbox.log`.
 
+**Mot de passe oublié** (page de connexion) : un code valable 15 minutes est envoyé à l'adresse du compte par cette même boîte.
+Sans boîte mail réglée, l'envoi est impossible : le gérant donne un nouveau mot de passe dans Sous-admins.
+**Se souvenir de moi** garde seulement l'adresse e-mail, dans ce navigateur, jamais le mot de passe.
+
 ## Règles de calcul
 
 - **Solde client** = factures − retours − versements + retraits espèces (± « autre »). Un solde négatif signifie que le client est en avoir.

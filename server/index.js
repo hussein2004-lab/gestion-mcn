@@ -184,6 +184,64 @@ api.post('/login', wrap((req, res) => {
   res.json({ user: A.publicUser(u) });
 }));
 
+// ---------- Mot de passe oublié ----------
+// Un code de 8 chiffres part à l'adresse du compte, valable 15 minutes et 5 essais. Il ne vaut qu'avec le numéro (ref) donné au
+// navigateur qui l'a demandé : la demande d'un inconnu ne gêne pas celle du propriétaire. La réponse est la même si le compte
+// n'existe pas. Codes gardés en mémoire seulement : jamais dans la base, ni dans les sauvegardes.
+const RESET_MS = 15 * 60 * 1000, RESET_TRIES = 5, RESET_MAILS = 5; // e-mails par heure et par compte (à part pour un appareil connu)
+const resets = new Map();
+const resetMails = new Map();
+const oldResets = () => {
+  const now = Date.now();
+  for (const [k, r] of resets) if (r.until <= now) resets.delete(k);
+  for (const [k, list] of resetMails) if (list.every((t) => t < now - 36e5)) resetMails.delete(k);
+};
+api.post('/password/forgot', wrap((req, res) => {
+  if (!mail.isConfigured()) throw httpError(503, 'L’envoi d’e-mails n’est pas encore réglé ici. Demandez un nouveau mot de passe au gérant.');
+  const email = str(req.body.email, 200).toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw httpError(400, 'Adresse e-mail invalide');
+  const u = db.prepare('SELECT * FROM users WHERE email=?').get(email);
+  const who = `oubli:${email}`, known = knownDevice(req, u);
+  tooMany(req, who, known);
+  host.fail(req, who, known); // chaque demande compte
+  oldResets();
+  const ref = crypto.randomBytes(24).toString('hex');
+  const key = `${u?.id}|${known}`;
+  const recent = (resetMails.get(key) || []).filter((t) => t > Date.now() - 36e5);
+  if (u && u.active && recent.length < RESET_MAILS) {
+    const code = String(crypto.randomInt(1e7, 1e8));
+    resets.set(ref, { user: u.id, code, n: 0, until: Date.now() + RESET_MS });
+    resetMails.set(key, [...recent, Date.now()]);
+    // Sans attendre l'envoi : la durée de la réponse ne dit pas si le compte existe
+    mail.sendMail(mail.resetMail({ name: u.name, email: u.email, code })).then((m) => { if (!m.sent) console.error('Mot de passe oublié :', m.reason); })
+      .catch((e) => console.error('Mot de passe oublié :', e.message));
+  }
+  res.json({ ref });
+}));
+api.post('/password/reset', wrap((req, res) => {
+  const ref = str(req.body.ref, 60), who = `code-oubli:${ref}`;
+  tooMany(req, who);
+  const nw = String(req.body.next || '');
+  if (nw.length < MIN_PASSWORD) throw httpError(400, `Le nouveau mot de passe doit faire au moins ${MIN_PASSWORD} caractères`);
+  oldResets();
+  const r = resets.get(ref);
+  const given = String(req.body.code || '').replace(/\D/g, '');
+  const good = Boolean(r) && given.length === r.code.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(r.code));
+  const u = good && db.prepare('SELECT * FROM users WHERE id=? AND active=1').get(r.user);
+  if (!u) {
+    host.fail(req, who);
+    if (r && ++r.n >= RESET_TRIES) resets.delete(ref);
+    throw httpError(400, 'Code incorrect ou expiré. Vérifiez-le ou demandez un nouveau code.');
+  }
+  for (const [k, x] of resets) if (x.user === u.id) resets.delete(k);
+  db.prepare("UPDATE users SET password_hash=?, must_change_password=0, last_login=datetime('now','localtime') WHERE id=?").run(A.hash(nw), u.id);
+  db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id); // les autres appareils devront se reconnecter
+  host.success(req, `login:${u.email}`);
+  setSessionCookie(res, u.id);
+  setDeviceCookie(res, db.prepare('SELECT * FROM users WHERE id=?').get(u.id));
+  res.json({ ok: true });
+}));
+
 api.use(A.authenticate);
 
 api.post('/logout', (req, res) => {
