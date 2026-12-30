@@ -125,8 +125,16 @@ export const localToday = () => {
 // Champ montant : espaces de milliers à la volée
 export function amountInput(attrs = {}) {
   const el = h('input', { class: 'input amount-input', inputmode: 'numeric', autocomplete: 'off', placeholder: '0', ...attrs });
+  // Des chiffres seulement : lettres et symboles sont retirés aussitôt, même collés (un « − » au début reste permis)
+  const clean = (v) => v.replace(/[−–]/g, '-').replace(/[.,](?=\d{3}(\D|$))/g, '').replace(/[^\d.,\s-]/g, '').replace(/(?!^)-/g, '');
   el.addEventListener('input', () => {
     const pos = el.value.length - el.selectionStart;
+    const digits = clean(el.value);
+    if (digits !== el.value) {
+      el.value = digits;
+      const c = Math.max(0, digits.length - pos);
+      el.setSelectionRange(c, c);
+    }
     const n = parseAmount(el.value);
     if (el.value.trim() === '' || Number.isNaN(n)) return;
     el.value = fmt(n);

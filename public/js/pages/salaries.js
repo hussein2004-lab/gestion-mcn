@@ -45,7 +45,7 @@ export async function renderSalaries(main, ym) {
   const fb = filterBar('salaries', ['q', 'period'], () => draw(), { placeholder: 'Nom, motif ou montant…', selects: [typeSelect,
     { key: 'emp', label: 'Salarié', options: [['', 'Tous les salariés'], ...employees.map((e) => [String(e.id), e.name])] }] });
   const boxes = actionBoxes('salaries', { title: 'Rechercher une opération', filters: employees.length ? fb.el : null,
-    form: write && present.length ? entryForm({ employees: present, ops, date: ym === thisMonth ? today : `${ym}-01`,
+    form: write && present.length ? entryForm({ employees: present, ops, pick: true, date: ym === thisMonth ? today : `${ym}-01`,
       afterAdd: (v) => (v.date.slice(0, 7) === ym || hasPeriod(fb.state) ? reload() : go(v.date.slice(0, 7))) }) : null });
   // Sans période choisie : les opérations du mois affiché
   const selectOps = (st) => ops.filter((o) => (hasPeriod(st) ? inPeriod(o.date, st) : o.date.slice(0, 7) === ym) && matchOp(o, st, names));
@@ -212,12 +212,12 @@ function opFields(employees, ops, init = {}) {
 const savedText = (r) => `${r.saved.map((o) => `${typeName[o.type]} de ${fcfa(o.amount)}`).join(' et ')} enregistré${r.saved.length > 1 ? 's' : r.saved[0].type === 'bon' ? '' : 'e'}`;
 const label = (text, el, cls = '') => h('label', { class: `field ${cls}` }, h('span', {}, text), el);
 
-function entryForm({ employees, ops, date, afterAdd }) {
+function entryForm({ employees, ops, date, afterAdd, pick = false }) {
   const f = opFields(employees, ops, { date, type: sessionStorage.getItem('salType') || 'avance' });
   const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('plus'), 'Ajouter l’opération');
   const form = h('form', { class: 'op-form', 'aria-label': 'Nouvelle opération' },
     h('div', { class: 'field op-types op-three' }, h('span', {}, 'Type'), f.type),
-    h('div', { class: 'op-row' }, label('Date', f.date, 'op-day'), employees.length > 1 ? label('Salarié', f.who, 'sal-who') : null, label('Motif', f.why, 'sal-why'), label('Montant (F CFA)', f.amount, 'op-amount')),
+    h('div', { class: 'op-row' }, label('Date', f.date, 'op-day'), pick ? label('Salarié', f.who, 'sal-who') : null, label('Motif', f.why, 'sal-why'), label('Montant (F CFA)', f.amount, 'op-amount')),
     h('div', { class: 'op-foot' }, f.hint, btn));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();

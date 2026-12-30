@@ -3552,7 +3552,7 @@
         </div>
         <div class="form-field">
           <label>Montant <span style="text-transform:none;color:var(--gray-400)">(optionnel, en FCFA)</span></label>
-          <input type="number" id="note-montant" min="0" step="any" placeholder="Ex : 250000">
+          <input type="number" id="note-montant" onbeforeinput="return !/[^\d.,]/.test(event.data||'')" min="0" step="any" placeholder="Ex : 250000">
         </div>
         <div class="form-row">
           <div class="form-field">

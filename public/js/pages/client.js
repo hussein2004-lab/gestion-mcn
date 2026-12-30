@@ -355,6 +355,7 @@ export function editClient(c, cities, reload) {
   const name = h('input', { class: 'input', value: c.name, required: true, autofocus: true });
   const city = h('select', { class: 'select input' }, cities.map((ci) => h('option', { value: ci.id, selected: ci.id === c.city_id }, ci.name)));
   const phone = h('input', { class: 'input', value: c.phone || '', inputmode: 'tel', placeholder: 'Ex. 07 00 00 00 00' });
+  phone.addEventListener('input', () => { const v = phone.value.replace(/[^\d+()./\s-]/g, ''); if (v !== phone.value) phone.value = v; });
   const email = h('input', { class: 'input', value: c.email || '', type: 'email', placeholder: 'nom@exemple.com' });
   const ncc = h('input', { class: 'input', value: c.ncc || '', placeholder: 'Numéro de compte contribuable' });
   const small = h('input', { type: 'checkbox', checked: Boolean(c.is_small) });
