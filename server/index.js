@@ -47,8 +47,8 @@ const parseJSON = (s, d = {}) => { try { return JSON.parse(s); } catch { return 
 const wrap = (fn) => (req, res, next) => { try { const r = fn(req, res, next); if (r && r.catch) r.catch(next); } catch (e) { next(e); } };
 
 function setSessionCookie(res, userId) {
-  const { token, maxAge } = A.createSession(userId);
-  res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', secure: host.ONLINE, maxAge });
+  const token = A.createSession(userId);
+  res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', secure: host.ONLINE }); // sans durée : effacé à la fermeture du navigateur
 }
 
 const MIN_PASSWORD = 10;

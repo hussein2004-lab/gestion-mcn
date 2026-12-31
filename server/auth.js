@@ -3,6 +3,11 @@ const bcrypt = require('bcryptjs');
 const { db } = require('./db');
 
 const SESSION_DAYS = 7;
+// Quitter le navigateur oblige à se reconnecter. Le cookie s'efface à la fermeture ; comme certains navigateurs le gardent
+// (« reprendre où vous en étiez »), la connexion est aussi fermée après 15 minutes sans page ouverte (la page se signale chaque minute).
+const IDLE_MS = 15 * 60 * 1000;
+const lastSeen = new Map(); // connexion → dernier signe, en mémoire : la base ne change pas, donc pas de sauvegarde pour rien
+db.prepare('DELETE FROM sessions').run(); // au démarrage du serveur, tout le monde se reconnecte
 const MODULES = ['clients', 'siege', 'cahier', 'salaries', 'calendrier'];
 const LEVELS = ['none', 'read', 'write'];
 
@@ -54,7 +59,8 @@ function createSession(userId) {
   const expires = Date.now() + SESSION_DAYS * 864e5;
   db.prepare('INSERT INTO sessions(token,user_id,expires_at) VALUES (?,?,?)').run(token, userId, expires);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-  return { token, maxAge: SESSION_DAYS * 864e5 };
+  lastSeen.set(token, Date.now());
+  return token;
 }
 
 function publicUser(u) {
@@ -71,7 +77,12 @@ function authenticate(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Non connecté' });
   const row = db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
                           WHERE s.token = ? AND s.expires_at > ?`).get(token, Date.now());
-  if (!row) return res.status(401).json({ error: 'Session expirée' });
+  if (!row || Date.now() - (lastSeen.get(token) || 0) > IDLE_MS) {
+    if (row) db.prepare('DELETE FROM sessions WHERE token=?').run(token);
+    lastSeen.delete(token);
+    return res.status(401).json({ error: 'Session expirée' });
+  }
+  lastSeen.set(token, Date.now());
   if (!row.active) return res.status(403).json({ error: 'Compte désactivé' });
   req.user = row;
   req.perms = effectivePerms(row);

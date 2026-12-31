@@ -35,6 +35,9 @@ async function boot() {
 window.addEventListener('auth:lost', () => { state.me = null; boot(); });
 window.addEventListener('auth:mustchange', () => { state.me = null; renderForcedPassword(); });
 
+// La page ouverte se signale chaque minute ; sans elle, le serveur ferme la connexion au bout de 15 minutes
+setInterval(() => { if (state.me) GET('/me').catch(() => {}); }, 60 * 1000);
+
 // ---------- Écrans d'accès ----------
 const BRAND = (sub) => [h('img', { class: 'brand-mark', src: '/img/logo-192.png', alt: '' }),
   h('div', { class: 'brand-text' }, h('div', { class: 'brand-name' }, 'Gestion'), sub ? h('div', { class: 'brand-sub' }, sub) : null)];
