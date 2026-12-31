@@ -1,4 +1,4 @@
-import { h, $, icon, emblem, bulles, state, GET, POST, toast, canRead, popMenu, moneyHidden, toggleMoney } from './core.js';
+import { h, $, icon, emblem, bulles, state, GET, POST, toast, canRead, hasWrite, editing, setEditing, popMenu, moneyHidden, toggleMoney } from './core.js';
 import { renderDashboard } from './pages/dashboard.js';
 import { renderClients, renderSmallClients } from './pages/clients.js';
 import { renderClient } from './pages/client.js';
@@ -18,6 +18,7 @@ const root = $('#app');
 
 // ---------- Démarrage ----------
 async function boot() {
+  setEditing(false); // on entre toujours en mode lecture
   try {
     const me = await GET('/me');
     Object.assign(state, { me: me.user, settings: me.settings, today: me.today, online: me.online });
@@ -245,6 +246,23 @@ const NAV = [
 let mainEl, navEl, subEl;
 let drawEye = () => {}; // bouton œil : cacher ou afficher les montants de tout le site
 window.addEventListener('montants', () => drawEye());
+let drawMode = () => {}; // bouton Lecture / Écriture
+// Ce que le compte peut modifier sur la page ouverte ; sur l'accueil et les pages sans droit propre, n'importe quel droit suffit
+const WRITES = ['clients', 'siege', 'cahier', 'salaries', 'calendrier', 'users', 'settings'];
+function pageWritable() {
+  const n = NAV.find((x) => x.match?.test(location.hash || '#/'));
+  if (n?.href === '#/parametres') return state.me.is_owner || hasWrite('settings');
+  const need = n?.perm || n?.flag;
+  return need ? hasWrite(need) : WRITES.some(hasWrite);
+}
+async function toggleMode() {
+  setEditing(!editing());
+  const cal = mainEl.querySelector('.cal-frame');
+  if (cal) { drawMode(); cal.contentWindow.dispatchEvent(new Event('mode')); return; } // le calendrier reste à la même date
+  const y = window.scrollY;
+  await route();
+  window.scrollTo(0, y);
+}
 function renderShell() {
   navEl = h('nav', { class: 'nav', 'aria-label': 'Navigation principale' });
   subEl = h('nav', { class: 'subnav', 'aria-label': 'Pages du compte siège', hidden: true });
@@ -253,7 +271,7 @@ function renderShell() {
     h('span', { class: 'avatar', 'aria-hidden': 'true' }, icon('user')),
     h('span', { class: 'who' }, h('b', {}, state.me.is_owner ? 'Gérant' : 'Sous-admin')),
     icon('down'));
-  chip.querySelector('svg:last-child').style.cssText = 'width:16px;height:16px;color:var(--muted)';
+  chip.lastElementChild.style.cssText = 'width:16px;height:16px;flex:none';
   chip.addEventListener('click', () => popMenu(chip, [
     { label: 'Paramètres et mot de passe', onClick: () => { location.hash = '#/parametres'; } },
     { label: 'Se déconnecter', onClick: logout },
@@ -267,11 +285,27 @@ function renderShell() {
     if (focused) eyeSlot.firstChild.focus();
   };
   drawEye();
+  const modeSlot = h('div', { class: 'mode-slot' });
+  drawMode = () => {
+    const focused = modeSlot.contains(document.activeElement);
+    const on = editing();
+    modeSlot.replaceChildren(!pageWritable()
+      ? h('span', { class: 'mode-btn fixed', title: 'Votre compte peut consulter cette page, pas la modifier' }, icon('lock'), 'Lecture seule')
+      : h('button', { type: 'button', class: `mode-btn ${on ? 'on' : ''}`, title: on ? 'Revenir en mode lecture' : 'Passer en mode écriture',
+        'aria-label': on ? 'Écriture : revenir en mode lecture' : 'Lecture : passer en mode écriture', onclick: toggleMode }, icon(on ? 'edit' : 'lock'), on ? 'Écriture' : 'Lecture'));
+    if (focused) modeSlot.querySelector('button')?.focus();
+  };
   root.replaceChildren(h('div', { class: 'shell' },
-    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND('Clients, dettes et caisse')), navEl, eyeSlot, chip, subEl),
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND('Clients, dettes et caisse')), navEl, modeSlot, eyeSlot, chip, subEl),
     mainEl,
     state.me.is_owner && !state.online ? diskButton() : null)); // en bas à gauche de l'écran
+  [navEl, subEl].forEach((el) => el.addEventListener('scroll', () => fadeEnds(el), { passive: true }));
   buildNav();
+}
+// Menu plus large que l'écran : ses bords s'estompent du côté où il reste des onglets
+function fadeEnds(el) {
+  el.classList.toggle('more-left', el.scrollLeft > 4);
+  el.classList.toggle('more-right', el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
 }
 function buildNav() {
   const p = state.me.perms;
@@ -285,7 +319,9 @@ function markNav() {
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     if (on && navEl.scrollWidth > navEl.clientWidth) navEl.scrollLeft = a.offsetLeft - navEl.clientWidth / 2 + a.offsetWidth / 2;
   });
+  drawMode();
   markSub();
+  fadeEnds(navEl);
 }
 // Sous-onglets du compte siège, juste sous son bouton
 function markSub() {
@@ -294,10 +330,11 @@ function markSub() {
   if (subEl.hidden) return;
   subEl.replaceChildren(...siegeTabs());
   const left = link.getBoundingClientRect().left - subEl.getBoundingClientRect().left;
-  subEl.style.paddingLeft = `${window.innerWidth > 980 ? Math.max(0, left) : 0}px`;
+  subEl.style.paddingLeft = `${window.innerWidth > 1180 ? Math.max(0, left) : 0}px`;
   subEl.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  fadeEnds(subEl);
 }
-const alignSub = () => { if (state.me && subEl?.isConnected) markSub(); };
+const alignSub = () => { if (state.me && subEl?.isConnected) { markSub(); fadeEnds(navEl); } };
 window.addEventListener('resize', alignSub);
 document.fonts?.ready.then(alignSub); // la police change la largeur des onglets
 

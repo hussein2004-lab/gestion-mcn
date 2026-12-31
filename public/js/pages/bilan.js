@@ -1,7 +1,7 @@
 // Bilan du compte siège : marge et chiffre d'affaires, par année ou d'un inventaire au suivant.
 // Adresses : #/siege/bilan (année en cours), #/siege/bilan/2026, #/siege/bilan/inventaire (période en cours),
 // #/siege/bilan/inventaire-3 (à partir de l'inventaire n° 3), #/siege/bilan/inventaire-0 (avant le premier).
-import { mount, h, GET, fcfa, fmt, fdate, icon, iconBtn, segmented, localToday, canWrite } from '../core.js';
+import { mount, h, GET, fcfa, eyeAmount, fmt, fdate, icon, iconBtn, segmented, localToday, canWrite } from '../core.js';
 import { reportButtons } from '../filters.js';
 import { fileName } from '../print.js';
 import { monthLabel, shiftMonth, dayBefore, ddmm, partOf, siegeHead, hasInventory } from './siege.js';
@@ -119,7 +119,7 @@ export async function renderBilan(main, key = '') {
   const unpaidNote = unpaid.length ? `Versements impayés retirés des versements : ${fcfa(unpaid.reduce((a, e) => a + e.amount, 0))}.` : '';
 
   const figure = (name, value, detail, cls = '') => h('div', { class: 'bilan-figure' },
-    h('h2', {}, name), h('div', { class: `value num ${cls}` }, fcfa(value)), h('div', { class: 'muted small' }, detail));
+    h('h2', {}, name), h('div', { class: `value num ${cls}` }, eyeAmount(`bilan-${name}`, name, fcfa(value))), h('div', { class: 'muted small' }, detail));
   const nMarges = rows.filter((r) => r.hasMarge).length;
   const nMonths = months.filter((r) => r.hasMarge).length;
   const margeDetail = !nMarges ? 'Aucune marge saisie'
@@ -138,7 +138,7 @@ export async function renderBilan(main, key = '') {
     warnings.length ? h('div', { class: 'bilan-warn' }, icon('flag'), h('div', {}, warnings.map((w) => h('div', {}, w)))) : null,
     h('div', { class: 'panel' },
       h('div', { class: 'panel-head' }, h('h2', {}, 'Mois par mois')),
-      h('div', { class: 'bilan-scroll', tabindex: '0', role: 'region', 'aria-label': 'Bilan mois par mois' }, h('table', { class: 'grid bilan-table', 'data-cells': 'chiffre d’affaires' },
+      h('div', { class: 'bilan-scroll', tabindex: '0', role: 'region', 'aria-label': 'Bilan mois par mois' }, h('table', { class: 'grid bilan-table cards-sm', 'data-cells': 'chiffre d’affaires' },
         h('thead', {}, h('tr', {}, h('th', { class: 'bilan-name' }, 'Mois'), COLS.map(([, l]) => h('th', { class: 'r' }, l)))),
         h('tbody', {}, rows.map((r) => h('tr', { class: r.active ? '' : 'idle', 'data-v': r.active ? r.ca : '' },
           h('td', { class: 'bilan-name' }, r.depart ? rowName(r) : h('a', { href: r.cut ? partOf(r.from, inventories).href : `#/siege/${r.ym}`, title: 'Ouvrir ce mois' }, rowName(r)), r.cut ? h('span', { class: 'muted xs' }, ` ${r.cut}`) : null, stopped(r) ? h('span', { class: 'inv-tag' }, 'Inventaire') : null),
@@ -155,7 +155,7 @@ export async function renderBilan(main, key = '') {
       filters: `Du ${fdate(period.from)} au ${fdate(period.to)}`,
       summary: [[margeName, fcfa(tot.marge), nMarges ? tone(tot.marge) : ''], [caName, fcfa(tot.ca)]],
       sections: [{
-        columns: [{ label: 'Mois' }, ...COLS.map(([, label]) => ({ label, align: 'r' }))],
+        name: 'Mois par mois', columns: [{ label: 'Mois' }, ...COLS.map(([, label]) => ({ label, align: 'r' }))],
         rows: rows.map((r) => [rowName(r) + (r.cut ? ` (${r.cut})` : '') + (stopped(r) ? ' · inventaire' : ''), ...COLS.map(([k]) => ({ text: shown(r, k) ? fmt(r[k]) : '–', cls: k === 'marge' && r.hasMarge ? tone(r.marge) : k === 'ca' ? 'strong' : '' }))]),
         foot: [['Total', ...COLS.map(([k]) => fmt(tot[k]))]],
         note: ['Chiffre d’affaires = versements + consommation interne + dépenses − marge.', ...warnings, unpaidNote].filter(Boolean).join(' '),

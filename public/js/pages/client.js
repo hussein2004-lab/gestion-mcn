@@ -1,5 +1,5 @@
 import { mount,
-  h, GET, POST, PATCH, PUT, DEL, fcfa, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
+  h, GET, POST, PATCH, PUT, DEL, fcfa, eyeAmount, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
   bubble, segmented, popMenu, amountInput, dateInput, parseAmount, toast, typeLabel, state, fmt, specialKinds, opTag, opLabel,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
@@ -99,7 +99,7 @@ export async function renderClient(main, id) {
 
   const balanceBox = h('div', { class: `balance-box ${b < 0 ? 'credit-box' : b === 0 ? 'zero-box' : ''}` },
     h('div', { class: 'label' }, b < 0 ? 'Client en avoir' : b === 0 ? 'Compte soldé' : 'Le client doit'),
-    h('div', { class: `value ${b < 0 ? 'credit' : b > 0 ? 'debt' : ''}` }, fcfa(Math.abs(b))));
+    h('div', { class: `value ${b < 0 ? 'credit' : b > 0 ? 'debt' : ''}` }, eyeAmount(`client-${id}`, 'Solde du client', fcfa(Math.abs(b)))));
 
   const del = async () => {
     if (await confirmDialog('Supprimer le client', `Supprimer ${client.name} et ses ${transactions.length} opération(s) ? Cette action est définitive.`)) {
@@ -168,7 +168,7 @@ export async function renderClient(main, id) {
   const summary = h('div', { class: 'filter-summary' });
 
   const fb = filterBar(`client-${id}`, ['q', 'type', 'period'], () => draw(),
-    { placeholder: 'N° de facture, désignation ou montant…', selects: [...kindSelect(), ...memberFilter] });
+    { placeholder: 'N° de facture ou montant…', selects: [...kindSelect(), ...memberFilter] });
   if (fb.state.member && !memberFilter[0]?.options.some(([v]) => v === fb.state.member)) fb.state.member = ''; // membre qui n'existe plus
   // Comme sur la page Clients : « Nouvelle opération » et « Filtrer » ouvrent chacun leur case
   const boxes = actionBoxes(`client-${id}`, { title: 'Rechercher dans l’historique', filters: transactions.length ? fb.el : null, form: write ? entryBar(id, reload, client.members) : null,
@@ -265,7 +265,7 @@ function printStatement(client, all, list, st) {
       + (chosen ? `   ·   Membre : ${chosen.name}` : ''),
     summary,
     sections: [{
-      columns: [{ label: 'Date' }, { label: 'Type' }, ...col({ label: 'Membre' }), { label: 'Désignation' }, { label: 'Montant (F CFA)', align: 'r' }, { label: 'Solde', align: 'r' }],
+      name: 'Historique des opérations', columns: [{ label: 'Date' }, { label: 'Type' }, ...col({ label: 'Membre' }), { label: 'Désignation' }, { label: 'Montant (F CFA)', align: 'r' }, { label: 'Solde', align: 'r' }],
       rows: list.map((t) => [fdate(t.date), opLabel(t), ...col(t.member || ''), t.designation,
         { text: (t.sign < 0 ? '−' : '+') + fmt(t.amount), cls: t.sign < 0 ? 'credit' : '' },
         { text: balanceText(running.get(t.id)), cls: running.get(t.id) < 0 ? 'credit' : '' }]),
@@ -372,7 +372,7 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
     desigWrap.style.setProperty('--kind', k?.color || 'transparent');
     desigWrap.replaceChildren(
       h('span', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px' } }, t === 'facture' ? 'N° de facture' : t === 'retour' ? 'N° de facture retour' : 'Désignation', freeToggle),
-      h('div', { style: { display: 'flex', gap: '6px' } }, kindSel, usePrefix ? numberGroup : designation, signSeg));
+      h('div', { class: 'tx-number' }, kindSel, usePrefix ? numberGroup : designation, signSeg));
   }
   freeToggle.addEventListener('click', () => { free = !free; sync(); (free ? designation : number).focus(); });
 
@@ -448,7 +448,7 @@ function editTx(t, reload, remove, members = []) {
     body: [
       h('div', { class: 'field' }, h('span', {}, 'Type'), f.type), f.desigWrap,
       by ? h('label', { class: 'field' }, h('span', {}, 'Membre'), by) : null,
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
+      h('div', { class: 'two-cols' },
         h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
         h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), f.amount)),
     ],
@@ -499,12 +499,11 @@ export function editClient(c, cities, reload) {
     title: 'Modifier la fiche client',
     body: [
       h('label', { class: 'field' }, h('span', {}, 'Nom'), name),
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
+      h('div', { class: 'two-cols' },
         h('label', { class: 'field' }, h('span', {}, 'Ville'), city),
         h('label', { class: 'field' }, h('span', {}, 'Téléphone'), phone)),
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
-        h('label', { class: 'field' }, h('span', {}, 'E-mail'), email),
-        h('label', { class: 'field' }, h('span', {}, 'N°CC'), ncc)),
+      h('label', { class: 'field' }, h('span', {}, 'E-mail'), email),
+      h('label', { class: 'field' }, h('span', {}, 'N°CC'), ncc),
       c.members?.length ? null : h('label', { class: 'check' }, small, 'Petit client (sur une seule ligne, dans la page Petits clients de la ville)'),
       h('label', { class: 'field' }, h('span', {}, 'Note sur le client'), notes),
     ],

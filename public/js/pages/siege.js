@@ -1,5 +1,5 @@
 import { mount,
-  h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
+  h, GET, POST, PUT, PATCH, DEL, fcfa, eyeAmount, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
   popMenu, segmented, amountInput, dateInput, parseAmount, toast, localToday, state,
   rowNotes, noteHead, noteCell,
 } from '../core.js';
@@ -16,8 +16,8 @@ let namesSeq = 0;
 
 // Natures du compte siège et leur préfixe. « 26 » = l'année de l'opération : 27SMF en 2027, etc.
 const NATURES = [
-  ['facture', 'Facture', 'SMF'], ['ciment', 'Facture ciment', 'CTF'],
-  ['avoir', 'Avoir', 'SMA'], ['retour', 'Retour', 'SMR'], ['versement', 'Versement', ''], ['marge', 'Marge', ''],
+  ['facture', 'Facture', 'SMF'], ['ciment', 'Facture ciment', 'CTF'], ['marge', 'Marge', ''],
+  ['avoir', 'Avoir', 'SMA'], ['retour', 'Retour', 'SMR'], ['versement', 'Versement', ''], ['autre', 'Autre', ''],
 ];
 // Sous-catégories de « Versement ». Toutes se déduisent du solde ; seul le versement normal a un type de paiement
 // et sort de la caisse du cahier de jour.
@@ -30,7 +30,9 @@ const sitePrefix = (nature, date) => (natureCode[nature] ? String(date || localT
 // Un versement impayé est l'inverse d'un versement : il s'ajoute au solde (et à la dette du client).
 const isDebit = (n) => n === 'facture' || n === 'ciment';
 // La marge du mois compte comme une facture : positive elle s'ajoute, négative (montant < 0) elle se déduit.
-const adds = (e) => isDebit(e.nature) || Boolean(e.unpaid) || (e.nature === 'marge' && e.amount >= 0);
+// « Autre » suit la même règle, le signe est choisi à la saisie.
+const hasSign = (n) => n === 'marge' || n === 'autre';
+const adds = (e) => isDebit(e.nature) || Boolean(e.unpaid) || (hasSign(e.nature) && e.amount >= 0);
 const kindOfEntry = (e) => (e.nature === 'versement' && e.unpaid ? 'impaye' : e.nature);
 // Filtre Nature : un impayé reste un versement, avec le type « impayé »
 const matchNature = (e, n) => !n || (n === 'versement' ? e.nature === 'versement' || isSub(e.nature)
@@ -66,7 +68,7 @@ export const dayBefore = (iso) => { const d = new Date(`${iso}T12:00:00`); d.set
 const prevName = (prev) => (prev.depart ? 'Solde initial' : `Solde fin ${prev.label.toLowerCase()}`);
 export const ddmm = (iso) => fdate(iso).slice(0, 5);
 // Ce que la ligne ajoute au solde dû au siège : factures et factures ciment en plus, le reste en moins
-const signed = (e) => (adds(e) || e.nature === 'marge' ? e.amount : -e.amount) + feeOf(e);
+const signed = (e) => (adds(e) || hasSign(e.nature) ? e.amount : -e.amount) + feeOf(e);
 
 // Jour de l'arrêt : le dernier jour du mois quand le nouveau compte commence le 1er du mois suivant
 const stopOf = (i) => (i.end < i.start ? i.end : i.start);
@@ -186,9 +188,9 @@ export async function renderSiege(main, ym, part) {
   const banks = uniq([...opts.banks.map((b) => b.name), ...all.map((e) => e.bank)]);
 
   const fb = filterBar('siegeMois', ['q', 'period'], () => draw(), {
-    placeholder: 'N° de facture, désignation, n° de chèque, banque, montant…',
+    placeholder: 'Facture, chèque, montant…',
     selects: [
-      { key: 'nature', label: 'Nature', options: [['', 'Toutes les natures'], ['facture', 'Factures'], ['ciment', 'Factures ciment'], ['avoir', 'Avoirs'], ['retour', 'Retours'], ['versement', 'Versements (tous)'], ['paye', 'Versements normaux'], ['impaye', 'Versements impayés'], ['conso', 'Consommation interne'], ['depense', 'Dépenses'], ['marge', 'Marges']] },
+      { key: 'nature', label: 'Nature', options: [['', 'Toutes les natures'], ['facture', 'Factures'], ['ciment', 'Factures ciment'], ['avoir', 'Avoirs'], ['retour', 'Retours'], ['versement', 'Versements (tous)'], ['paye', 'Versements normaux'], ['impaye', 'Versements impayés'], ['conso', 'Consommation interne'], ['depense', 'Dépenses'], ['marge', 'Marges'], ['autre', 'Autre']] },
       { key: 'ptype', label: 'Type de paiement', options: [['', 'Tous les paiements'], ...ptypes.map((p) => [p, p])] },
       { key: 'bank', label: 'Banque', options: [['', 'Toutes les banques'], ...banks.map((b) => [b, b])] },
     ],
@@ -220,7 +222,7 @@ export async function renderSiege(main, ym, part) {
     totalsEl.replaceChildren(
       ...terms.map(([op, label, v, cls], i) => h('div', { class: `calc-term ${op === '=' ? 'calc-result' : ''}` },
         op && (i > 0 || op === '=') ? h('span', { class: 'calc-op', 'aria-hidden': 'true' }, op) : null,
-        h('div', {}, h('div', { class: 'muted xs' }, label), h('span', { class: `num ${cls ?? (op === '=' || i === 0 && !partial ? sign(v) : '')}` }, fcfa(v))))),
+        h('div', {}, h('div', { class: 'muted xs' }, label), h('span', { class: `num ${cls ?? (op === '=' || i === 0 && !partial ? sign(v) : '')}` }, eyeAmount(`siege-${label}`, label, fcfa(v)))))),
       tot.cheque ? h('div', { class: 'calc-note muted xs' }, 'Dont chèques : ', h('b', { class: 'num' }, fcfa(tot.cheque))) : '');
     summary.hidden = !isActive(st);
     mark(isActive(st));
@@ -264,7 +266,7 @@ export async function renderSiege(main, ym, part) {
     siegeHead('operations', `${page.label}${parts.length > 1 ? ` (du ${fdate(page.from)} au ${fdate(page.to)})` : ''}. Le solde précédent est repris automatiquement.`),
     monthsEl,
     invBar,
-    h('div', { class: 'siege-actions' }, entryBtn, filterBtn, reportButtons(() => printSiege(filterList(fb.state), fb.state, viewOf(fb.state)))),
+    h('div', { class: 'siege-actions' }, entryBtn, filterBtn, reportButtons((_, format) => printSiege(filterList(fb.state), fb.state, viewOf(fb.state), format, rnotes))),
     entryBox, filterBox,
     barSlot,
     h('div', { class: 'panel siege-table' },
@@ -272,7 +274,7 @@ export async function renderSiege(main, ym, part) {
       tableSlot,
       tableSlot,
       totalsEl),
-    h('p', { class: 'xs muted' }, 'Calcul du solde : factures et factures ciment s’ajoutent ; avoirs, retours et versements (consommation interne et dépenses comprises) se déduisent. La marge du mois s’ajoute si elle est positive, se déduit si elle est négative.'),
+    h('p', { class: 'xs muted' }, 'Calcul du solde : factures et factures ciment s’ajoutent ; avoirs, retours et versements (consommation interne et dépenses comprises) se déduisent. La marge du mois s’ajoute si elle est positive, se déduit si elle est négative ; « Autre » s’ajoute ou se déduit selon votre choix.'),
     h('p', { class: 'xs muted' }, `Pour additionner${write ? ' ou surligner' : ''} : cochez les cases au début des lignes (plusieurs à la fois, glissez sur les cases pour une suite, Maj+clic pour une plage, la case du haut pour tout). On peut aussi cliquer-glisser sur des cases du tableau ou cliquer un en-tête pour toute la colonne. La moyenne, le nombre et la somme s’affichent en bas de l’écran.`));
   draw();
 }
@@ -297,7 +299,7 @@ function margesPage(marges, inventories) {
     result.replaceChildren(
       stat('Mois', String(shown.length)),
       stat('Moyenne par mois', shown.length ? fcfa(Math.round(sum / shown.length)) : '–', shown.length ? tone(sum) : ''),
-      stat('Total des marges', fcfa(sum), shown.length ? tone(sum) : ''));
+      stat('Total des marges', eyeAmount('siege-marges', 'Total des marges', fcfa(sum)), shown.length ? tone(sum) : ''));
   };
   [from, to].forEach((i) => i.addEventListener('change', draw));
   draw();
@@ -420,6 +422,7 @@ function calcTerms(tot, ctx) {
   t.push(['+', 'Factures', tot.facture, '']);
   if (tot.ciment) t.push(['+', 'Factures ciment', tot.ciment, '']);
   if (tot.marge) t.push([tot.marge < 0 ? '−' : '+', 'Marge', Math.abs(tot.marge), tot.marge < 0 ? 'credit' : '']);
+  if (tot.autre) t.push([tot.autre < 0 ? '−' : '+', 'Autre', Math.abs(tot.autre), tot.autre < 0 ? 'credit' : '']);
   if (tot.avoir + tot.retour) t.push(['−', 'Avoirs et retours', tot.avoir + tot.retour, 'credit']);
   t.push(['−', 'Versements reçus', tot.versement, 'credit']);
   if (tot.conso) t.push(['−', 'Consommation interne', tot.conso, 'credit']);
@@ -431,22 +434,61 @@ function calcTerms(tot, ctx) {
 }
 
 function totals(list) {
-  const tot = { facture: 0, ciment: 0, marge: 0, avoir: 0, retour: 0, versement: 0, conso: 0, depense: 0, impaye: 0, frais: 0, cheque: 0 };
+  const tot = { facture: 0, ciment: 0, marge: 0, autre: 0, avoir: 0, retour: 0, versement: 0, conso: 0, depense: 0, impaye: 0, frais: 0, cheque: 0 };
   list.forEach((e) => { tot[kindOfEntry(e)] += e.amount; tot.frais += feeOf(e); if (isCheque(e.payment_type)) tot.cheque += e.amount; });
-  tot.ecart = tot.facture + tot.ciment + tot.marge + tot.impaye + tot.frais - tot.avoir - tot.retour - tot.versement - tot.conso - tot.depense;
+  tot.ecart = tot.facture + tot.ciment + tot.marge + tot.autre + tot.impaye + tot.frais - tot.avoir - tot.retour - tot.versement - tot.conso - tot.depense;
   return tot;
 }
 
-// Impression / PDF des lignes affichées, en 4 colonnes : date, désignation (avec nature, paiement et banque), facture, versement.
-// Colonne facture : factures, factures ciment, frais d'impayé ; avoirs et retours en négatif ; marge (montrée mais hors du total).
+// Deux formats au choix dans la fenêtre d'export : le tableau complet (comme à l'écran) ou celui de fin de mois
+const FORMATS = [['complet', 'Tableau complet'], ['fin', 'Fin de mois']];
+function printSiege(list, st, view, format = 'complet', rnotes = {}) {
+  return { ...(format === 'fin' ? monthEndReport(list, st, view) : fullReport(list, st, view, rnotes)), formats: { current: format, list: FORMATS } };
+}
+const filterParts = (st, page) => [`Du ${fdate(page.from)} au ${fdate(page.to)}`, st.q ? filtersText({ q: st.q }) : '',
+  st.nature ? { versement: 'Versements (tous)', paye: 'Versements normaux', impaye: 'Versements impayés' }[st.nature] || natureLabel[st.nature] : '',
+  st.ptype ? `Paiement : ${st.ptype}` : '', st.bank ? `Banque : ${st.bank}` : ''].filter(Boolean).join('   ·   ');
+
+// Tableau complet : les colonnes de la page, le solde reporté en tête, le solde de fin en bas et le calcul du solde en haut
+function fullReport(list, st, { page, prev, report, solde }, rnotes) {
+  const partial = isActive({ ...st, from: '', to: '' });
+  const label = page.end || page.label;
+  const withNotes = list.some((r) => rnotes[`e${r.id}`] || (feeOf(r) && rnotes[`f${r.id}`]));
+  const note = (rid) => (withNotes ? [rnotes[rid] || ''] : []);
+  const describe = (r) => {
+    if (!r.unpaid) return r.designation;
+    const who = r.client_id ? (r.client ? r.client + (r.member ? ` · ${r.member}` : '') : 'Client supprimé') : '';
+    const same = r.client && [r.client, r.member].some((n) => n && norm(n) === norm(r.designation));
+    return [same ? '' : r.designation, who, r.orig_date ? `impayé du versement du ${fdate(r.orig_date)}` : ''].filter(Boolean).join(' · ');
+  };
+  const row = (r) => {
+    const hl = r.highlights || {};
+    const cell = (c, text, cls = '') => ({ text, bg: hl[c], cls });
+    return [cell('date', fdate(r.date)), cell('payment_type', r.payment_type || ''), cell('bank', r.bank || ''),
+      cell('nature', entryLabel(r) + (moved(r) ? ` (${moved(r).toLowerCase()} au ${fdate(r.cahier_date)})` : '')), cell('designation', describe(r)),
+      cell('amount', fmt(shownAmount(r)), r.unpaid ? 'debt strong' : adds(r) ? 'strong' : 'credit strong'), ...note(`e${r.id}`)];
+  };
+  const fee = (r) => [fdate(r.date), r.payment_type || '', r.bank || '', 'Frais d’impayé', `Frais du versement impayé${r.designation ? ` ${r.designation}` : ''}`,
+    { text: fmt(-feeOf(r)), cls: 'debt strong' }, ...note(`f${r.id}`)];
+  const blank = withNotes ? [''] : [];
+  return {
+    title: `Compte siège : ${page.label}`, filename: fileName('Compte siege', page.label), filters: filterParts(st, page),
+    summary: calcTerms(totals(list), partial ? null : { report, solde, prev, label })
+      .map(([op, name, v, cls]) => [`${op && op !== '=' ? `${op} ` : ''}${name}`, fcfa(v), cls ?? (v > 0 ? 'debt' : 'credit')]),
+    sections: [{
+      name: 'Opérations', columns: [...COLS.map(([c, l]) => ({ label: l, ...(c === 'amount' ? { align: 'r' } : {}) })), ...(withNotes ? [{ label: 'Note' }] : [])],
+      rows: [...(partial ? [] : [[fdate(page.from), '', '', 'Solde reporté', prevName(prev), { text: fmt(report), cls: 'strong' }, ...blank]]),
+        ...list.flatMap((r) => [row(r), ...(feeOf(r) ? [fee(r)] : [])])],
+      foot: partial ? [] : [['', '', '', '', `Solde fin ${label.toLowerCase()}`, fmt(solde), ...blank]],
+    }],
+  };
+}
+
+// Format de fin de mois : lignes affichées, en 4 colonnes : date, désignation (avec nature, paiement et banque), facture, versement.
+// Colonne facture : factures, factures ciment, autre (avec son signe), frais d'impayé ; avoirs et retours en négatif ; marge (montrée mais hors du total).
 // Colonne versement : versements, consommation interne, dépenses ; versements impayés en négatif.
 // Ainsi : solde = solde précédent + total factures + marge − total versements. Le surlignage est conservé.
-function printSiege(list, st, { page, prev, report, solde }) {
-  const parts = [];
-  if (st.nature) parts.push({ versement: 'Versements (tous)', paye: 'Versements normaux', impaye: 'Versements impayés' }[st.nature] || natureLabel[st.nature]);
-  if (st.ptype) parts.push(`Paiement : ${st.ptype}`);
-  if (st.bank) parts.push(`Banque : ${st.bank}`);
-  const base = st.q ? filtersText({ q: st.q }) : '';
+function monthEndReport(list, st, { page, prev, report, solde }) {
   const partial = isActive({ ...st, from: '', to: '' });
   const inVersements = (e) => e.nature === 'versement' || isSub(e.nature);
   const amountOf = (e) => (e.nature === 'avoir' || e.nature === 'retour' ? -e.amount : shownAmount(e));
@@ -472,10 +514,10 @@ function printSiege(list, st, { page, prev, report, solde }) {
   const label = page.end || page.label;
   return {
     title: `Compte siège : ${page.label}`,
-    filename: fileName('Compte siege', page.label),
-    filters: [`Du ${fdate(page.from)} au ${fdate(page.to)}`, base, ...parts].filter(Boolean).join('   ·   '),
+    filename: fileName('Compte siege', page.label, 'fin de mois'),
+    filters: filterParts(st, page),
     sections: [{
-      columns: [{ label: 'Date' }, { label: 'Désignation' }, { label: 'Facture (F CFA)', align: 'r', tint: ['#FFF6E3', '#FFECC7'] }, { label: 'Versement (F CFA)', align: 'r', tint: ['#E9F7EE', '#D6EFDF'] }],
+      name: 'Opérations', columns: [{ label: 'Date' }, { label: 'Désignation' }, { label: 'Facture (F CFA)', align: 'r', tint: ['#FFF6E3', '#FFECC7'] }, { label: 'Versement (F CFA)', align: 'r', tint: ['#E9F7EE', '#D6EFDF'] }],
       rows: list.flatMap((r) => [row(r),
         ...(feeOf(r) ? [[fdate(r.date), `Frais d’impayé${r.designation ? ` · ${r.designation}` : ''}`, fmt(feeOf(r)), '']] : [])]),
       foot: [
@@ -514,23 +556,25 @@ function siegeFields(opts, init = {}) {
   const ptypeField = h('div', { class: 'field' }, h('span', {}, 'Type de paiement'), ptype);
   const bankField = h('label', { class: 'field' }, h('span', {}, 'Banque'), bank);
   const startNature = init.nature || last.nature || 'versement';
-  // Une seule case « Facture » : un clic ouvre la liste pour choisir facture normale ou facture ciment
-  let factType = startNature === 'ciment' ? 'ciment' : 'facture';
+  // Une seule case « Facture » : un clic ouvre la liste pour choisir facture normale, facture ciment ou marge
+  const FACTS = [['facture', 'Facture normale'], ['ciment', 'Facture ciment'], ['marge', 'Marge']];
+  const inFacts = (n) => FACTS.some(([k]) => k === n);
+  let factType = inFacts(startNature) ? startNature : 'facture';
   const syncNature = () => { syncMargeDate(); syncDesig(true); syncBank(); };
-  const nature = segmented(NATURES.filter(([k]) => k !== 'ciment').map(([k, l]) => [k, l]),
-    isSub(startNature) ? 'versement' : startNature === 'ciment' ? 'facture' : startNature, (v) => { syncNature(); syncFact(); if (v === 'facture') openFact(); });
+  const nature = segmented(NATURES.filter(([k]) => k === 'facture' || !inFacts(k)).map(([k, l]) => [k, l]),
+    isSub(startNature) ? 'versement' : inFacts(startNature) ? 'facture' : startNature, (v) => { if (v !== 'facture' && factType === 'marge') factType = 'facture'; syncNature(); syncFact(); if (v === 'facture') openFact(); });
   const picked = nature.get;
   nature.get = () => (picked() === 'facture' ? factType : picked());
   const factBtn = nature.querySelector('[data-v="facture"]');
   factBtn.setAttribute('aria-haspopup', 'menu');
   function syncFact() {
-    const label = picked() !== 'facture' ? 'Facture' : factType === 'ciment' ? 'Facture ciment' : 'Facture normale';
+    const label = picked() !== 'facture' ? 'Facture' : FACTS.find(([k]) => k === factType)[1];
     factBtn.replaceChildren(label, h('span', { class: 'fact-arrow', 'aria-hidden': 'true' }, icon('down')));
   }
-  const openFact = () => popMenu(factBtn, [['facture', 'Facture normale'], ['ciment', 'Facture ciment']].map(([k, label]) => ({
-    label, onClick: () => { factType = k; syncNature(); syncFact(); number.focus(); } })));
+  const openFact = () => popMenu(factBtn, FACTS.map(([k, label]) => ({
+    label, onClick: () => { factType = k; syncNature(); syncFact(); (isMarge() ? amount : number).focus(); } })));
   syncFact();
-  const designation = h('input', { class: 'input', placeholder: 'Nom du client ou de la personne, n° de chèque…', 'aria-label': 'Désignation', autocomplete: 'off' });
+  const designation = h('input', { class: 'input', placeholder: 'Nom, n° de chèque…', 'aria-label': 'Désignation', autocomplete: 'off' });
   // Versement : en tapant, les clients et les personnes déjà saisies sont proposés. Un nom nouveau est accepté
   // et apparaît dans la liste dès qu'il a été enregistré une fois.
   const listId = `siege-names-${++namesSeq}`;
@@ -552,7 +596,11 @@ function siegeFields(opts, init = {}) {
   const subcat = segmented(SUBS, isSub(startNature) ? startNature : 'versement', () => { syncDesig(false); syncBank(); }, 'sm');
   const inVersement = () => nature.get() === 'versement';
   const isVersement = () => inVersement() && subcat.get() === 'versement';
-  const hasNum = () => !inVersement() && !isMarge();
+  const isAutre = () => nature.get() === 'autre';
+  const autreSign = segmented([['1', 'S’ajoute au solde (+)'], ['-1', 'Se déduit du solde (−)']], init.nature === 'autre' && init.amount < 0 ? '-1' : '1', null, 'sm');
+  autreSign.setAttribute('aria-label', 'Effet sur le solde');
+  const autreRow = h('div', { class: 'versement-row' }, autreSign);
+  const hasNum = () => !inVersement() && !isMarge() && !isAutre();
   // Marge : positive ou négative, datée du dernier jour du mois
   const margeSign = segmented([['1', 'Positive (+)'], ['-1', 'Négative (−)']], init.amount < 0 ? '-1' : '1');
   let dateBefore = null;
@@ -610,11 +658,13 @@ function siegeFields(opts, init = {}) {
   const unpaidPick = h('div', { class: 'unpaid-pick' }, clientSel);
   subcat.setAttribute('aria-label', 'Sous-catégorie du versement');
   const versementRow = h('div', { class: 'versement-row' }, subcat, unpaidBtn);
-  const natureField = h('div', { class: 'field siege-nature' }, h('span', {}, 'Nature'), nature, versementRow);
+  const natureField = h('div', { class: 'field siege-nature' }, h('span', {}, 'Nature'), nature, versementRow, autreRow);
   const isUnpaid = () => isVersement() && unpaid;
   function syncDesig(reset) {
     if (reset) prefix.value = sitePrefix(nature.get(), date.value);
     versementRow.hidden = !inVersement();
+    autreRow.hidden = !isAutre();
+    designation.placeholder = isAutre() ? 'De quoi s’agit-il ?' : 'Nom, n° de chèque…';
     unpaidBtn.hidden = !isVersement();
     // Consommation interne et dépenses : la désignation est le nom de la sous-catégorie, rien à saisir
     desigField.hidden = inVersement() && !isVersement();
@@ -624,7 +674,7 @@ function siegeFields(opts, init = {}) {
       : isUnpaid() ? 'Versement d’origine, page client et désignation de l’impayé'
       : { facture: 'N° de facture', ciment: 'N° de facture ciment', avoir: 'N° d’avoir', retour: 'N° de retour' }[nature.get()] || 'Désignation';
     if (isUnpaid()) unpaidPick.replaceChildren(origSel, clientSel, designation, feeField, namesList);
-    desigField.replaceChildren(desigLabel, ...(isMarge() ? [margeSign] : hasNum() ? [numberGroup] : isUnpaid() ? [unpaidPick] : [designation, namesList]));
+    desigField.replaceChildren(desigLabel, ...(isMarge() ? [margeSign] : hasNum() ? [numberGroup] : isUnpaid() ? [unpaidPick] : isAutre() ? [designation] : [designation, namesList]));
     desigField.classList.toggle('is-unpaid', isUnpaid());
   }
   // Changer la date change l'année du préfixe (26 → 27), sauf si on l'a écrit soi-même
@@ -637,7 +687,7 @@ function siegeFields(opts, init = {}) {
     if (n === 'marge') { /* désignation automatique */ }
     else if (hasNum() && m) { prefix.value = m[1]; number.value = m[2]; }
     else if (hasNum()) { prefix.value = ''; number.value = init.designation; }
-    else if (isVersement()) designation.value = init.designation;
+    else if (isVersement() || isAutre()) designation.value = init.designation;
   }
   syncDesig(false);
   const amount = amountInput({ value: init.amount ? fmt(Math.abs(init.amount)) : '', 'aria-label': 'Montant' });
@@ -656,6 +706,11 @@ function siegeFields(opts, init = {}) {
         if (!n) throw new Error('Saisissez le montant de la marge');
         // Le signe « − » tapé dans le montant compte aussi
         return { date: date.value, nature: 'marge', amount: n < 0 || margeSign.get() === '-1' ? -Math.abs(n) : n };
+      }
+      if (isAutre()) {
+        if (!designation.value.trim()) throw new Error('Saisissez la désignation');
+        if (!n) throw new Error('Saisissez un montant');
+        return { date: date.value, nature: 'autre', designation: designation.value.trim(), amount: n < 0 || autreSign.get() === '-1' ? -Math.abs(n) : n };
       }
       if (!n || n < 0) throw new Error('Saisissez un montant');
       const pt = isVersement() ? ptype.value() : '';
@@ -864,7 +919,7 @@ function buildSheet(entries, write, reload, { page, prev, report, rnotes = {}, o
   const track = (rid, c, td) => { cells.set(key(rid, c), td); return td; };
   const rowEl = (rid, attrs, ...kids) => { const tr = h('tr', attrs, checkCell(rid), ...kids); trs.set(rid, tr); return tr; };
 
-  const table = h('table', { class: 'grid sheet' },
+  const table = h('table', { class: 'grid sheet cards-sm' },
     h('thead', {}, h('tr', {},
       h('th', { class: 'row-check-cell', title: 'Tout sélectionner', onmousedown: toggleAll }, allCheck),
       COLS.map(([c, label]) => h('th', { class: `col-select ${c === 'amount' ? 'r' : ''}`, title: 'Sélectionner la colonne', onclick: (e) => clickHeader(e, c) }, label)),
@@ -914,7 +969,7 @@ async function editEntry(r, reload) {
   modal({
     title: 'Modifier la ligne', wide: true,
     body: [
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
+      h('div', { class: 'two-cols' },
         h('label', { class: 'field' }, h('span', {}, 'Date'), f.date),
         f.natureField,
         f.ptypeField, f.bankField,

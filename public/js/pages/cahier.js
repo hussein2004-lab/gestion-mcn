@@ -1,7 +1,7 @@
 import { mount,
   h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, fdateLong, addDays, icon, iconBtn, attempt, canWrite, canRead,
   confirmDialog, bubble, amountInput, parseAmount, toast, localToday, modal, segmented,
-  rowNotes, noteHead, noteCell, money, foldBtn } from '../core.js';
+  rowNotes, noteHead, noteCell, money, foldBtn, eyeAmount } from '../core.js';
 import { filterBar, filterHead, periodLabel, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
@@ -40,27 +40,36 @@ export async function renderCahier(main, date) {
 
   // ---------- Résultat du jour, tout en haut ----------
   const entrees = t.factures + t.versements;
-  const sorties = t.depenses + t.salaires + t.banque;
+  const sorties = t.depenses + t.salaires + t.retraits + t.banque;
   const result = h('section', { class: 'day-result', 'aria-label': 'Fond de caisse du jour' },
     h('div', { class: 'dr-main' },
       h('div', { class: 'dr-label' }, 'Fond de caisse du jour'),
-      h('div', { class: `dr-value ${t.fond < 0 ? 'neg' : ''}` }, fcfa(t.fond))),
+      h('div', { class: `dr-value ${t.fond < 0 ? 'neg' : ''}` }, eyeAmount('cahier-fond', 'Fond de caisse du jour', fcfa(t.fond)))),
     h('div', { class: 'dr-parts' },
-      d.previous_date ? h('div', {}, h('a', { href: `#/cahier/${d.previous_date}` }, `Fond du ${fdate(d.previous_date)}`), h('b', { class: 'num' }, fcfa(t.precedent))) : null,
-      h('div', { class: 'in' }, h('span', {}, 'Entrées'), h('b', { class: 'num' }, `+ ${fcfa(entrees)}`)),
-      h('div', { class: 'out' }, h('span', {}, 'Sorties'), h('b', { class: 'num' }, `− ${fcfa(sorties)}`))));
+      d.previous_date ? h('div', {}, h('a', { href: `#/cahier/${d.previous_date}` }, `Fond du ${fdate(d.previous_date)}`), h('b', { class: 'num' }, eyeAmount('cahier-precedent', 'Fond précédent', fcfa(t.precedent)))) : null,
+      h('div', { class: 'in' }, h('span', {}, 'Entrées'), h('b', { class: 'num' }, eyeAmount('cahier-entrees', 'Entrées', `+ ${fcfa(entrees)}`))),
+      h('div', { class: 'out' }, h('span', {}, 'Sorties'), h('b', { class: 'num' }, eyeAmount('cahier-sorties', 'Sorties', `− ${fcfa(sorties)}`)))));
 
   // Une couleur par rubrique : la même sur la case et dans la recherche
   // La flèche (ou le titre) plie la rubrique, comme les villes de la page Clients ; son total reste visible
   const sec = (key, op, title, total, hint, ...content) => {
     const box = h('section', { class: `cj cj-${key}` });
-    const fold = op ? foldBtn(`cahier-${key}`, box) : null;
+    const fold = op ? foldBtn(`cahier-${key}`, box, title) : null;
     box.append(
-      h('div', { class: 'cj-head' }, fold, h('h2', { onclick: () => fold?.click() }, op ? h('span', { class: `cj-op ${op === '+' ? 'plus' : ''}`, 'aria-hidden': 'true' }) : null, title), total !== null ? h('div', { class: 'total' }, fcfa(total)) : null),
+      h('div', { class: 'cj-head' }, fold, h('h2', { onclick: () => fold?.click() }, op ? h('span', { class: `cj-op ${op === '+' ? 'plus' : ''}`, 'aria-hidden': 'true' }) : null, title), total !== null ? h('div', { class: 'total' }, eyeAmount(`cahier-${key}`, title, fcfa(total))) : null),
       h('div', { class: 'cj-body' }, hint ? h('div', { class: 'cj-hint' }, hint) : null, ...content));
     return box;
   };
-  const empty = (txt) => h('div', { class: 'muted xs' }, txt);
+  const empty = (txt) => h('div', { class: 'cj-empty' }, txt);
+  // Texte d'une ligne : le nom en gras, les détails dessous (ville, désignation, heure…)
+  const lineText = (name, href, details = []) => {
+    const list = details.filter(Boolean);
+    return h('span', { class: 'line-text' },
+      href ? h('a', { class: 'line-name', href }, name) : h('span', { class: `line-name ${name ? '' : 'none'}` }, name || 'Sans désignation'),
+      list.length ? h('span', { class: 'line-more' }, list.flatMap((x, i) => (i ? [' · ', x] : [x]))) : null);
+  };
+  const clientText = (v, usual) => lineText(v.client, `#/clients/${v.client_id}`,
+    [v.member, v.city, v.is_small ? 'Petit client' : '', usual(norm(v.designation)) ? '' : v.designation, `saisi à ${v.created_at.slice(11, 16)}`]);
 
   // ---------- Fond de caisse de départ (premier jour seulement : ensuite il se reporte tout seul) ----------
   let fondSec = null;
@@ -90,18 +99,14 @@ export async function renderCahier(main, date) {
   factInput.addEventListener('change', saveFact);
   factInput.addEventListener('focus', () => factInput.select());
 
-  const versLines = d.versements.map((v) => {
-    const who = h('a', { class: 'who', href: `#/clients/${v.client_id}` }, v.client);
-    bubble(who, () => h('div', {},
-      h('div', { class: 'b-title' }, v.client), h('div', { class: 'b-sub' }, `${v.is_small ? 'Petit client, ' : ''}${v.city}, saisi à ${v.created_at.slice(11, 16)}`)));
-    return h('div', { class: 'slip-line no-tag', 'data-v': v.amount }, h('span', {}, who, h('span', { class: 'muted' }, ` ${[v.member, norm(v.designation) === 'versement' ? '' : v.designation].filter(Boolean).join(' · ')}`)), h('span'), h('span', { class: 'amount' }, fcfa(v.amount)));
-  });
+  const versLines = d.versements.map((v) => h('div', { class: 'slip-line no-tag', 'data-v': v.amount },
+    clientText(v, (x) => x === 'versement'), h('span'), h('span', { class: 'amount' }, fcfa(v.amount))));
 
   // ---------- Sorties ----------
   // Dépenses rangées par catégorie
   const catRank = (x) => CATS.findIndex(([k]) => k === x.category);
   const expLines = [...d.expenses].sort((a, b) => catRank(a) - catRank(b)).map((x) => h('div', { class: 'slip-line', 'data-v': x.amount },
-    h('span', { class: `tag cat-${x.category}` }, catLabel[x.category]), h('span', {}, x.designation || h('span', { class: 'muted' }, 'Sans désignation')),
+    h('span', { class: `tag cat-${x.category}` }, catLabel[x.category]), lineText(x.designation),
     write ? h('span', { class: 'row-actions' },
       iconBtn('edit', 'Modifier la dépense', () => editExpense(x, reload)),
       iconBtn('trash', 'Supprimer la dépense', async () => {
@@ -111,9 +116,10 @@ export async function renderCahier(main, date) {
     h('span', { class: 'amount' }, fcfa(x.amount))));
   const catSums = CATS.map(([k, l]) => [k, l, d.expenses.filter((x) => x.category === k).reduce((a, x) => a + x.amount, 0)]).filter(([, , v]) => v);
 
+  // Anciens retraits saisis dans le cahier (avant la page Salariés) : toujours comptés, on peut les supprimer
   const salLines = d.salaries.map((s) => h('div', { class: `slip-line ${s.red ? 'red' : ''}`, 'data-v': s.amount },
     h('span', { class: `tag ${s.red ? 'salaire-rouge' : 'salaire'}` }, s.red ? 'Salaire (rouge)' : 'Salaire'),
-    h('span', { class: 'strong' }, s.designation),
+    lineText(s.designation),
     write ? h('span', { class: 'row-actions' },
       iconBtn('flag', s.red ? 'Retirer le rouge' : 'Mettre en rouge', () => attempt(() => PATCH(`/salaries/${s.id}`, { red: !s.red })).then(reload)),
       iconBtn('trash', 'Supprimer le retrait', async () => {
@@ -122,18 +128,13 @@ export async function renderCahier(main, date) {
       })) : h('span'),
     h('span', { class: 'amount' }, fcfa(s.amount))));
 
-  // Retraits d'avoir : saisis dans les fiches clients, ils se corrigent là-bas
-  d.retraits.forEach((r) => {
-    const who = h('a', { class: 'who', href: `#/clients/${r.client_id}` }, r.client);
-    bubble(who, () => h('div', {},
-      h('div', { class: 'b-title' }, r.client), h('div', { class: 'b-sub' }, `${r.is_small ? 'Petit client, ' : ''}${r.city}, saisi à ${r.created_at.slice(11, 16)}`)));
-    salLines.push(h('div', { class: 'slip-line', 'data-v': r.amount }, h('span', { class: 'tag retrait' }, 'Retrait d’avoir'),
-      h('span', {}, who, h('span', { class: 'muted' }, ` ${[r.member, norm(r.designation).startsWith('retrait') ? '' : r.designation].filter(Boolean).join(' · ')}`)), h('span'), h('span', { class: 'amount' }, fcfa(r.amount))));
-  });
+  // Retraits espèces des clients : saisis dans les fiches clients, ils se corrigent là-bas
+  const retLines = d.retraits.map((r) => h('div', { class: 'slip-line no-tag', 'data-v': r.amount },
+    clientText(r, (x) => x.startsWith('retrait')), h('span'), h('span', { class: 'amount' }, fcfa(r.amount))));
 
   // Avances et bons : saisis dans la page Salariés, ils se corrigent là-bas
   (d.avances || []).forEach((o) => salLines.push(h('div', { class: 'slip-line', 'data-v': o.amount }, h('span', { class: `tag ${o.type}` }, SAL_OPS[o.type]),
-    h('span', {}, canRead('salaries') ? h('a', { class: 'who', href: `#/salaries/employe/${o.employee_id}` }, o.employee) : h('span', { class: 'strong' }, o.employee), h('span', { class: 'muted' }, ` ${o.designation}`)),
+    lineText(o.employee, canRead('salaries') ? `#/salaries/employe/${o.employee_id}` : null, [o.designation]),
     h('span'), h('span', { class: 'amount' }, fcfa(o.amount)))));
 
   const report = async (b, cancel, days = 1) => {
@@ -143,12 +144,11 @@ export async function renderCahier(main, date) {
     reload();
   };
   const verb = (b) => (b.cahier_date > b.date ? 'Reporté' : 'Avancé');
-  const bankLabel = (b) => h('span', {}, b.designation || h('span', { class: 'muted' }, 'Versement siège'), b.bank ? h('span', { class: 'muted' }, ` · ${b.bank}`) : null);
   const bankLines = d.bank.map((b) => {
     const moved = b.cahier_date && b.cahier_date !== b.date;
     return h('div', { class: 'slip-line', 'data-v': b.amount },
       h('span', { class: 'tag banque' }, b.payment_type),
-      h('span', {}, bankLabel(b), moved ? h('span', { class: 'tag moved-tag' }, `${verb(b)} du ${fdate(b.date)}`) : null),
+      lineText(b.designation || 'Versement siège', null, [b.bank, moved ? h('span', { class: 'tag moved-tag' }, `${verb(b)} du ${fdate(b.date)}`) : null]),
       write ? h('span', { class: 'row-actions' },
         moved ? iconBtn('undo', `Remettre au ${fdate(b.date)} (date du compte siège)`, () => report(b, true)) : null,
         iconBtn('prev', 'Mettre au jour précédent', () => report(b, false, -1)),
@@ -157,7 +157,7 @@ export async function renderCahier(main, date) {
   });
   d.bank_moved.forEach((b) => bankLines.push(h('div', { class: 'slip-line moved-out' },
     h('span', { class: 'tag banque' }, b.payment_type),
-    h('span', {}, bankLabel(b), ' ', h('a', { class: 'tag moved-tag', href: `#/cahier/${b.cahier_date}` }, `${verb(b)} au ${fdate(b.cahier_date)}`)),
+    lineText(b.designation || 'Versement siège', null, [b.bank, h('a', { class: 'tag moved-tag', href: `#/cahier/${b.cahier_date}` }, `${verb(b)} au ${fdate(b.cahier_date)}`)]),
     write ? h('span', { class: 'row-actions' }, iconBtn('undo', 'Annuler le report', () => report(b, true))) : h('span'),
     h('span', { class: 'amount' }, fcfa(b.amount)))));
 
@@ -170,16 +170,18 @@ export async function renderCahier(main, date) {
     sec('factures', '+', 'Factures du jour', t.factures, write ? 'Tapez le total des factures, puis Entrée.' : null,
       write ? h('div', { class: 'big-input' }, factInput, h('button', { class: 'btn', onclick: saveFact }, 'Enregistrer')) : null),
     sec('versements', '+', 'Versements clients', t.versements, null,
-      h('div', { class: 'slip-lines' }, versLines.length ? versLines : empty('Aucun versement client ce jour. Ils viennent des fiches clients.'))),
+      versLines.length ? h('div', { class: 'slip-lines' }, versLines) : empty('Aucun versement client ce jour. Ils viennent des fiches clients.')),
     sec('depenses', '−', 'Dépenses', t.depenses, null,
       catSums.length > 1 ? h('div', { class: 'cat-sums' }, catSums.map(([k, l, v]) => h('span', { class: `tag cat-${k}` }, `${l} : `, money(fmt(v))))) : null,
       expLines.length ? h('div', { class: 'slip-lines' }, expLines) : (write ? null : empty('Aucune dépense ce jour.')),
       write ? expenseForm(date, reload) : null),
-    sec('salaires', '−', 'Retraits de salaires', t.salaires, null,
-      salLines.length ? h('div', { class: 'slip-lines' }, salLines) : (write ? null : empty('Aucun retrait ce jour.')),
-      write ? salaryForm(date, reload) : null),
+    sec('salaires', '−', 'Avance & Bon', t.salaires, null,
+      salLines.length ? h('div', { class: 'slip-lines' }, salLines)
+        : empty(h('span', {}, 'Aucune avance ni bon ce jour. Ils viennent de la page ', canRead('salaries') ? h('a', { href: '#/salaries' }, 'Salariés') : 'Salariés', '.'))),
+    sec('retraits', '−', 'Retraits espèces clients', t.retraits, null,
+      retLines.length ? h('div', { class: 'slip-lines' }, retLines) : empty('Aucun retrait client ce jour. Ils viennent des fiches clients.')),
     sec('banque', '−', 'Versements à la banque', t.banque, null,
-      h('div', { class: 'slip-lines' }, bankLines.length ? bankLines : empty(h('span', {}, 'Aucun versement à la banque ce jour. Ils viennent du ', h('a', { href: '#/siege' }, 'compte siège'), '.'))),
+      bankLines.length ? h('div', { class: 'slip-lines' }, bankLines) : empty(h('span', {}, 'Aucun versement à la banque ce jour. Ils viennent du ', h('a', { href: '#/siege' }, 'compte siège'), '.')),
       write && bankLines.length ? h('div', { class: 'cj-hint' }, 'Les flèches changent le jour dans le cahier, pas dans le compte siège.') : null),
     h('section', { class: 'cj cj-note' }, h('label', { class: 'cj-body field' }, h('span', {}, 'Note du jour'), note)));
 
@@ -202,7 +204,27 @@ function monthPanel(mo, date, go) {
 
   const T = mo.totals;
   const maxCat = Math.max(1, ...Object.values(mo.categories));
-  const row = (cls, label, v, sign = '') => h('div', { class: `mo-row ${cls}` }, h('span', {}, label), h('b', { class: 'num' }, `${v ? sign : ''}${fcfa(v)}`));
+  const row = (cls, label, v) => h('div', { class: `mo-row ${cls}` }, h('span', {}, label), h('b', { class: 'num' }, eyeAmount(`mois-${label}`, label, fcfa(v))));
+  // Totaux du mois : mêmes couleurs que les rubriques de la journée ; tout l'en-tête plie la case
+  const totals = h('section', { class: 'panel mo-totals' });
+  const fold = foldBtn('cahier-mois', totals, 'Totaux du mois');
+  totals.append(
+    h('div', { class: 'mo-totals-head', onclick: (e) => { if (!fold.contains(e.target)) fold.click(); } }, fold, h('h2', {}, 'Totaux du mois')),
+    h('div', { class: 'mo-totals-body' },
+      h('h3', { class: 'mo-group' }, 'Entrées'),
+      row('mo-line cj-factures', 'Factures', T.factures),
+      row('mo-line cj-versements', 'Versements clients', T.versements),
+      h('h3', { class: 'mo-group' }, 'Sorties'),
+      row('mo-line cj-depenses', 'Dépenses', T.depenses),
+      h('div', { class: 'mo-cats' }, CATS.map(([k, l]) => {
+        const v = mo.categories[k] || 0;
+        return h('div', { class: 'mo-cat' },
+          h('div', { class: 'mo-cat-top' }, h('span', {}, l), h('b', { class: 'num' }, fcfa(v))),
+          h('div', { class: 'mo-bar' }, h('i', { class: `cat-${k}`, style: { width: `${(v / maxCat) * 100}%` } })));
+      })),
+      row('mo-line cj-salaires', 'Avance & Bon', T.salaires),
+      row('mo-line cj-retraits', 'Retraits clients', T.retraits),
+      row('mo-line cj-banque', 'Banque', T.banque)));
 
   return h('aside', { class: 'month-panel', 'aria-label': `Récapitulatif de ${MONTHS[m - 1]} ${y}` },
     h('div', { class: 'panel mo-card' },
@@ -213,24 +235,11 @@ function monthPanel(mo, date, go) {
       h('div', { class: 'cal' }, WEEK.map((w) => h('span', { class: 'cal-wd', 'aria-hidden': 'true' }, w)), cells),
       h('div', { class: 'cal-legend' }, h('span', { class: 'dot' }), 'Jour avec des opérations')),
 
-    h('div', { class: 'panel mo-card' },
-      h('h3', { class: 'mo-title' }, 'Totaux du mois'),
-      row('in', 'Versements clients', T.versements, '+ '),
-      row('out', 'Versements à la banque', T.banque, '− '),
-      row('out strong-row', 'Total des dépenses', T.depenses, '− '),
-      h('div', { class: 'mo-cats' }, CATS.map(([k, l]) => {
-        const v = mo.categories[k] || 0;
-        return h('div', { class: 'mo-cat' },
-          h('div', { class: 'mo-cat-top' }, h('span', {}, l), h('b', { class: 'num' }, fcfa(v))),
-          h('div', { class: 'mo-bar' }, h('i', { class: `cat-${k}`, style: { width: `${(v / maxCat) * 100}%` } })));
-      })),
-      h('div', { class: 'mo-sep' }),
-      row('', 'Factures du mois', T.factures),
-      row('', 'Retraits de salaires', T.salaires)),
+    totals,
 
     h('div', { class: 'panel mo-card mo-fond' },
-      row('', 'Fond de caisse au début du mois', mo.fond_debut),
-      row('strong-row', 'Fond de caisse à la fin du mois', mo.fond_fin)));
+      row('', 'Fond au début du mois', mo.fond_debut),
+      row('strong-row', 'Fond à la fin du mois', mo.fond_fin)));
 }
 
 function expenseForm(date, reload) {
@@ -239,7 +248,7 @@ function expenseForm(date, reload) {
   const des = h('input', { class: 'input', placeholder: 'Désignation (facultatif)', 'aria-label': 'Désignation de la dépense' });
   const amt = amountInput({ 'aria-label': 'Montant de la dépense', placeholder: 'Montant' });
   const form = h('form', { class: 'slip-add-wrap' },
-    h('div', { class: 'slip-add-label' }, 'Nouvelle dépense :'), cat,
+    h('div', { class: 'slip-add-label' }, 'Nouvelle dépense'), cat,
     h('div', { class: 'slip-add two' }, des, amt, h('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, icon('plus'), 'Ajouter')));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -247,24 +256,6 @@ function expenseForm(date, reload) {
     if (!n) { toast('Saisissez le montant de la dépense', 'error'); return amt.focus(); }
     if (await attempt(() => POST('/expenses', { date, category: cat.get(), designation: des.value, amount: n }), `${catLabel[cat.get()]} ajouté(e)`)) {
       await reload(); document.querySelector('[aria-label="Désignation de la dépense"]')?.focus();
-    }
-  });
-  return form;
-}
-
-function salaryForm(date, reload) {
-  const des = h('input', { class: 'input', placeholder: 'Nom de l’employé', 'aria-label': 'Nom de l’employé' });
-  const amt = amountInput({ 'aria-label': 'Montant du retrait', placeholder: 'Montant' });
-  const form = h('form', { class: 'slip-add-wrap' },
-    h('div', { class: 'slip-add-label' }, 'Nouveau retrait :'),
-    h('div', { class: 'slip-add two' }, des, amt, h('button', { class: 'btn btn-primary btn-sm', type: 'submit' }, icon('plus'), 'Ajouter')));
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const n = parseAmount(amt.value);
-    if (!des.value.trim()) { toast('Saisissez le nom de l’employé', 'error'); return des.focus(); }
-    if (!n) { toast('Saisissez le montant du retrait', 'error'); return amt.focus(); }
-    if (await attempt(() => POST('/salaries', { date, designation: des.value, amount: n }), 'Retrait ajouté')) {
-      await reload(); document.querySelector('[aria-label="Nom de l’employé"]')?.focus();
     }
   });
   return form;
@@ -292,29 +283,29 @@ const RUBRIQUES = [
   ['sorties', 'Toutes les sorties'],
   ['depense', 'Toutes les dépenses'],
   ...CATS.map(([k, l]) => [k, `Dépenses · ${l}`]),
-  ['salaire', 'Retraits de salaires'],
-  ['salaire-rouge', 'Retraits de salaires en rouge'],
-  ['salaire-normal', 'Retraits de salaires (sans les rouges)'],
-  ['salaire-op', 'Avances et bons des salariés'],
-  ['retrait-avoir', 'Retraits d’avoir des clients'],
+  ['salaire', 'Avance & Bon'],
+  ['avance', 'Avances'],
+  ['bon', 'Bons'],
+  ['salaire-ancien', 'Anciens retraits de salaires'],
+  ['salaire-rouge', 'Anciens retraits en rouge'],
+  ['retrait', 'Retraits espèces clients'],
   ['banque', 'Versements à la banque'],
 ];
 const rubLabel = Object.fromEntries(RUBRIQUES);
-const KIND = { factures: 'Factures', versement: 'Versement client', salaire: 'Salaire', banque: 'Banque' };
+const KIND = { factures: 'Factures', versement: 'Versement client', salaire: 'Salaire', retrait: 'Retrait client', banque: 'Banque' };
 const isIn = (l) => l.kind === 'factures' || l.kind === 'versement';
-const lineLabel = (l) => (l.kind === 'depense' ? catLabel[l.category] : l.avoir ? 'Retrait d’avoir' : l.op ? SAL_OPS[l.op] : l.kind === 'salaire' && l.red ? 'Salaire (rouge)' : KIND[l.kind]);
+const lineLabel = (l) => (l.kind === 'depense' ? catLabel[l.category] : l.op ? SAL_OPS[l.op] : l.kind === 'salaire' && l.red ? 'Salaire (rouge)' : KIND[l.kind]);
 function matchRub(l, r) {
   if (!r) return true;
   if (r === 'entrees') return isIn(l);
   if (r === 'sorties') return !isIn(l);
   if (r === 'salaire-rouge') return l.kind === 'salaire' && l.red;
-  if (r === 'salaire-normal') return l.kind === 'salaire' && !l.red;
-  if (r === 'salaire-op') return Boolean(l.op);
-  if (r === 'retrait-avoir') return Boolean(l.avoir);
+  if (r === 'salaire-ancien') return l.kind === 'salaire' && !l.op;
+  if (r === 'avance' || r === 'bon') return l.op === r;
   if (catLabel[r]) return l.kind === 'depense' && l.category === r;
   return l.kind === r;
 }
-const lineTag = (l) => (l.kind === 'depense' ? `cat-${l.category}` : l.avoir ? 'retrait' : l.op || (l.red ? 'salaire-rouge' : l.kind === 'factures' ? 'facture' : l.kind)); // couleur de la rubrique
+const lineTag = (l) => (l.kind === 'depense' ? `cat-${l.category}` : l.kind === 'retrait' ? 'retrait-client' : l.op || (l.red ? 'salaire-rouge' : l.kind === 'factures' ? 'facture' : l.kind)); // couleur de la rubrique
 const signed = (l) => (isIn(l) ? l.amount : -l.amount);
 
 export async function renderCahierSearch(main) {
@@ -325,21 +316,21 @@ export async function renderCahierSearch(main) {
   let data = { lines: [], fond_debut: 0, fond_fin: 0 };
   let loadedFor = null;
   // Note de fin de ligne : chaque rubrique garde ses notes avec la ligne d'origine (opération client, dépense…)
-  const NOTE_OF = [['versement', 'tx'], ['depense', 'depense'], ['salaire', 'salaire'], ['factures', 'factures'], ['banque', 'siege'], ['op', 'salop']];
+  const NOTE_OF = [['versement', 'tx'], ['retrait', 'tx'], ['depense', 'depense'], ['salaire', 'salaire'], ['factures', 'factures'], ['banque', 'siege'], ['op', 'salop']];
   let noteMaps = NOTE_OF.map(() => ({}));
   const writeNotes = canWrite('cahier');
   const lineNote = (l) => {
-    const i = NOTE_OF.findIndex(([k]) => k === (l.avoir ? 'versement' : l.op ? 'op' : l.kind)); // un retrait d'avoir est une opération client
+    const i = NOTE_OF.findIndex(([k]) => k === (l.op ? 'op' : l.kind));
     if (i < 0) return h('td', { class: 'note-col' });
     const ref = l.kind === 'factures' ? l.date : l.kind === 'banque' ? `e${l.id}` : l.id;
     return noteCell(NOTE_OF[i][1], ref, noteMaps[i], writeNotes, `${lineLabel(l)} du ${fdate(l.date)}`);
   };
 
   const fb = filterBar('cahier', ['q', 'period'], () => draw(), {
-    placeholder: 'Désignation, nom de l’employé, client, montant…',
+    placeholder: 'Désignation ou montant…',
     defaults: { from: `${y}-${m}-01`, to: localToday() },
     selects: [{ key: 'rub', label: 'Rubrique', options: RUBRIQUES }],
-    onReport: async (st) => { await load(st); return cahierReport(data, select(st), st); },
+    onReport: async (st, without) => { await load(st); return cahierReport(data, select(st), st, without); },
   });
 
   async function load(st) {
@@ -370,10 +361,8 @@ export async function renderCahierSearch(main) {
       card('Versements clients', sum((l) => l.kind === 'versement'), 'credit', 'versement'),
       ...CATS.map(([k, l]) => card(l, sum((x) => x.kind === 'depense' && x.category === k), 'debt', k)),
       card('Total des dépenses', sum((l) => l.kind === 'depense'), 'debt', 'depense'),
-      card('Retraits de salaires', sum((l) => l.kind === 'salaire'), 'debt', 'salaire'),
-      card('Dont en rouge', sum((l) => l.kind === 'salaire' && l.red), 'debt red-card', 'salaire-rouge'),
-      card('Dont avances et bons', sum((l) => l.op), 'debt', 'salaire-op'),
-      card('Dont retraits d’avoir', sum((l) => l.avoir), 'debt', 'retrait-avoir'),
+      card('Avance & Bon', sum((l) => l.kind === 'salaire'), 'debt', 'salaire'),
+      card('Retraits espèces clients', sum((l) => l.kind === 'retrait'), 'debt', 'retrait'),
       card('Versements à la banque', sum((l) => l.kind === 'banque'), 'debt', 'banque'),
       h('div', { class: 'cahier-card fond' }, h('span', {}, 'Fond de caisse début → fin'),
         h('b', { class: 'num' }, `${fmt(data.fond_debut)} → ${fcfa(data.fond_fin)}`)));
@@ -401,39 +390,46 @@ export async function renderCahierSearch(main) {
     h('div', { class: 'crumbs' }, h('a', { href: '#/cahier' }, 'Cahier de jour'), ' › Recherche'),
     h('div', { class: 'page-head' },
       h('div', {}, h('h1', {}, 'Recherche dans le cahier'),
-        h('div', { class: 'sub' }, 'Totaux et lignes du cahier sur une période : gazoil, salaires en rouge, versements… Cliquez sur un total pour n’afficher que ces lignes.')),
+        h('div', { class: 'sub' }, 'Totaux et lignes du cahier sur une période : gazoil, avances, bons, versements… Cliquez sur un total pour n’afficher que ces lignes.')),
       h('div', { class: 'toolbar' }, h('a', { class: 'btn', href: '#/cahier' }, 'Retour au cahier'))),
     h('div', { class: 'panel panel-filters standalone filter-zone' }, filterHead('Rechercher dans le cahier'), fb.el),
     cards,
     h('section', { class: 'panel' },
       h('div', { class: 'panel-filters' }, summary),
-      h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'grid' },
+      h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'grid cards-sm' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Rubrique'), h('th', {}, 'Désignation'), h('th', { class: 'r' }, 'Montant (F CFA)'), noteHead())),
         tbody))));
   await draw();
 }
 
-function cahierReport(data, list, st) {
+// without : rubriques retirées dans la fenêtre de choix
+const PARTS = [['factures', 'Factures du jour'], ['versement', 'Versements clients'], ['depense', 'Dépenses'], ['salaire', 'Avance & Bon'], ['retrait', 'Retraits espèces clients'], ['banque', 'Versements à la banque']];
+function cahierReport(data, lines, st, without = new Set()) {
+  const parts = { label: 'Rubriques', list: PARTS.filter(([k]) => lines.some((l) => l.kind === k)) };
+  const list = lines.filter((l) => !without.has(l.kind));
   const sum = (f) => data.lines.filter(f).reduce((a, l) => a + l.amount, 0);
   const total = list.reduce((a, l) => a + signed(l), 0);
   const dateFile = (d) => d && fdate(d).replace(/\//g, '-');
   const title = st.rub ? `Cahier de jour · ${rubLabel[st.rub]}` : 'Cahier de jour';
   const summary = [['Lignes', String(list.length)], ['Total de la sélection', `${total < 0 ? '−' : '+'}${fmt(Math.abs(total))}`, total < 0 ? 'debt' : 'credit']];
   if (!st.rub || st.rub === 'entrees' || st.rub === 'sorties') {
-    summary.push(['Factures du jour', fmt(sum((l) => l.kind === 'factures'))], ['Versements clients', fmt(sum((l) => l.kind === 'versement')), 'credit']);
-    for (const [k, l] of CATS) { const v = sum((x) => x.kind === 'depense' && x.category === k); if (v) summary.push([l, fmt(v), 'debt']); }
-    summary.push(['Salaires', fmt(sum((l) => l.kind === 'salaire')), 'debt'], ['Dont en rouge', fmt(sum((l) => l.kind === 'salaire' && l.red)), 'debt'],
-      ['Dont avances et bons', fmt(sum((l) => l.op)), 'debt'],
-      ['Dont retraits d’avoir', fmt(sum((l) => l.avoir)), 'debt'],
-      ['Versements banque', fmt(sum((l) => l.kind === 'banque')), 'debt']);
+    const add = (kind, ...row) => { if (!without.has(kind)) summary.push(row); };
+    const total1 = (kind) => fmt(sum((l) => l.kind === kind));
+    add('factures', 'Factures du jour', total1('factures'));
+    add('versement', 'Versements clients', total1('versement'), 'credit');
+    for (const [k, l] of CATS) { const v = sum((x) => x.kind === 'depense' && x.category === k); if (v) add('depense', l, fmt(v), 'debt'); }
+    add('salaire', 'Avance & Bon', total1('salaire'), 'debt');
+    add('retrait', 'Retraits espèces clients', total1('retrait'), 'debt');
+    add('banque', 'Versements banque', total1('banque'), 'debt');
   }
   if (st.from || st.to) summary.push(['Fond de caisse début', fmt(data.fond_debut)], ['Fond de caisse fin', fmt(data.fond_fin)]);
   return {
     title,
     filename: fileName(st.rub ? `Cahier ${rubLabel[st.rub]}` : 'Cahier de jour', dateFile(st.from), dateFile(st.to)),
     filters: [filtersText({ from: st.from, to: st.to, q: st.q }), st.rub ? `Rubrique : ${rubLabel[st.rub]}` : ''].filter(Boolean).join('   ·   '),
-    summary,
+    summary, parts,
     sections: [{
+      name: 'Lignes du cahier',
       columns: [{ label: 'Date' }, { label: 'Rubrique' }, { label: 'Désignation' }, { label: 'Montant (F CFA)', align: 'r' }],
       rows: list.map((l) => [fdate(l.date), { text: lineLabel(l), cls: l.red ? 'debt strong' : '' }, l.designation || '',
         { text: `${isIn(l) ? '+' : '−'}${fmt(l.amount)}`, cls: isIn(l) ? 'credit' : 'debt' }]),

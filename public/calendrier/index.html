@@ -3440,6 +3440,7 @@
             <button class="cal-nav-btn" id="cal-next" type="button" aria-label="Période suivante" title="Période suivante (ou glisser vers la gauche)">›</button>
           </div>
           <div class="cal-spacer"></div>
+          <button class="btn-mode" id="btn-mode" type="button" onclick="changerMode()" hidden>Lecture</button>
         </div>
 
         <style>
@@ -3479,7 +3480,7 @@
       <div class="modal-body">
         <div class="nl-search-wrap">
           <span class="nl-search-icon">🔍</span>
-          <input type="text" id="nl-search" class="nl-search" placeholder="Rechercher par mot-clé (titre ou contenu)..."
+          <input type="text" id="nl-search" class="nl-search" placeholder="Rechercher une note…"
             oninput="setNotesListSearch(this.value)">
         </div>
         <div class="nl-filters grouped" id="nl-filters" role="group" aria-label="Filtrer par catégorie"></div>
@@ -3533,7 +3534,7 @@
               <span class="field-hint">Elle restera dans la liste pour vos prochaines notes.</span>
             </div>
           </div>
-          <button type="button" class="link-btn" onclick="openCatsManager()">⚙ Gérer les catégories (modifier, supprimer)</button>
+          <button type="button" class="link-btn" onclick="openCatsManager()">⚙ Gérer les catégories</button>
         </div>
         <div class="form-field">
           <label>Note</label>
@@ -3742,6 +3743,33 @@
     const API_URL = '/api/calendrier';   // serveur Gestion (Node + SQLite)
     let serverOnline = false;   // true des que la base repond
 
+    /* Mode lecture / écriture : dans Gestion, c'est le bouton du header qui décide ;
+       ouvert seul (application installée), le calendrier a son propre bouton.
+       droitEcrire : null = pas encore connu, false = compte en lecture seule. */
+    const DANS_GESTION = window.parent !== window;
+    let droitEcrire = null, ecriture = false;
+    function lireMode() {
+      try { const m = window.parent.calendrierMode(); droitEcrire = m.droit; ecriture = m.ecriture; } catch (e) { }
+    }
+    function montrerMode() {
+      document.documentElement.classList.toggle('lecture', !ecriture);
+      const b = document.getElementById('btn-mode');
+      b.hidden = DANS_GESTION;
+      b.disabled = droitEcrire === false;
+      b.classList.toggle('on', ecriture);
+      b.textContent = droitEcrire === false ? 'Lecture seule' : ecriture ? 'Écriture' : 'Lecture';
+      b.title = droitEcrire === false ? 'Votre compte peut consulter le calendrier, pas le modifier' : ecriture ? 'Revenir en mode lecture' : 'Passer en mode écriture';
+    }
+    function changerMode() {
+      if (DANS_GESTION) lireMode(); else ecriture = !ecriture && droitEcrire !== false;
+      montrerMode();
+      if (!ecriture) ['modal-note', 'modal-cats', 'modal-note-detail', 'modal-day-notes'].forEach(id => { if (document.getElementById(id).classList.contains('show')) closeModal(id); });
+      refreshViews();
+    }
+    if (DANS_GESTION) lireMode();
+    montrerMode();
+    window.addEventListener('mode', changerMode);
+
     /* ============================================================
        CATÉGORIES
        . 4 catégories de base (Commande, Chèque, Rendez-vous, Autre).
@@ -3852,11 +3880,13 @@
       return { upsert, del, catUp, catDel };
     }
     function hasPending() {
+      if (droitEcrire === false) return false;       // compte en lecture seule : rien à envoyer
       const p = pendingChanges();
       return p.upsert.length > 0 || p.del.length > 0 || p.catUp.length > 0 || p.catDel.length > 0;
     }
 
     function saveLocal() {
+      if (droitEcrire === false) return;             // ne pas effacer les changements en attente d'un autre compte
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({
           notes, base: baseAsList(), baseVersion: 2, notifEnabled: state.notifEnabled,
@@ -3890,6 +3920,7 @@
 
     /* Envoie au serveur les notes modifiees / supprimees depuis le dernier envoi. */
     function pushToServer() {
+      if (droitEcrire === false) return Promise.resolve(true);
       if (pushing) { pushAgain = true; return pushing; }
       const { upsert, del, catUp, catDel } = pendingChanges();
       if (!upsert.length && !del.length && !catUp.length && !catDel.length) { updateSaveState(); return Promise.resolve(true); }
@@ -4424,6 +4455,7 @@
       });
     })();
     window.openCatsManager = function () {
+      if (!isAdmin()) return;
       document.getElementById('cats-error').classList.remove('show');
       resetCatForm('addcat', 'travail');
       renderCatsManager();
@@ -4482,7 +4514,7 @@
       if (hasPending()) await pushToServer();
       (window.top || window).location.href = '/';
     };
-    function isAdmin() { return true; } // login supprimé : gestion ouverte
+    function isAdmin() { return ecriture; } // mode écriture (voir lireMode)
     function escapeHtml(s) {
       return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
@@ -4520,6 +4552,7 @@
 
     /* Reporte au jour actuel toute note "rappel" non terminée dont la date est passée */
     function applyRappels() {
+      if (droitEcrire === false) return;
       const today = new Date(); today.setHours(0, 0, 0, 0);
       let changed = false;
       notes.forEach(n => {
@@ -4921,7 +4954,7 @@
         thead += `<th class="${isSunday ? 'sunday-head' : ''}">
       <div style="font-size:11px;letter-spacing:1.2px;opacity:0.85">${JOURS_COURT[dow]}</div>
       <div style="font-size:17px;font-family:var(--font-display);margin-top:3px;font-weight:700">${d.getDate()}</div>
-      <div style="font-size:9px;opacity:0.7;margin-top:2px;text-transform:uppercase">${MOIS[d.getMonth()].slice(0, 3)}</div>
+      <div style="font-size:11px;opacity:0.7;margin-top:2px;text-transform:uppercase">${MOIS[d.getMonth()].slice(0, 3)}</div>
     </th>`;
 
         let cls = '';
@@ -4971,15 +5004,15 @@
         if (isToday) cls += ' today';
         if (isOtherMonth) cls += ' other-month';
         if (isSunday) cls += ' sunday';
-        else if (isAdmin() && !isOtherMonth) cls += ' clickable';
+        else if (!isOtherMonth) cls += ' clickable';   // en lecture aussi : voir les notes du jour
 
         if (isSunday) {
           tbody += `<td class="${cls}"><div class="cal-cell"><div class="cell-date"><span class="cell-day-num">${d.getDate()}</span></div></div><div class="sunday-label">Repos</div></td>`;
         } else {
           const dayNotes = isOtherMonth ? [] : getNotesForDate(d);
           const shown = dayNotes.slice(0, 3).map(noteChip).join('');
-          const more = dayNotes.length > 3 ? `<span style="font-size:10px;color:var(--blue-600);font-weight:600;padding-left:4px">+${dayNotes.length - 3} autre${dayNotes.length - 3 > 1 ? 's' : ''}</span>` : '';
-          const onclick = (isAdmin() && !isOtherMonth) ? `onclick="showDayNotes('${dateStr}')"` : '';
+          const more = dayNotes.length > 3 ? `<span style="font-size:11.5px;color:var(--blue-600);font-weight:600;padding-left:4px">+${dayNotes.length - 3} autre${dayNotes.length - 3 > 1 ? 's' : ''}</span>` : '';
+          const onclick = !isOtherMonth ? `onclick="showDayNotes('${dateStr}')"` : '';
           const addHint = (isAdmin() && !isOtherMonth) ? `<span class="cell-add-hint" title="Ajouter une note" onclick="event.stopPropagation(); openNoteModal('${dateStr}')">＋</span>` : '';
           tbody += `<td class="${cls}" ${onclick}>
         ${addHint}
@@ -5063,7 +5096,7 @@
   `;
 
       const suivantes = n.serie ? notes.filter(m => m.serie === n.serie && m.date > n.date).length : 0;
-      document.getElementById('nd-actions').innerHTML = `
+      document.getElementById('nd-actions').innerHTML = !isAdmin() ? '' : `
     <div class="form-actions nd-actions">
       <button class="btn ${n.done ? 'btn-outline' : 'btn-primary'}" onclick="toggleDone(${n.id})">${n.done ? '↩ Marquer non terminé' : '✓ Marquer terminé'}</button>
       <button class="btn btn-outline" onclick="editNote(${n.id})">✎ Modifier</button>
@@ -5077,6 +5110,7 @@
     }
 
     function toggleDone(id) {
+      if (!isAdmin()) return;
       const n = notes.find(x => x.id === id);
       if (!n) return;
       n.done = !n.done;
@@ -5298,12 +5332,14 @@
     }
 
     function openNoteModal(dateStr) {
+      if (!isAdmin()) return;
       fillNoteForm(null, 'new', typeof dateStr === 'string' && dateStr.length === 10 ? dateStr : ymd(new Date()));
       openModal('modal-note');
       setTimeout(() => { const t = document.getElementById('note-texte'); t.style.height = '170px'; t.focus(); }, 50);
     }
 
     function editNote(id) {
+      if (!isAdmin()) return;
       const n = notes.find(x => x.id === id);
       if (!n) return;
       fillNoteForm(n, 'edit');
@@ -5315,6 +5351,7 @@
     /* Dupliquer : même note, nouvelle date (le jour ouvré suivant par défaut),
        tout reste modifiable avant d'enregistrer. */
     function duplicateNote(id) {
+      if (!isAdmin()) return;
       const n = notes.find(x => x.id === id);
       if (!n) return;
       const today = ymd(new Date());
@@ -5332,6 +5369,7 @@
     }
 
     function saveNote() {
+      if (!isAdmin()) return;
       const texte = document.getElementById('note-texte').value;
       const date = document.getElementById('note-date').value;
       const heureDebut = document.getElementById('note-heure-debut').value;
@@ -5406,6 +5444,7 @@
 
     /* Supprimer une note — ou, pour une série, celle-ci et toutes les suivantes. */
     function deleteNote(id, suivantes) {
+      if (!isAdmin()) return;
       const n = notes.find(x => x.id === id);
       if (!n) return;
       if (suivantes && n.serie) {
@@ -6103,7 +6142,11 @@
     /* Charger les donnees depuis la base de donnees (PHP/MySQL).
        S'execute apres l'affichage du cache : l'ecran est instantane,
        puis se met a jour des que la base repond. */
-    syncFromServer();
+    if (DANS_GESTION) syncFromServer();
+    else fetch('/api/me', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+      if (d) { droitEcrire = d.user.perms.calendrier === 'write'; montrerMode(); }
+      syncFromServer();
+    });
   </script>
   <link rel="stylesheet" href="gestion-theme.css">
 </body>

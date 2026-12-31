@@ -1,14 +1,15 @@
-import { mount, h, GET, POST, PATCH, DEL, fdate, icon, iconBtn, attempt, modal, confirmDialog, popMenu, segmented, state, toast, localToday, rowNotes, noteHead, noteCell } from '../core.js';
+import { mount, h, GET, POST, PATCH, DEL, fdate, icon, iconBtn, attempt, modal, confirmDialog, popMenu, segmented, state, toast, localToday, rowNotes, noteHead, noteCell, canWrite } from '../core.js';
 import { reportButtons } from '../filters.js';
 import { fileName } from '../print.js';
 
-const MODULES = [['clients', 'Clients', 'Villes, fiches clients, petits clients'], ['siege', 'Compte siège', 'Factures et versements au siège'], ['cahier', 'Cahier de jour', 'Factures du jour, dépenses, salaires'], ['salaries', 'Salariés', 'Salaires, avances, bons et retenues'], ['calendrier', 'Calendrier', 'Commandes, chèques, rendez-vous, rappels']];
+const MODULES = [['clients', 'Clients', 'Villes, fiches clients, petits clients'], ['siege', 'Compte siège', 'Factures et versements au siège'], ['cahier', 'Cahier de jour', 'Factures du jour, dépenses, fond de caisse'], ['salaries', 'Salariés', 'Salaires, avances, bons et retenues'], ['calendrier', 'Calendrier', 'Commandes, chèques, rendez-vous, rappels']];
 const LEVELS = [['none', 'Aucun'], ['read', 'Lecture'], ['write', 'Écriture']];
 const LEVEL_TXT = { none: 'aucun accès', read: 'lecture', write: 'écriture' };
 
 export async function renderUsers(main) {
   const [{ users, smtp }, rnotes] = await Promise.all([GET('/users'), rowNotes('user')]);
   const reload = () => renderUsers(main);
+  const write = canWrite('users');
   const subs = users.filter((u) => !u.is_owner);
 
   const rights = (u) => h('div', { class: 'small-entries' },
@@ -19,7 +20,7 @@ export async function renderUsers(main) {
 
   const row = (u) => {
     const mine = u.id === state.me.id;
-    const editable = !u.is_owner && !mine;
+    const editable = write && !u.is_owner && !mine;
     return h('tr', {},
       h('td', {}, h('div', { class: 'strong' }, u.name, mine ? h('span', { class: 'muted xs' }, ' (vous)') : null), h('div', { class: 'xs muted' }, u.email)),
       h('td', {}, u.is_owner ? h('span', { class: 'tag versement' }, 'Gérant : tous les droits') : rights(u)),
@@ -37,7 +38,7 @@ export async function renderUsers(main) {
               await attempt(() => DEL(`/users/${u.id}`), 'Compte supprimé') && reload();
           } },
         ]))) : null),
-      noteCell('user', u.id, rnotes, editable || Boolean(state.me.is_owner), u.name));
+      noteCell('user', u.id, rnotes, editable || (write && Boolean(state.me.is_owner)), u.name));
   };
 
   mount(main, 
@@ -45,7 +46,7 @@ export async function renderUsers(main) {
       h('div', {}, h('h1', {}, 'Sous-admins'), h('div', { class: 'sub' }, `${subs.length} compte${subs.length > 1 ? 's' : ''} en plus du gérant`)),
       h('div', { class: 'toolbar' },
         reportButtons(() => usersReport(users)),
-        h('button', { class: 'btn btn-primary', onclick: () => userDialog(null, reload) }, icon('plus'), 'Créer un sous-admin'))),
+        write ? h('button', { class: 'btn btn-primary', onclick: () => userDialog(null, reload) }, icon('plus'), 'Créer un sous-admin') : null)),
     smtp ? null : h('div', { class: 'panel panel-body small', style: { marginBottom: '14px', borderLeft: '4px solid var(--yellow)' } },
       'L’envoi d’e-mails n’est pas encore configuré. Les mots de passe s’affichent à la création pour que vous les transmettiez vous-même. Renseignez le serveur SMTP dans config.json pour les envoyer automatiquement.'),
     h('div', { class: 'panel', style: { overflowX: 'auto' } }, h('table', { class: 'grid stack-sm' },
@@ -69,7 +70,7 @@ function usersReport(users) {
     filename: fileName('Sous-admins', fdate(localToday()).replace(/\//g, '-')),
     summary: [['Comptes', String(users.length)], ['Sous-admins', String(subs.length)], ['Actifs', String(active), 'credit'], ['Désactivés', String(subs.length - active), subs.length - active ? 'debt' : '']],
     sections: [{
-      columns: [{ label: 'Nom' }, { label: 'E-mail' }, { label: 'Droits' }, { label: 'Statut' }, { label: 'Dernière connexion' }],
+      name: 'Comptes et droits', columns: [{ label: 'Nom' }, { label: 'E-mail' }, { label: 'Droits' }, { label: 'Statut' }, { label: 'Dernière connexion' }],
       rows: users.map((u) => [
         { text: u.name, cls: 'strong' }, u.email, rightsText(u),
         { text: (u.active ? 'Actif' : 'Désactivé') + (u.must_change_password ? '\nDoit changer son mot de passe' : ''), cls: u.active ? '' : 'debt' },
@@ -107,7 +108,7 @@ function userDialog(u, reload) {
   modal({
     title: u ? `Droits de ${u.name}` : 'Créer un sous-admin', wide: true,
     body: [
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } },
+      h('div', { class: 'name-mail' },
         h('label', { class: 'field' }, h('span', {}, 'Nom'), name),
         h('label', { class: 'field' }, h('span', {}, 'E-mail'), email)),
       u ? null : h('p', { class: 'small muted', style: { margin: 0 } }, 'Un mot de passe simple est créé automatiquement et envoyé à cette adresse.'),

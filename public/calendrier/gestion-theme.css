@@ -201,3 +201,38 @@ html:not([data-theme]) .cal-table th, html:not([data-theme]) .cal-table thead { 
 
 /* Montants cachés avec le bouton œil de Gestion */
 @media screen { .montants-caches :is(.mnt, .amount-tag, .nl-row-amount, .nl-stat.money .nl-stat-val, .nl-stat.pending .nl-stat-val) { -webkit-text-security: disc; } }
+
+/* ---------- Mode lecture : pas de boutons de saisie ---------- */
+.lecture :is(#btn-new-note, #fab-new, .sb-manage-cats, #day-notes-add, .cell-add-hint) { display: none !important; }
+/* Bouton Lecture / Écriture, seulement quand le calendrier est ouvert sans Gestion */
+.btn-mode { flex: none; min-height: 40px; padding: 0 16px; border: 1px solid #CBD4DC; border-radius: 999px; background: #fff; color: #1F2A37; font: inherit; font-weight: 700; cursor: pointer; }
+.btn-mode[hidden] { display: none; }
+.btn-mode.on { background: #F2C14E; border-color: #F2C14E; color: #2F4A6E; }
+.btn-mode:disabled { cursor: default; color: #6B7685; }
+
+/* Rien de coupé ni de trop petit à lire */
+.sidebar .save-state { flex: none; overflow: visible; height: auto; }
+.tb-row .tb-title { white-space: normal; overflow: visible; }
+.sidebar .filter-group-head, .type-tag { font-size: 11.5px; }
+.cal-cell .cell-day-name, .cal-cell .nc-type, .cal-cell .nc-time, .cal-cell .sunday-label { font-size: 11px; }
+.modal .form-actions { flex-wrap: wrap; }
+.modal .form-actions .btn { flex: 1 1 auto; min-width: max-content; }
+.modal .grp-add { flex-wrap: wrap; }
+.modal .grp-add input { flex: 1 1 190px; min-width: 0; }
+.modal .nl-row-amount { white-space: nowrap; }
+.modal .nl-stat-val { overflow-wrap: anywhere; }
+.modal :is(.modal-eyebrow, .detail-label, .nl-group-head, .nl-stat-lbl, .nl-time), .badge-overdue { font-size: 11.5px; }
+.mini-month-dow { font-size: 10.5px; }
+.mini-day { font-size: 11.5px; }
+@media (max-width: 600px) {
+  .modal .nl-row { flex-wrap: wrap; gap: 6px 12px; }
+  .modal .nl-row-body { flex: 1 1 150px; }
+  .modal .nl-row-amount { margin-left: auto; }
+  .modal .nl-stat-val { font-size: 16px; letter-spacing: 0; overflow-wrap: normal; white-space: nowrap; }
+}
+div.sunday-label { font-size: 11px !important; letter-spacing: .06em; }
+.sidebar .filter-group .filter-group-head { font-size: 11.5px !important; }
+.mini-month-grid .mini-month-dow { font-size: 11px; }
+.mini-month-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.mini-month { min-width: 0; }
+@media (max-width: 600px) { .mini-month { padding: 12px 8px; } }

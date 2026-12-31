@@ -51,7 +51,7 @@ export function setupMailbox(mail) {
     const acc = accountFields(cur, { passOptional: Boolean(cur.configured) });
     const to = h('input', { class: 'input', type: 'email', value: cur.to && cur.to !== cur.user ? cur.to : '', placeholder: 'La même adresse' });
     const every = h('select', { class: 'input' },
-      ...[[1, 'Toutes les heures (si quelque chose a changé)'], [6, 'Toutes les 6 heures (si quelque chose a changé)'], [24, 'Une fois par jour (si quelque chose a changé)']]
+      ...[[1, 'Toutes les heures'], [6, 'Toutes les 6 heures'], [24, 'Une fois par jour']]
         .map(([v, t]) => h('option', { value: v, selected: Number(cur.every || 6) === v }, t)));
     const err = h('div', { class: 'form-error', role: 'alert' });
     let done = false;
@@ -63,7 +63,7 @@ export function setupMailbox(mail) {
           'Gestion va chercher la dernière sauvegarde et reprend toutes les données.'),
         acc.node,
         h('label', { class: 'field' }, h('span', {}, 'Envoyer les sauvegardes à (facultatif)'), to),
-        h('label', { class: 'field' }, h('span', {}, 'Fréquence'), every),
+        h('label', { class: 'field' }, h('span', {}, 'Fréquence (seulement si quelque chose a changé)'), every),
         err),
       actions: [
         ...(cur.configured ? [{ label: 'Ne plus envoyer', class: 'btn-ghost', onClick: async (c) => {

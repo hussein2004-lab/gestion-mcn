@@ -1,6 +1,6 @@
 // Barre de recherche et de filtres partagée par les pages clients.
 // Les filtres de chaque page sont gardés en mémoire : ils survivent aux rechargements après une saisie.
-import { h, icon, iconBtn, localToday, addDays, fdate, toast, specialKinds } from './core.js';
+import { h, modal, segmented, icon, iconBtn, localToday, addDays, fdate, toast, specialKinds } from './core.js';
 import { printReport } from './print.js';
 import { downloadPdf } from './pdf.js';
 import { downloadXlsx } from './xlsx.js';
@@ -39,7 +39,7 @@ function presets() {
 /**
  * fields : liste parmi 'q', 'period', 'type', 'status', 'city'
  * opts : { placeholder, cities: [{id,name}], selects: [{ key, label, options: [[valeur, libellé]...] }],
- *          defaults: valeurs de départ (première ouverture), onReport(state) → rapport (voir print.js) }
+ *          defaults: valeurs de départ (première ouverture), onReport(state, without) → rapport (voir print.js et reportButtons) }
  * onChange(state) est appelé à chaque modification.
  */
 export function filterBar(key, fields, onChange, opts = {}) {
@@ -119,11 +119,10 @@ export function filterBar(key, fields, onChange, opts = {}) {
       h('label', { class: 'filters-date' }, fromLabel, from),
       toField) : null,
     resetBtn,
-    opts.onReport ? reportButtons(() => opts.onReport(st)) : null);
+    opts.onReport ? reportButtons((without) => opts.onReport(st, without)) : null);
   return { el: bar, state: st };
 }
 
-// Boutons « Excel », « PDF » et « Imprimer » (même document dans les trois) : getReport() construit le rapport (voir print.js) au moment du clic
 // Boutons « Nouvelle opération », « Filtrer » et, si la page en donne une, une case en plus (extra : { box, label, icon }) :
 // chacun ouvre sa case sous la barre et ferme les autres.
 // La case ouverte est retenue par page (id) quand la page est redessinée.
@@ -164,10 +163,95 @@ function logo(name) {
   s.innerHTML = LOGOS[name];
   return s;
 }
+// ---------- Choix de ce qui sort (Excel, PDF, impression) ----------
+const cellText = (c) => String((typeof c === 'object' && c !== null ? c.text : c) ?? '');
+// Retire des colonnes d'un tableau. Le nom d'un total (« Total », « Solde fin… ») passe dans une autre case s'il perd la sienne.
+function cutColumns(s, keep) {
+  if (keep.every(Boolean)) return s;
+  const cut = (r) => r.filter((_, i) => keep[i]);
+  const isNum = (i) => s.columns[i].align === 'r';
+  const foot = (s.foot || []).map((row) => {
+    const r = [...row];
+    row.forEach((c, i) => {
+      if (keep[i] || isNum(i) || !cellText(c)) return;
+      const to = r.findIndex((x, j) => keep[j] && !isNum(j) && !cellText(x));
+      if (to >= 0) r[to] = c;
+    });
+    return r;
+  }).filter((r) => r.some((c, i) => keep[i] && isNum(i) && cellText(c))); // plus aucun montant : la ligne ne dit plus rien
+  return { ...s, columns: cut(s.columns), rows: s.rows.map(cut), foot: foot.map(cut) };
+}
+// Fenêtre de choix : tout est coché au départ. Rend le rapport réduit, ou null si on annule.
+// report.parts = { label, list: [[id, nom]] } : morceaux d'un même tableau (villes, rubriques) ; en retirer un refait le rapport, totaux compris.
+// report.formats = { current, list: [[id, nom]] } : présentations possibles ; en changer refait le rapport et la fenêtre.
+function chooseOutput(report, kind, getReport) {
+  return new Promise((resolve) => {
+    let done = false;
+    const boxes = [];
+    const check = (label, detail = '') => {
+      const input = h('input', { type: 'checkbox', checked: true });
+      boxes.push(input);
+      return { input, el: h('label', { class: 'check out-check' }, input, h('span', {}, label), detail ? h('small', {}, detail) : null) };
+    };
+    const summary = report.summary?.length ? check('Totaux en haut du document') : null;
+    const tables = report.sections.map((s) => {
+      const t = check(s.name || s.heading || report.title, `${s.rows.length} ligne${s.rows.length > 1 ? 's' : ''}`);
+      t.cols = s.columns.map((c) => check(c.label));
+      // Table décochée : ses colonnes aussi ; la dernière colonne décochée retire le tableau
+      t.input.addEventListener('change', () => t.cols.forEach((c) => { c.input.checked = t.input.checked; }));
+      t.cols.forEach((c) => c.input.addEventListener('change', () => { t.input.checked = t.cols.some((x) => x.input.checked); }));
+      return t;
+    });
+    const parts = (report.parts?.list.length > 1 ? report.parts.list : []).map(([id, name]) => ({ id, name, ...check(name) }));
+    const all = h('input', { type: 'checkbox' });
+    const refresh = async (format) => {
+      let r;
+      try { r = await getReport(undefined, format); } catch (e) { toast(e.message || 'Impossible de créer le document', 'error'); return; }
+      done = true; dialog.close();
+      resolve(chooseOutput(r, kind, getReport));
+    };
+    const formats = report.formats ? segmented(report.formats.list, report.formats.current, refresh, 'out-formats') : null;
+    formats?.setAttribute('aria-label', 'Format du document');
+    formats?.querySelector('[aria-pressed="true"]').setAttribute('autofocus', '');
+    const body = h('div', { class: 'out-choice' }, formats,
+      h('label', { class: 'check out-check out-all' }, all, h('span', {}, 'Toutes les données')),
+      summary?.el, tables.map((t) => h('div', {}, t.el, h('details', { class: 'out-cols', open: tables.length === 1 && !parts.length }, h('summary', {}, 'Choisir les colonnes'), h('div', { class: 'out-grid' }, t.cols.map((c) => c.el))))),
+      parts.length ? h('fieldset', { class: 'out-parts' }, h('legend', {}, report.parts.label), h('div', { class: 'out-grid' }, parts.map((p) => p.el))) : null);
+    const dialog = modal({
+      title: { excel: 'Que mettre dans le fichier Excel ?', pdf: 'Que mettre dans le PDF ?', print: 'Que voulez-vous imprimer ?' }[kind],
+      body, onClose: () => { if (!done) resolve(null); },
+      actions: [{ label: 'Annuler' }, { label: kind === 'print' ? 'Imprimer' : 'Télécharger', class: 'btn-primary', submit: true, onClick: async (close) => {
+        if (ok.disabled) return;
+        ok.disabled = true;
+        const out = parts.filter((p) => !p.input.checked);
+        let r = report;
+        try { if (out.length) r = await getReport(new Set(out.map((p) => p.id)), report.formats?.current); } catch (e) { toast(e.message || 'Impossible de créer le document', 'error'); r = null; }
+        if (!r) { ok.disabled = false; return; }
+        done = true; close();
+        resolve({ ...r, summary: summary?.input.checked ? r.summary : [],
+          filters: [r.filters, out.length ? `Sans : ${out.map((p) => p.name).join(', ')}` : ''].filter(Boolean).join('   ·   '),
+          sections: r.sections.map((s, i) => tables[i].input.checked && cutColumns(s, tables[i].cols.map((c) => c.input.checked))).filter(Boolean) });
+      } }],
+    });
+    const ok = dialog.el.querySelector('[type="submit"]');
+    const sync = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      all.checked = n === boxes.length; all.indeterminate = n > 0 && n < boxes.length;
+      ok.disabled = !(summary?.input.checked || tables.some((t) => t.input.checked)) || (parts.length > 0 && !parts.some((p) => p.input.checked));
+    };
+    all.addEventListener('change', () => { boxes.forEach((b) => { b.checked = all.checked; }); });
+    body.addEventListener('change', sync); // après les réglages ci-dessus : l'événement remonte
+    sync();
+  });
+}
+
+// Boutons « Excel », « PDF » et « Imprimer » (même document dans les trois) : getReport() construit le rapport (voir print.js) au moment
+// du clic, puis on choisit quoi en garder. getReport(without, format) le refait sans certains morceaux ou dans un autre format (voir report.parts et report.formats).
 export function reportButtons(getReport) {
   async function output(kind) {
     try {
-      const report = await getReport();
+      const full = await getReport();
+      const report = full && await chooseOutput(full, kind, getReport);
       if (!report) return;
       if (kind === 'pdf') { downloadPdf(report); toast('PDF téléchargé'); } else if (kind === 'excel') { downloadXlsx(report); toast('Fichier Excel téléchargé'); } else printReport(report);
     } catch (e) { toast(e.message || 'Impossible de créer le document', 'error'); }

@@ -46,26 +46,29 @@ function withMoney(text, isMoney) {
   if (at < text.length || !out.length) out.push(text.slice(at));
   return out;
 }
+const ONE_KEY = 'montantsUnParUn'; // totaux montrés ou cachés seuls, jusqu'à la fermeture de l'onglet
 const MASK_KEY = 'montantsCaches'; // retenu sur ce poste ; le calendrier lit la même valeur
 export const moneyHidden = () => localStorage.getItem(MASK_KEY) === '1';
 function applyMask() {
   document.body.classList.toggle('masked', moneyHidden());
   document.querySelectorAll('.m.on').forEach((x) => x.classList.remove('on'));
+  document.querySelectorAll('.eye-amount').forEach((x) => x.sync());
   window.dispatchEvent(new Event('montants'));
 }
 export function toggleMoney() {
   localStorage.setItem(MASK_KEY, moneyHidden() ? '0' : '1');
+  sessionStorage.removeItem(ONE_KEY); // le bouton général remet tous les totaux au même état
   applyMask();
-  if (moneyHidden()) toast('Montants cachés. Cliquez sur un montant pour le voir seul.');
+  if (moneyHidden()) toast('Montants cachés. Cliquez sur un montant ou sur son œil pour le voir seul.');
 }
 applyMask();
-window.addEventListener('storage', (e) => { if (e.key === MASK_KEY) applyMask(); }); // autre onglet
+window.addEventListener('storage', (e) => { if (e.key === MASK_KEY) { sessionStorage.removeItem(ONE_KEY); applyMask(); } }); // autre onglet
 window.addEventListener('keydown', (e) => {
   if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyM' && state.me) { e.preventDefault(); toggleMoney(); }
 });
 // Montant caché : un clic le montre seul (sans ouvrir la ligne ni la sélectionner), un autre le recache.
 // Dans une ligne ou un bouton qui s'ouvre, le clic suivant ouvre comme d'habitude.
-const maskedAt = (e) => (document.body.classList.contains('masked') && !e.target.closest?.('.secret, .picker-list, .menu') ? e.target.closest?.('.m') : null);
+const maskedAt = (e) => (document.body.classList.contains('masked') && !e.target.closest?.('.secret, .eye-amount, .picker-list, .menu') ? e.target.closest?.('.m') : null);
 window.addEventListener('mousedown', (e) => { const m = maskedAt(e); if (m && !m.classList.contains('on')) e.stopPropagation(); }, true);
 window.addEventListener('click', (e) => {
   const m = maskedAt(e);
@@ -74,6 +77,29 @@ window.addEventListener('click', (e) => {
   m.classList.add('on');
   e.preventDefault(); e.stopPropagation();
 }, true);
+// Gros total avec son propre œil : se montre ou se cache seul, que les autres montants soient cachés ou non.
+// key : ce que le total représente ; le choix reste quand la page se redessine.
+const oneMap = () => JSON.parse(sessionStorage.getItem(ONE_KEY) || '{}');
+export function eyeAmount(key, name, text) {
+  const btn = h('button', { type: 'button', class: 'eye-one' });
+  const el = h('span', { class: 'eye-amount num' }, text, btn);
+  const shown = () => oneMap()[key] ?? !moneyHidden();
+  el.sync = () => {
+    const on = shown();
+    el.querySelectorAll('.m').forEach((m) => { m.classList.toggle('on', on); m.classList.toggle('off', !on); });
+    const label = `${on ? 'Cacher' : 'Voir'} : ${name}`;
+    btn.setAttribute('aria-label', label); btn.title = label;
+    btn.replaceChildren(icon(on ? 'eye' : 'eyeOff'));
+  };
+  el.addEventListener('click', (e) => {
+    if (!e.target.closest('.eye-one') && !e.target.closest('.m.off')) return;
+    e.preventDefault(); e.stopPropagation();
+    sessionStorage.setItem(ONE_KEY, JSON.stringify({ ...oneMap(), [key]: !shown() }));
+    el.sync();
+  });
+  el.sync();
+  return el;
+}
 export const $ = (s, root = document) => root.querySelector(s);
 
 // Icônes (traits simples, 24×24)
@@ -221,7 +247,10 @@ export function dateInput(value, attrs = {}) {
 }
 
 // ---------- API ----------
+// En mode lecture, rien n'est modifié : seuls passent la connexion, son propre mot de passe et la copie de sauvegarde
+const ALWAYS = /^\/(login|logout|password\/|setup|me\/password$|backup$|backup\/email\/send$)/;
 export async function api(method, url, body) {
+  if (method !== 'GET' && !editing() && !ALWAYS.test(url)) throw new Error('Vous êtes en mode lecture. Passez en mode écriture, en haut de l’écran, pour modifier.');
   const res = await fetch('/api' + url, {
     method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(state.setupCode ? { 'X-Setup-Code': encodeURIComponent(state.setupCode) } : {}) }, body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
@@ -250,7 +279,13 @@ export async function attempt(fn, okMsg) {
 
 // ---------- Droits ----------
 export const canRead = (m) => ['read', 'write'].includes(state.me?.perms?.[m]);
-export const canWrite = (m) => state.me?.perms?.[m] === 'write';
+// Chaque ouverture du site commence en mode lecture ; le bouton du header passe en mode écriture.
+// hasWrite : le compte a le droit de modifier. canWrite : il a le droit ET il est en mode écriture.
+let writing = false;
+export const editing = () => writing;
+export const setEditing = (on) => { writing = Boolean(on); };
+export const hasWrite = (m) => [true, 'write'].includes(state.me?.perms?.[m]);
+export const canWrite = (m) => writing && hasWrite(m);
 
 // ---------- Notifications ----------
 export function toast(msg, kind = 'ok') {
@@ -337,7 +372,9 @@ export function bubble(target, content, cls = '') {
     let top = r.top - b.height - 8;
     if (top < 8) { top = r.bottom + 8; bubbleEl.classList.add('below'); }
     bubbleEl.style.top = `${top}px`;
-    bubbleEl.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - b.width / 2, innerWidth - b.width - 8))}px`;
+    const left = Math.max(8, Math.min(r.left + r.width / 2 - b.width / 2, innerWidth - b.width - 8));
+    bubbleEl.style.left = `${left}px`;
+    bubbleEl.style.setProperty('--tip-x', `${r.left + r.width / 2 - left}px`); // la pointe reste sur le bouton
   };
   target.addEventListener('mouseenter', show);
   target.addEventListener('focus', show);
@@ -438,17 +475,22 @@ export function noteCell(kind, ref, notes, write, label = 'cette ligne') {
 }
 
 // Flèche pour plier / déplier un tableau ; l'état est gardé dans le navigateur
-export function foldBtn(key, panel, forceOpen = false) {
+// name : nom de la liste, écrit dans la bulle (« Plier Dépenses »)
+export function foldBtn(key, panel, name, forceOpen = false) {
   const k = `fold:${key}`;
   const btn = h('button', { type: 'button', class: 'btn-icon fold-btn' }, icon('down'));
   const set = (closed) => {
     panel.classList.toggle('folded', closed);
     btn.setAttribute('aria-expanded', String(!closed));
-    btn.setAttribute('aria-label', closed ? 'Déplier' : 'Plier');
+    btn.setAttribute('aria-label', `${closed ? 'Déplier' : 'Plier'} ${name}`);
   };
   set(!forceOpen && localStorage.getItem(k) === '1');
   btn.addEventListener('click', () => { const c = !panel.classList.contains('folded'); localStorage.setItem(k, c ? '1' : '0'); set(c); if (hover) btn.dispatchEvent(new Event('mouseenter')); });
-  // Petite bulle « Plier » / « Déplier », sauf au doigt où elle resterait affichée
+  // Bulle à la couleur de la liste, sauf au doigt où elle resterait affichée
   const hover = matchMedia('(hover: hover)').matches;
-  return hover ? bubble(btn, () => btn.getAttribute('aria-label'), 'tip') : btn;
+  return hover ? bubble(btn, () => {
+    const closed = panel.classList.contains('folded');
+    return h('div', { class: `tip-in ${closed ? 'open' : ''}`, style: { color: getComputedStyle(btn).color } },
+      h('span', { class: 'tip-ico' }, icon('down')), h('span', {}, closed ? 'Déplier ' : 'Plier ', h('b', {}, name)));
+  }, 'tip') : btn;
 }

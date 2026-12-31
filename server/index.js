@@ -779,11 +779,19 @@ function margeFromBody(b, id) {
 }
 // oldMember : membre déjà choisi pour ce versement impayé (compte commun)
 function siegeFromBody(b, id = 0, oldMember = null) {
-  const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'conso', 'depense', 'marge'].includes(b.nature) ? b.nature : null;
-  if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement, consommation interne, dépense ou marge');
+  const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'conso', 'depense', 'marge', 'autre'].includes(b.nature) ? b.nature : null;
+  if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement, consommation interne, dépense, marge ou autre');
   const dep = getDepart();
   if (dep && dateOr(b.date) < `${dep.month}-01`) throw httpError(400, `Date avant le premier mois d’utilisation (${dep.month.split('-').reverse().join('/')}) : ce montant est déjà compris dans le solde initial`);
   if (nature === 'marge') return margeFromBody(b, id);
+  // Autre : désignation libre ; positif il s'ajoute au solde du siège, négatif il s'en déduit
+  if (nature === 'autre') {
+    const designation = str(b.designation, 200);
+    if (!designation) throw httpError(400, 'Saisissez la désignation');
+    const amount = signedAmount(b.amount);
+    if (!amount) throw httpError(400, 'Saisissez un montant');
+    return { date: dateOr(b.date), payment_type: '', bank: null, nature, designation, amount, unpaid: 0, client_id: null, orig_id: null, fee: 0 };
+  }
   // Consommation interne et dépenses : sous-catégories de « Versement », déduites du solde du siège
   // mais absentes du cahier de jour (qui ne lit que nature='versement').
   // Seul un versement normal a un type de paiement ; la banque accompagne un chèque ou un virement
@@ -937,7 +945,7 @@ function cahier(date) {
       FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id LEFT JOIN client_members m ON m.id=t.member_id
       WHERE t.type=? AND t.date=? ORDER BY t.id`).all(type, date);
   const versements = clientLines('versement');
-  // Retraits d'avoir des clients : dans la rubrique « Retraits de salaires », comme les avances
+  // Retraits espèces des clients : leur propre rubrique
   const retraits = clientLines('retrait');
   const expenses = db.prepare('SELECT * FROM expenses WHERE date=? ORDER BY id').all(date);
   const salaries = db.prepare('SELECT * FROM salary_withdrawals WHERE date=? ORDER BY id').all(date);
@@ -950,9 +958,9 @@ function cahier(date) {
   const sum = (a) => a.reduce((x, r) => x + r.amount, 0);
   const totals = {
     factures: book.total_factures, versements: sum(versements), depenses: sum(expenses),
-    salaires: sum(salaries) + sum(retraits) + sum(avances), banque: sum(bank), precedent: previous,
+    salaires: sum(salaries) + sum(avances), retraits: sum(retraits), banque: sum(bank), precedent: previous,
   };
-  totals.fond = totals.factures + totals.versements - totals.depenses - totals.salaires - totals.banque + totals.precedent;
+  totals.fond = totals.factures + totals.versements - totals.depenses - totals.salaires - totals.retraits - totals.banque + totals.precedent;
   return { date, previous_date: prevDay, book, versements, expenses, salaries, retraits, avances, bank, bank_moved: bankMoved, totals };
 }
 
@@ -983,8 +991,8 @@ api.get('/cahier-mois/:ym', A.can('cahier', 'read'), wrap((req, res) => {
     versements: sum("SELECT SUM(amount) t FROM transactions WHERE type='versement' AND date BETWEEN ? AND ?"),
     depenses: sum('SELECT SUM(amount) t FROM expenses WHERE date BETWEEN ? AND ?'),
     salaires: sum('SELECT SUM(amount) t FROM salary_withdrawals WHERE date BETWEEN ? AND ?')
-      + sum("SELECT SUM(amount) t FROM transactions WHERE type='retrait' AND date BETWEEN ? AND ?")
       + sum("SELECT SUM(amount) t FROM employee_ops WHERE type IN ('avance','bon') AND date BETWEEN ? AND ?"),
+    retraits: sum("SELECT SUM(amount) t FROM transactions WHERE type='retrait' AND date BETWEEN ? AND ?"),
     banque: sum("SELECT SUM(amount) t FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) BETWEEN ? AND ?"),
   };
   const categories = Object.fromEntries(EXP_CATS.map((c) => [c, 0]));
@@ -1075,7 +1083,7 @@ api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', designation: r.designation, amount: r.amount, red: Boolean(r.red) }));
   db.prepare(`SELECT t.id, t.date, t.amount, t.designation, c.id AS client_id, c.name AS client, m.name AS member FROM transactions t
               JOIN clients c ON c.id=t.client_id LEFT JOIN client_members m ON m.id=t.member_id WHERE t.type='retrait' AND t.date BETWEEN ? AND ?`).all(from, to)
-    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', avoir: true, designation: clientLine(r), client_id: r.client_id, amount: r.amount }));
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'retrait', designation: clientLine(r), client_id: r.client_id, amount: r.amount }));
   db.prepare(`SELECT o.id, o.date, o.type, o.amount, o.designation, e.id AS employee_id, e.name AS employee FROM employee_ops o
               JOIN employees e ON e.id=o.employee_id WHERE o.type IN ('avance','bon') AND o.date BETWEEN ? AND ?`).all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', op: r.type, designation: [r.employee, r.designation].filter(Boolean).join(' · '), employee_id: r.employee_id, amount: r.amount }));
@@ -1137,13 +1145,7 @@ api.delete('/expenses/:id', A.can('cahier', 'write'), (req, res) => {
   res.json({ ok: true });
 });
 
-api.post('/salaries', A.can('cahier', 'write'), wrap((req, res) => {
-  const d = str(req.body.designation, 200);
-  if (!d) throw httpError(400, 'Indiquez le nom de la personne');
-  db.prepare('INSERT INTO salary_withdrawals(date,designation,amount,red,created_by) VALUES (?,?,?,?,?)')
-    .run(dateOr(req.body.date), d, toAmount(req.body.amount), req.body.red ? 1 : 0, req.user.id);
-  res.json({ ok: true });
-}));
+// Plus de saisie ici : avances et bons se saisissent dans la page Salariés. Les anciens retraits restent comptés et corrigeables.
 api.patch('/salaries/:id', A.can('cahier', 'write'), wrap((req, res) => {
   const o = db.prepare('SELECT * FROM salary_withdrawals WHERE id=?').get(req.params.id);
   if (!o) throw httpError(404, 'Retrait introuvable');

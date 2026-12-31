@@ -151,9 +151,10 @@ export function buildPdf(report) {
     const cols = s.columns;
     const norm = (c) => (typeof c === 'object' && c !== null ? c : { text: c });
     const all = [...s.rows, ...(s.foot || [])].map((r) => r.map(norm));
-    const size = 9.5, pad = 7;
+    const dense = cols.length > 6; // beaucoup de colonnes : plus serré, titres sur plusieurs lignes
+    const size = dense ? 8.5 : 9.5, pad = dense ? 4 : 7, headSize = dense ? 6.5 : 7.5;
     // Largeur naturelle de chaque colonne, puis ajustement à la page
-    const natural = cols.map((c, i) => Math.max(textWidth(clean(c.label).toUpperCase(), 7.5, true),
+    const natural = cols.map((c, i) => Math.max(...(dense ? clean(c.label).toUpperCase().split(' ') : [clean(c.label).toUpperCase()]).map((t) => textWidth(t, headSize, true)),
       ...all.map((r) => Math.max(...clean(r[i]?.text).split('\n').map((l) => textWidth(l, size, true))))) + 2 * pad);
     const fixed = cols.map((c) => c.align === 'r');
     let widths = natural.map((w, i) => (fixed[i] ? Math.min(w, 130) : Math.min(w, 260)));
@@ -162,18 +163,26 @@ export function buildPdf(report) {
       const flex = widths.map((w, i) => (fixed[i] ? 0 : w)); const sum = flex.reduce((a, b) => a + b, 0) || 1;
       widths = widths.map((w, i) => w + (CW - total) * (flex[i] / sum));
     } else { // trop large : on réduit les colonnes texte
-      const fixedSum = widths.reduce((a, w, i) => a + (fixed[i] ? w : 0), 0);
-      const flexSum = total - fixedSum;
-      widths = widths.map((w, i) => (fixed[i] ? w : Math.max(40, w * (CW - fixedSum) / flexSum)));
+      // jamais plus étroites que leur mot le plus long (date, « Chèque »…) : ce sont les colonnes les plus bavardes qui cèdent
+      const least = cols.map((c, i) => Math.min(widths[i], 110, Math.max(textWidth(clean(c.label).toUpperCase(), headSize, true),
+        ...all.flatMap((r) => clean(r[i]?.text).split(/\s+/).map((t) => textWidth(t, size, true)))) + 2 * pad + 1));
+      const room = widths.map((w, i) => (fixed[i] ? 0 : w - least[i]));
+      const roomSum = room.reduce((x, w) => x + w, 0) || 1;
+      const cut = Math.min(1, (total - CW) / roomSum);
+      widths = widths.map((w, i) => w - room[i] * cut);
+      const sum = widths.reduce((x, w) => x + w, 0);
+      if (sum > CW) widths = widths.map((w) => w * CW / sum);
     }
     const xs = widths.map((_, i) => M + widths.slice(0, i).reduce((a, b) => a + b, 0));
 
     // Quadrillage, comme dans le fichier Excel
     const grid = (top, h) => cols.forEach((c, i) => rect(xs[i], top - h, widths[i], h, null, PAPER.line));
+    const titles = cols.map((c, i) => (dense ? wrap(clean(c.label).toUpperCase(), widths[i] - 2 * pad + .5, headSize, true) : [clean(c.label).toUpperCase()]));
+    const headH = 13 + 9 * Math.max(...titles.map((t) => t.length));
     const header = () => {
-      rect(M, y - 22, CW, 22, PAPER.head);
-      cols.forEach((c, i) => text(clean(c.label).toUpperCase(), xs[i] + pad, y - 14, { size: 7.5, bold: true, color: '#FFFFFF', align: c.align === 'r' ? 'r' : 'l', w: widths[i] - 2 * pad }));
-      grid(y, 22); y -= 22;
+      rect(M, y - headH, CW, headH, PAPER.head);
+      cols.forEach((c, i) => titles[i].forEach((t, j) => text(t, xs[i] + pad, y - 14 - j * 9, { size: headSize, bold: true, color: '#FFFFFF', align: c.align === 'r' ? 'r' : 'l', w: widths[i] - 2 * pad })));
+      grid(y, headH); y -= headH;
     };
     header();
     const drawRow = (r, n, foot = false, last = false) => {

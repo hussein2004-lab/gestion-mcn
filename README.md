@@ -78,20 +78,23 @@ Sans boîte mail réglée, l'envoi est impossible : le gérant donne un nouveau 
 
 - **Solde client** = factures − retours − versements + retraits espèces (± « autre »). Un solde négatif signifie que le client est en avoir.
 - **Retrait espèce** : un client en avoir reprend son argent, jamais plus que son avoir. Le retrait diminue l'avoir et apparaît tout seul
-  dans le cahier de jour, à sa date, dans « Retraits de salaires » (étiquette « Retrait d'avoir »). Il se corrige dans la fiche client.
+  dans le cahier de jour, à sa date, dans « Retraits espèces clients ». Il se corrige dans la fiche client.
 - **Compte commun** : plusieurs clients sur une seule page (bouton + d'une ville, ou menu d'un client existant), au moins 2 membres.
   Chaque opération appartient à un membre, versements impayés du compte siège compris. **Solde d'un membre** = ses opérations ;
   **solde du compte** = somme des soldes des membres. Un retrait espèce ne dépasse jamais l'avoir du membre.
   Un client qui devient un compte commun donne ses anciennes opérations au premier membre de la liste.
   Un membre retiré garde ses opérations et son solde ; ajouté de nouveau sous le même nom, il les retrouve.
 - **Cacher les montants** (œil du header, ou Alt+M) : tous les montants du site deviennent des points, calendrier compris, et le restent sur ce poste.
-  Un clic sur un montant le montre seul. Excel, PDF et impression gardent les vrais montants.
+  Un clic sur un montant le montre seul, et chaque gros total a son propre œil. Excel, PDF et impression gardent les vrais montants.
 - **Versements clients du cahier** : tous les versements saisis dans les fiches clients à cette date.
 - **Compte siège** : un versement est normal, « consommation interne » ou « dépenses ». Les trois se déduisent du solde,
   mais seul le versement normal a un type de paiement et sort de la caisse du cahier de jour ; la banque se choisit pour un chèque ou un virement.
   La **marge**, saisie une fois par mois, compte comme une facture : positive elle s'ajoute au solde, négative elle s'en déduit.
-- **Excel, PDF et impression** : trois sorties du même document (mêmes colonnes, lignes et totaux), sur chaque page qui a des filtres.
-- **Compte siège, Excel et PDF** : date, désignation, facture, versement. La marge est dans la colonne facture mais hors de son total ;
+- **Excel, PDF et impression** : trois sorties du même document (mêmes colonnes, lignes et totaux). Une fenêtre demande quoi garder : totaux du haut,
+  tableaux, colonnes, et selon la page villes ou rubriques. Une ville ou une rubrique retirée ne compte plus dans les totaux, et le document le dit (« Sans : … »).
+- **Autre** (compte siège) : désignation libre, s'ajoute au solde ou s'en déduit selon le choix. Ne compte ni dans le cahier de jour ni dans le bilan.
+- **Compte siège, Excel et PDF** : deux formats au choix. **Tableau complet** : les colonnes de la page, avec le calcul du solde.
+  **Fin de mois** : date, désignation, facture (« Autre » y est avec son signe), versement. La marge est dans la colonne facture mais hors de son total ;
   avoirs et retours y sont en négatif, les versements impayés sont en négatif dans la colonne versement.
 - **Bilan du compte siège** (sous-onglet « Bilan »), par année ou d'un inventaire au suivant : marge = somme des marges des mois ;
   chiffre d'affaires = versements (impayés retirés) + consommation interne + dépenses − marge (une marge négative s'ajoute donc).
@@ -106,9 +109,9 @@ Sans boîte mail réglée, l'envoi est impossible : le gérant donne un nouveau 
   Crédit après retenue = crédit initial + bons − retenues ; il devient le crédit initial du mois suivant.
   Une avance plus grande que le reste du salaire est partagée : le reste en avance, la différence en bon (tout en bon s'il ne reste rien).
   Une retenue ne peut dépasser ni le reste du salaire, ni le crédit. La paie de fin de mois ne va pas dans le cahier de jour. Avances et bons apparaissent tout seuls dans le
-  cahier de jour (« Retraits de salaires »), pas les retenues. Un salaire modifié vaut à partir du mois choisi : les mois d'avant ne changent pas.
+  cahier de jour (« Avance & Bon »), pas les retenues ; rien ne se saisit dans le cahier. Un salaire modifié vaut à partir du mois choisi : les mois d'avant ne changent pas.
 - **Versements à la banque** : lignes « versement » du compte siège à cette date, sauf les chèques.
-- **Fond de caisse du jour** = factures du jour + versements clients − dépenses − retraits de salaires (avances et bons des salariés, retraits d'avoir des clients compris) − versements à la banque + fond de caisse précédent.
+- **Fond de caisse du jour** = factures du jour + versements clients − dépenses − avances et bons des salariés − retraits espèces des clients − versements à la banque + fond de caisse précédent.
   Le fond précédent est le fond du dernier jour saisi (ou le fond initial défini dans Paramètres).
 
 ## Droits
@@ -116,3 +119,7 @@ Sans boîte mail réglée, l'envoi est impossible : le gérant donne un nouveau 
 Le gérant a tous les droits. Chaque sous-admin reçoit, pour Clients, Compte siège, Cahier de jour, Salariés et Calendrier : aucun accès, lecture ou écriture,
 plus deux options : gérer les sous-admins et modifier les nomenclatures (FACS, FRCC, libellé des versements).
 Un sous-admin ne peut jamais donner plus de droits qu'il n'en a.
+
+**Mode lecture / écriture** : à chaque ouverture du site, tout le monde (gérant compris) est en mode lecture, où rien ne peut être modifié.
+Le bouton « Lecture » du header passe en mode écriture (il devient jaune), et inversement. Sur une page que le compte n'a pas le droit de modifier, il affiche « Lecture seule ».
+Le mode évite les erreurs de saisie ; les droits, eux, sont toujours vérifiés par le serveur.

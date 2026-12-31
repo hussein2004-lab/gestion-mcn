@@ -3,8 +3,8 @@
 // Avance : déduite du salaire du mois. Bon : ajouté au crédit, pas déduit du salaire.
 // Avance plus grande que le reste du salaire : le serveur la partage, la différence devient un bon.
 // Retenue : déduite du salaire du mois et du crédit. Avances et bons vont tout seuls dans le cahier de jour.
-import { mount, h, GET, POST, PATCH, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, popMenu, segmented,
-  amountInput, dateInput, parseAmount, toast, localToday, rowNotes, noteHead, noteCell } from '../core.js';
+import { mount, h, GET, POST, PATCH, DEL, fcfa, eyeAmount, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, popMenu, segmented,
+  amountInput, dateInput, parseAmount, toast, localToday, rowNotes, noteHead, noteCell, foldBtn } from '../core.js';
 import { filterBar, reportButtons, actionBoxes, isActive, hasPeriod, inPeriod, periodLabel, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 import { monthLabel, shiftMonth } from './siege.js';
@@ -75,10 +75,10 @@ export async function renderSalaries(main, ym) {
       write ? h('button', { type: 'button', class: 'btn', onclick: () => employeeDialog(null, ym, reload) }, icon('user'), 'Ajouter un salarié') : null,
       employees.length ? reportButtons(() => monthReport(ym, selectRows(fb.state), selectOps(fb.state), names, fb.state)) : null),
     boxes.entryBox, boxes.filterBox,
-    h('section', { class: 'panel sal-panel' }, h('div', { class: 'panel-head' }, h('h2', {}, `Salaires de ${low(ym)}`)), tableSlot),
+    salPanel('salaires-mois', `Salaires de ${low(ym)}`, tableSlot),
     away.length ? h('p', { class: 'small muted' }, 'Ne travaillent plus ici : ', away.flatMap((e, i) => [i ? ', ' : '', h('a', { href: `#/salaries/employe/${e.id}` }, e.name)]), '.') : null,
     employees.length ? opsSlot : null,
-    employees.length ? h('p', { class: 'xs muted' }, 'À payer = salaire − avances − retenues. Crédit après retenue = crédit initial + bons − retenues. Les avances et les bons sont ajoutés automatiquement au cahier de jour, dans « Retraits de salaires » ; la paie de fin de mois n’y va pas.') : null);
+    employees.length ? h('p', { class: 'xs muted' }, 'À payer = salaire − avances − retenues. Crédit après retenue = crédit initial + bons − retenues. Les avances et les bons sont ajoutés automatiquement au cahier de jour, dans « Avance & Bon » ; la paie de fin de mois n’y va pas.') : null);
   draw();
 }
 
@@ -116,10 +116,10 @@ export async function renderEmployee(main, id) {
           write ? iconBtn('more', `Options de ${e.name}`, (ev) => popMenu(ev.currentTarget, employeeMenu(e, last, reload))) : null),
         h('div', { class: 'client-meta' }, h('span', {}, `Salaire : ${fcfa(salaryAt(e, last))}`), h('span', {}, `Depuis ${low(e.start)}`),
           e.end ? h('span', { class: 'tag' }, `Ne travaille plus ici depuis la fin de ${low(e.end)}`) : null)),
-      h('div', { class: `balance-box ${credit ? '' : 'zero-box'}` }, h('div', { class: 'label' }, credit ? 'Son crédit' : 'Aucun crédit'), h('div', { class: `value ${credit ? 'debt' : ''}` }, fcfa(credit)))),
+      h('div', { class: `balance-box ${credit ? '' : 'zero-box'}` }, h('div', { class: 'label' }, credit ? 'Son crédit' : 'Aucun crédit'), h('div', { class: `value ${credit ? 'debt' : ''}` }, eyeAmount(`salarie-${e.id}`, 'Crédit du salarié', fcfa(credit))))),
     h('div', { class: 'siege-actions' }, boxes.entryBtn, boxes.filterBtn, reportButtons(() => employeeReport(e, months, selectOps(fb.state), fb.state, credit))),
     boxes.entryBox, boxes.filterBox,
-    h('section', { class: 'panel sal-panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Mois par mois')),
+    salPanel('salarie-mois', 'Mois par mois',
       h('div', { class: 'sal-scroll' }, moneyTable({ first: 'Mois', rows: months.map((r) => ({ ...r, name: h('a', { href: `#/salaries/${r.ym}` }, monthLabel(r.ym)),
         note: noteCell('employe', `${id}-${r.ym}`, notes, write, `${e.name}, ${low(r.ym)}`) })) }))),
     opsSlot);
@@ -136,7 +136,7 @@ const totalOf = (rows) => Object.fromEntries(COLS.map(([k]) => [k, rows.reduce((
 // Chaque montant se sélectionne et s'additionne tout seul ; une ligne entière compte pour son montant à payer
 function moneyTable({ first, rows, write = false, total = false }) {
   const tot = totalOf(rows);
-  return h('table', { class: 'grid sal-table', 'data-cells': 'à payer' },
+  return h('table', { class: 'grid sal-table cards-sm', 'data-cells': 'à payer' },
     h('thead', {}, h('tr', {}, h('th', { class: 'sal-name' }, first), COLS.map(([, l]) => h('th', { class: 'r' }, l)),
       write ? h('th', {}, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
     h('tbody', {}, rows.map((r) => h('tr', { 'data-v': r.payer },
@@ -146,17 +146,24 @@ function moneyTable({ first, rows, write = false, total = false }) {
     total ? h('tfoot', {}, h('tr', {}, h('td', { class: 'sal-name' }, 'Total'), COLS.map(([k]) => h('td', { class: 'r amount' }, fmt(tot[k]))), write ? h('td') : null, h('td', { class: 'note-col' }))) : null);
 }
 
+// Section qui se plie (flèche ou titre) ; open : toujours ouverte, pour montrer le résultat d'une recherche
+function salPanel(key, title, body, { extra = null, open = false } = {}) {
+  const panel = h('section', { class: 'panel sal-panel' });
+  const fold = foldBtn(key, panel, title, open);
+  panel.append(h('div', { class: 'panel-head' }, fold, h('h2', { onclick: () => fold.click() }, title), extra || ''), body);
+  return panel;
+}
+
 function opsPanel({ title, list, names, employees, ops, write, reload, notes, filtered }) {
   const sum = (t) => list.filter((o) => o.type === t).reduce((a, o) => a + o.amount, 0);
   const remove = async (o) => {
     if (await confirmDialog('Supprimer l’opération', `Supprimer ${typeName[o.type].toLowerCase()} de ${fcfa(o.amount)} du ${fdate(o.date)} ?${o.type === 'retenue' ? '' : ' Elle disparaît aussi du cahier de jour.'}`))
       await attempt(() => DEL(`/employes-operations/${o.id}`), 'Opération supprimée') && reload();
   };
+  const extra = h('div', { class: 'client-totals' }, TYPES.filter(([t]) => sum(t)).map(([t, l]) => h('div', { class: 'tot' }, h('span', { class: `tag ${t}` }, `${l}s`), h('b', { class: 'num' }, fcfa(sum(t))))));
   const cols = 4 + (names ? 1 : 0) + (write ? 1 : 0) + 1;
-  return h('section', { class: 'panel sal-panel' },
-    h('div', { class: 'panel-head' }, h('h2', {}, title),
-      h('div', { class: 'client-totals' }, TYPES.filter(([t]) => sum(t)).map(([t, l]) => h('div', { class: 'tot' }, h('span', { class: `tag ${t}` }, `${l}s`), h('b', { class: 'num' }, fcfa(sum(t))))))),
-    h('div', { class: 'sal-scroll' }, h('table', { class: 'grid' },
+  return salPanel(names ? 'salaires-ops' : 'salarie-ops', title,
+    h('div', { class: 'sal-scroll' }, h('table', { class: 'grid cards-sm' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Date'), names ? h('th', {}, 'Salarié') : null, h('th', {}, 'Type'), h('th', {}, 'Motif'), h('th', { class: 'r' }, 'Montant (F CFA)'),
         write ? h('th', { style: { width: '80px' } }, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
       h('tbody', {}, list.length ? [...list].reverse().map((o) => h('tr', { 'data-v': o.amount },
@@ -168,7 +175,7 @@ function opsPanel({ title, list, names, employees, ops, write, reload, notes, fi
         write ? h('td', {}, h('div', { class: 'row-actions' }, iconBtn('edit', 'Modifier', () => editOp(o, employees, ops, reload)), iconBtn('trash', 'Supprimer', () => remove(o)))) : null,
         noteCell('salop', o.id, notes, write, `${typeName[o.type].toLowerCase()} du ${fdate(o.date)}`)))
         : h('tr', {}, h('td', { colspan: cols }, h('div', { class: 'empty' }, h('strong', {}, filtered ? 'Aucune opération ne correspond' : 'Aucune opération'),
-          filtered ? 'Modifiez ou effacez les filtres.' : write ? 'Saisissez une avance, un bon ou une retenue avec « Nouvelle opération ».' : '')))))));
+          filtered ? 'Modifiez ou effacez les filtres.' : write ? 'Saisissez une avance, un bon ou une retenue avec « Nouvelle opération ».' : '')))))), { extra, open: filtered });
 }
 
 // ---------- Saisie d'une opération ----------
@@ -236,7 +243,7 @@ function editOp(o, employees, ops, reload) {
   modal({
     title: 'Modifier l’opération', wide: true,
     body: [h('div', { class: 'field' }, h('span', {}, 'Type'), f.type), f.hint,
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } }, label('Date', f.date), label('Salarié', f.who), label('Motif', f.why), label('Montant (F CFA)', f.amount))],
+      h('div', { class: 'two-cols' }, label('Date', f.date), label('Salarié', f.who), label('Motif', f.why), label('Montant (F CFA)', f.amount))],
     actions: [{ label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
       let v; try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
       const ok = await attempt(() => PATCH(`/employes-operations/${o.id}`, v));
@@ -270,7 +277,7 @@ function employeeDialog(e, ym, reload) {
   const from = h('input', { type: 'month', class: 'input', value: ym, required: true });
   const start = h('input', { type: 'month', class: 'input', value: e?.start || ym, required: true });
   const credit = amountInput({ value: e?.credit ? fmt(e.credit) : '', placeholder: '0', 'aria-label': 'Crédit au départ' });
-  const two = (...kids) => h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' } }, kids);
+  const two = (...kids) => h('div', { class: 'two-cols' }, kids);
   modal({
     title: e ? `Fiche de ${e.name}` : 'Ajouter un salarié',
     body: [label('Nom', name),
@@ -308,7 +315,7 @@ function monthReport(ym, rows, list, names, st) {
     title: `Salaires de ${low(ym)}`, filename: fileName('Salaires', monthLabel(ym)),
     filters: isActive(st) ? opsFilters(st, names) : '',
     summary: [['Salariés', String(rows.length)], ['Total des salaires', fcfa(tot.salaire)], ['Total à payer', fcfa(tot.payer)]],
-    sections: [{ columns: moneyCols('Salarié'), rows: rows.map((r) => moneyRow(r.e.name, r)), foot: rows.length ? [['Total', ...COLS.map(([k]) => fmt(tot[k]))]] : [],
+    sections: [{ name: `Salaires de ${low(ym)}`, columns: moneyCols('Salarié'), rows: rows.map((r) => moneyRow(r.e.name, r)), foot: rows.length ? [['Total', ...COLS.map(([k]) => fmt(tot[k]))]] : [],
       note: 'À payer = salaire − avances − retenues. Crédit après retenue = crédit initial + bons − retenues.' },
     ...(list.length ? [opsSection(list, names)] : [])],
   };

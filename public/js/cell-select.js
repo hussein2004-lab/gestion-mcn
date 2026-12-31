@@ -153,9 +153,19 @@ document.addEventListener('mouseover', (e) => extendRows(e.target));
 document.addEventListener('click', (e) => { if (checkAt(e.target)) { e.preventDefault(); e.stopPropagation(); } }, true);
 
 // Tableau redessiné (filtre, enregistrement, autre page) : les cases disparues quittent la sélection
+// Téléphone : les grands tableaux (cards-sm) s'affichent en fiches ; chaque case y garde le titre de sa colonne
+function addLabels() {
+  document.querySelectorAll('table.cards-sm td:not([data-l])').forEach((td) => {
+    const row = td.parentElement;
+    const at = [...row.cells].slice(0, td.cellIndex).reduce((n, c) => n + c.colSpan, 0);
+    td.dataset.l = td.colSpan > 1 ? '' : td.closest('table').tHead?.rows[0].cells[at]?.textContent.trim() || '';
+  });
+}
 addChecks();
+addLabels();
 new MutationObserver(() => {
   addChecks();
+  addLabels();
   if (anchor && !anchor.isConnected) { anchor = null; drag = null; }
   const gone = [...sel].filter((c) => !c.isConnected);
   if (gone.length) { gone.forEach((c) => sel.delete(c)); refresh(); }

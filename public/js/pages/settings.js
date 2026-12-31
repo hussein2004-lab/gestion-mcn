@@ -1,10 +1,10 @@
-import { mount, h, GET, PUT, POST, fmt, amountInput, parseAmount, attempt, state, toast, specialKinds, iconBtn, icon } from '../core.js';
+import { mount, h, GET, PUT, POST, fmt, amountInput, parseAmount, attempt, state, toast, specialKinds, iconBtn, icon, canWrite, hasWrite, editing } from '../core.js';
 import { chooseDisk, announce, restoreBackup } from '../disk.js';
 import { setupMailbox } from '../mailbox.js';
 
 export async function renderSettings(main, { refreshShell }) {
   const s = state.settings;
-  const canEdit = state.me.perms.settings;
+  const canEdit = canWrite('settings');
   const dis = !canEdit;
 
   const f = {
@@ -32,7 +32,7 @@ export async function renderSettings(main, { refreshShell }) {
       h('label', { class: 'field', style: { maxWidth: '280px' } }, h('span', {}, 'Frais d’un versement impayé (F CFA)'), f.frais_impaye),
       h('div', { class: 'xs muted' }, 'Ajoutés automatiquement à chaque versement impayé du compte siège, et à la dette du client s’il a une page client. Modifiable ligne par ligne.'),
       canEdit ? h('div', {}, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Enregistrer les nomenclatures'))
-        : h('div', { class: 'xs muted' }, 'Seul le gérant ou un sous-admin autorisé peut modifier ces valeurs.')));
+        : h('div', { class: 'xs muted' }, hasWrite('settings') ? 'Passez en mode écriture, en haut de l’écran, pour modifier ces valeurs.' : 'Seul le gérant ou un sous-admin autorisé peut modifier ces valeurs.')));
   nomForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const body = {
@@ -100,7 +100,7 @@ export async function renderSettings(main, { refreshShell }) {
 
   mount(main, 
     h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Paramètres'), h('div', { class: 'sub' }, `${state.me.name}, ${state.me.email}`))),
-    h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '16px', alignItems: 'start' } },
+    h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))', gap: '16px', alignItems: 'start' } },
       nomForm, pwForm, state.me.is_owner ? backupPanel() : null, kindsForm));
 }
 
@@ -125,8 +125,8 @@ function backupPanel() {
             : d.error ? `Problème : ${d.error}`
             : d.synced ? `Branché en ${d.letter} · tout est sauvegardé, vous pouvez le débrancher.`
             : `Branché en ${d.letter} · des changements restent à copier.`)),
-      h('button', { class: 'btn btn-sm', type: 'button', onclick: async () => { const r = await chooseDisk(d); if (r) draw(r); } },
-        d ? 'Changer de disque' : 'Choisir le disque de sauvegarde'));
+      editing() ? h('button', { class: 'btn btn-sm', type: 'button', onclick: async () => { const r = await chooseDisk(d); if (r) draw(r); } },
+        d ? 'Changer de disque' : 'Choisir le disque de sauvegarde') : null);
     // Boîte mail où partent les sauvegardes (ou bouton pour la régler)
     const m = st.mail || {};
     const mailBox = h('div', { class: 'backup-disk' },
@@ -143,8 +143,8 @@ function backupPanel() {
         const r = await attempt(() => POST('/backup/email/send', {}), 'Sauvegarde envoyée par e-mail');
         if (r) draw(announce(r)); else btn.disabled = false;
       } }, 'Envoyer maintenant') : null,
-      h('button', { class: 'btn btn-sm', type: 'button', onclick: async () => { const r = await setupMailbox(m); if (r) draw(r); } },
-        m.configured ? 'Modifier' : 'Régler ma boîte mail'));
+      editing() ? h('button', { class: 'btn btn-sm', type: 'button', onclick: async () => { const r = await setupMailbox(m); if (r) draw(r); } },
+        m.configured ? 'Modifier' : 'Régler ma boîte mail') : null);
     const others = st.copyTo.filter((x) => !(d && d.letter && x.toUpperCase().startsWith(d.letter)));
     const copies = others.length || d || (m.sentAt && !m.error)
       ? h('div', { class: 'xs' }, others.length ? ['Copie aussi dans : ', others.join(', ')] : null,
@@ -166,7 +166,7 @@ function backupPanel() {
           const r = await attempt(() => POST('/backup', {}), 'Sauvegarde faite');
           if (r) draw(announce(r)); else btn.disabled = false;
         } }, 'Sauvegarder maintenant'),
-        h('button', { class: 'btn', type: 'button', onclick: () => restoreBackup() }, icon('undo'), 'Restaurer une sauvegarde')),
+        editing() ? h('button', { class: 'btn', type: 'button', onclick: () => restoreBackup() }, icon('undo'), 'Restaurer une sauvegarde') : null),
       st.files.length ? h('details', { class: 'xs' }, h('summary', {}, 'Dernières sauvegardes'),
         h('ul', { class: 'backup-list' }, ...st.files.map((f) => h('li', {}, h('span', {}, f.name), h('span', { class: 'muted' }, size(f.size)))))) : null,
       st.online ? '' : h('div', { class: 'xs muted' }, 'Nouveau PC ou PC formaté : lancez Installer-Nouveau-PC.bat depuis le disque de sauvegarde, il reprend la sauvegarde la plus récente.'));

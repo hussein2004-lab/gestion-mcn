@@ -12,8 +12,8 @@ export const money = (n) => fmt(n);
 /**
  * report = {
  *   title, filename, info: [[label, value]...], filters: 'texte des filtres',
- *   sections: [{ heading, columns: [{ label, align }], rows: [[cell...]], foot: [[cell...]] , note }],
- *   summary: [[label, value, cls]...]
+ *   sections: [{ name (dans la fenêtre de choix, sinon heading), heading, columns: [{ label, align }], rows: [[cell...]], foot: [[cell...]] , note }],
+ *   summary: [[label, value, cls]...], parts: { label, list: [[id, nom]...] } (facultatif, voir filters.js)
  * }
  * Une cellule est une chaîne ou { text, cls }.
  */
@@ -28,8 +28,8 @@ export function printReport(report) {
   const sections = report.sections.map((s) => `
     <section>
       ${s.heading ? `<h2>${esc(s.heading)}</h2>` : ''}
-      ${s.rows.length ? `<table>
-        <thead><tr>${s.columns.map((c) => cell(c.label, 'th', c)).join('')}</tr></thead>
+      ${s.rows.length ? `<table${s.columns.length > 6 ? ' class="wide"' : ''}>
+        <thead><tr>${s.columns.map((c) => cell(String(c.label).replace('(F CFA)', '(F\u00a0CFA)'), 'th', c)).join('')}</tr></thead>
         <tbody>${s.rows.map((r, n) => `<tr>${r.map((c, i) => cell({ ...(typeof c === 'object' && c !== null ? c : { text: c }), fill: cellFill(c, s.columns[i], n) }, 'td', s.columns[i])).join('')}</tr>`).join('')}</tbody>
         ${s.foot?.length ? `<tfoot>${s.foot.map((r) => `<tr>${r.map((c, i) => cell(c, 'td', s.columns[i])).join('')}</tr>`).join('')}</tfoot>` : ''}
       </table>` : '<p class="empty">Aucune ligne.</p>'}
@@ -55,7 +55,7 @@ export function printReport(report) {
   .summary b { display: block; font-size: 11.5pt; font-variant-numeric: tabular-nums; }
   section { margin-bottom: 16px; }
   h2 { font-size: 12pt; margin: 0 0 6px; }
-  table { width: 100%; border-collapse: collapse; }
+  table { width: calc(100% - 2px); margin: 0 1px; border-collapse: collapse; }
   th { text-align: left; font-size: 8.5pt; text-transform: uppercase; letter-spacing: .03em; color: #fff; background: #0E8A9A; border: 1px solid #8C9DAB; padding: 8px; }
   td { padding: 7px 8px; border: 1px solid #8C9DAB; vertical-align: top; white-space: pre-line; }
   tr { page-break-inside: avoid; }
@@ -64,6 +64,8 @@ export function printReport(report) {
   tfoot td { font-weight: 700; background: #CFE8EC; }
   tfoot tr:last-child td { background: #3D5A80; color: #fff; }
   .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th.r { white-space: normal; }
+  .wide th { font-size: 7.5pt; letter-spacing: 0; padding: 6px 5px; } .wide td { font-size: 9pt; padding: 6px 5px; } /* beaucoup de colonnes : tout tient sur la page */
   .debt { color: #D1302F; } .credit { color: #1E8A4C; } .muted { color: #6B7685; } .strong { font-weight: 700; }
   .empty, .note { color: #6B7685; font-size: 9pt; }
 </style></head><body>
