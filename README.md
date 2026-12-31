@@ -74,6 +74,12 @@ Sans SMTP, le mot de passe s'affiche au gérant à la création du compte et le 
 Sans boîte mail réglée, l'envoi est impossible : le gérant donne un nouveau mot de passe dans Sous-admins.
 **Se souvenir de moi** garde seulement l'adresse e-mail, dans ce navigateur, jamais le mot de passe.
 
+## Annuler et rétablir
+
+En mode écriture, les flèches du header (ou Ctrl+Z et Ctrl+Y) annulent ou rétablissent ses propres actions, 50 au plus, sur toutes les pages
+sauf les comptes, mots de passe et sauvegardes. L'historique s'efface à la déconnexion ou au redémarrage du serveur.
+Une action est refusée si ses données ont été modifiées entre-temps par quelqu'un d'autre (`server/undo.js`).
+
 ## Règles de calcul
 
 - **Solde client** = factures − retours − versements + retraits espèces (± « autre »). Un solde négatif signifie que le client est en avoir.

@@ -3769,6 +3769,10 @@
     if (DANS_GESTION) lireMode();
     montrerMode();
     window.addEventListener('mode', changerMode);
+    /* Annuler / rétablir : Gestion s'en charge (boutons du header), le calendrier relit ensuite la base. */
+    window.addEventListener('annule', () => syncFromServer());
+    let envoiAuto = false;     // report automatique des rappels : pas une action à annuler
+    function direAGestion(evenement) { if (DANS_GESTION) window.parent.dispatchEvent(evenement); }
 
     /* ============================================================
        CATÉGORIES
@@ -3927,7 +3931,8 @@
       const sent = new Map(upsert.map(n => [n.id, noteKey(n)]));
       const sentCats = new Map(catUp.map(c => [c.id, catKey(c)]));
       updateSaveState('saving');
-      pushing = fetch(API_URL + '?action=sync', {
+      const auto = envoiAuto; envoiAuto = false;
+      pushing = fetch(API_URL + '?action=sync' + (auto ? '&auto=1' : ''), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ upsert, delete: del, cat_upsert: catUp, cat_delete: catDel }),
@@ -3935,6 +3940,8 @@
       })
         .then(r => {
           if (r.status === 401) { onAuthLost(); return null; }
+          const h = r.headers.get('X-Historique');
+          if (h) direAGestion(new CustomEvent('historique-calendrier', { detail: h }));
           return r.json();
         })
         .then(res => {
@@ -4567,7 +4574,7 @@
           }
         }
       });
-      if (changed) saveData();
+      if (changed) { envoiAuto = true; saveData(); }
     }
 
     /* Rafraîchir le calendrier + la liste si elle est ouverte */
@@ -5995,6 +6002,13 @@
         hideHoverCard();
         const open = Array.from(document.querySelectorAll('.modal-overlay.show')).pop();
         if (open) { e.preventDefault(); closeModal(open.id); }
+        return;
+      }
+      const touche = e.key.toLowerCase();
+      if (DANS_GESTION && (e.ctrlKey || e.metaKey) && !e.altKey && (touche === 'z' || touche === 'y')
+          && !e.target.closest('input, textarea') && !document.querySelector('.modal-overlay.show')) {
+        e.preventDefault();
+        if (!e.repeat) direAGestion(new Event(touche === 'z' && !e.shiftKey ? 'annuler' : 'retablir'));
         return;
       }
       const el = e.target;

@@ -1,4 +1,4 @@
-import { h, $, icon, emblem, bulles, state, GET, POST, toast, canRead, hasWrite, editing, setEditing, popMenu, moneyHidden, toggleMoney } from './core.js';
+import { h, $, icon, emblem, bulles, state, GET, POST, toast, canRead, hasWrite, editing, setEditing, popMenu, moneyHidden, toggleMoney, setHistory } from './core.js';
 import { renderDashboard } from './pages/dashboard.js';
 import { renderClients, renderSmallClients } from './pages/clients.js';
 import { renderClient } from './pages/client.js';
@@ -21,7 +21,7 @@ async function boot() {
   setEditing(false); // on entre toujours en mode lecture
   try {
     const me = await GET('/me');
-    Object.assign(state, { me: me.user, settings: me.settings, today: me.today, online: me.online });
+    Object.assign(state, { me: me.user, settings: me.settings, today: me.today, online: me.online, history: me.history });
     if (state.me.must_change_password) return renderForcedPassword();
     renderShell();
     route();
@@ -255,13 +255,51 @@ function pageWritable() {
   const need = n?.perm || n?.flag;
   return need ? hasWrite(need) : WRITES.some(hasWrite);
 }
-async function toggleMode() {
-  setEditing(!editing());
+// ---------- Annuler / rétablir ----------
+let drawHist = () => {};
+window.addEventListener('historique', () => drawHist());
+let replaying = false;
+async function replay(back) {
+  if (replaying || !state.me) return;
+  if (!editing()) return toast('Vous êtes en mode lecture. Passez en mode écriture, en haut de l’écran, pour annuler ou rétablir.', 'error');
+  if (document.querySelector('.modal-back')) return; // une saisie est en cours dans une fenêtre
+  replaying = true;
+  try {
+    const r = await POST(back ? '/annuler' : '/retablir');
+    state.settings = r.settings;
+    setHistory(r.history);
+    toast(`${back ? 'Annulé' : 'Rétabli'} : ${r.label}`);
+    await redraw(new Event('annule'));
+  } catch (e) { if (e.history) setHistory(e.history); toast(e.message, 'error'); } finally { replaying = false; }
+}
+// Le calendrier (dans son cadre) transmet ses raccourcis et son historique
+window.addEventListener('annuler', () => replay(true));
+window.addEventListener('retablir', () => replay(false));
+window.addEventListener('historique-calendrier', (e) => setHistory(JSON.parse(decodeURIComponent(e.detail))));
+// Dans un champ où l'on vient d'écrire, Ctrl+Z annule d'abord la frappe, comme partout
+const typed = new WeakSet();
+document.addEventListener('input', (e) => typed.add(e.target), true);
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || !state.me) return;
+  const k = e.key.toLowerCase();
+  const back = k === 'z' && !e.shiftKey;
+  if (!back && k !== 'y' && k !== 'z') return;
+  if (e.target.matches?.('input:not([type=checkbox], [type=radio]), textarea') && (typed.has(e.target) || e.target.closest('.modal-back'))) return;
+  e.preventDefault();
+  if (!e.repeat) replay(back);
+});
+
+// Redessine la page ouverte sans bouger ; le calendrier, lui, reçoit l'événement et reste à la même date
+async function redraw(calEvent) {
   const cal = mainEl.querySelector('.cal-frame');
-  if (cal) { drawMode(); cal.contentWindow.dispatchEvent(new Event('mode')); return; } // le calendrier reste à la même date
+  if (cal) { drawMode(); cal.contentWindow.dispatchEvent(calEvent); return; }
   const y = window.scrollY;
   await route();
   window.scrollTo(0, y);
+}
+function toggleMode() {
+  setEditing(!editing());
+  return redraw(new Event('mode'));
 }
 function renderShell() {
   navEl = h('nav', { class: 'nav', 'aria-label': 'Navigation principale' });
@@ -285,6 +323,17 @@ function renderShell() {
     if (focused) eyeSlot.firstChild.focus();
   };
   drawEye();
+  const histBtn = (name, back) => h('button', { type: 'button', onclick: () => replay(back) }, icon(name));
+  const undoBtn = histBtn('undo', true), redoBtn = histBtn('redo', false);
+  const histEl = h('div', { class: 'hist', role: 'group', 'aria-label': 'Annuler et rétablir' }, undoBtn, redoBtn);
+  drawHist = () => {
+    histEl.hidden = !editing();
+    for (const [b, label, what, keys] of [[undoBtn, 'Annuler', state.history?.undo, 'Ctrl+Z'], [redoBtn, 'Rétablir', state.history?.redo, 'Ctrl+Y']]) {
+      b.disabled = !what;
+      b.title = what ? `${label} : ${what} (${keys})` : `Rien à ${label.toLowerCase()}`;
+      b.setAttribute('aria-label', what ? `${label} : ${what}` : label);
+    }
+  };
   const modeSlot = h('div', { class: 'mode-slot' });
   drawMode = () => {
     const focused = modeSlot.contains(document.activeElement);
@@ -294,9 +343,10 @@ function renderShell() {
       : h('button', { type: 'button', class: `mode-btn ${on ? 'on' : ''}`, title: on ? 'Revenir en mode lecture' : 'Passer en mode écriture',
         'aria-label': on ? 'Écriture : revenir en mode lecture' : 'Lecture : passer en mode écriture', onclick: toggleMode }, icon(on ? 'edit' : 'lock'), on ? 'Écriture' : 'Lecture'));
     if (focused) modeSlot.querySelector('button')?.focus();
+    drawHist();
   };
   root.replaceChildren(h('div', { class: 'shell' },
-    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND('Clients, dettes et caisse')), navEl, modeSlot, eyeSlot, chip, subEl),
+    h('header', { class: 'topbar' }, h('a', { class: 'brand', href: '#/' }, BRAND('Clients, dettes et caisse')), navEl, histEl, modeSlot, eyeSlot, chip, subEl),
     mainEl,
     state.me.is_owner && !state.online ? diskButton() : null)); // en bas à gauche de l'écran
   [navEl, subEl].forEach((el) => el.addEventListener('scroll', () => fadeEnds(el), { passive: true }));

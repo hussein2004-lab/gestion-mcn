@@ -135,6 +135,7 @@ const ICONS = {
   next: 'M5 12h14m-6-6 6 6-6 6',
   prev: 'M19 12H5m6-6-6 6 6 6',
   calendar: 'M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+  redo: 'M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3',
   undo: 'M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
   drive: 'M22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01',
   check: 'M20 6 9 17l-5-5',
@@ -247,6 +248,8 @@ export function dateInput(value, attrs = {}) {
 }
 
 // ---------- API ----------
+// Ce qui peut être annulé ou rétabli ({ undo, redo } : le nom de l'action, ou null) ; le serveur l'envoie après chaque changement
+export function setHistory(hist) { state.history = hist; window.dispatchEvent(new Event('historique')); }
 // En mode lecture, rien n'est modifié : seuls passent la connexion, son propre mot de passe et la copie de sauvegarde
 const ALWAYS = /^\/(login|logout|password\/|setup|me\/password$|backup$|backup\/email\/send$)/;
 export async function api(method, url, body) {
@@ -255,11 +258,14 @@ export async function api(method, url, body) {
     method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(state.setupCode ? { 'X-Setup-Code': encodeURIComponent(state.setupCode) } : {}) }, body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin',
   });
+  const hist = res.headers.get('X-Historique');
+  if (hist) setHistory(JSON.parse(decodeURIComponent(hist)));
+  if (method !== 'GET') knownDesigs = null;
   let data = {};
   try { data = await res.json(); } catch { /* corps vide */ }
   if (!res.ok) {
     const err = new Error(data.error || `Erreur ${res.status}`);
-    err.status = res.status; err.code = data.code;
+    err.status = res.status; err.code = data.code; err.history = data.history;
     if (res.status === 401 && state.me) window.dispatchEvent(new CustomEvent('auth:lost'));
     if (data.code === 'MUST_CHANGE_PASSWORD' && state.me) window.dispatchEvent(new CustomEvent('auth:mustchange'));
     throw err;
@@ -403,6 +409,54 @@ export function segmented(options, value, onChange, cls = '') {
   wrap.get = () => current;
   wrap.set = (v) => set(v, false);
   return wrap;
+}
+
+// ---------- Désignations déjà saisies ----------
+let knownDesigs = null; // relues après chaque enregistrement
+const loadDesigs = async (kind) => { knownDesigs ||= GET('/designations').catch(() => ({})); return (await knownDesigs)[kind] || []; };
+const same = (a, b) => a.trim().toLocaleLowerCase('fr') === b.trim().toLocaleLowerCase('fr');
+// Opération « Autre » : liste déroulante des désignations déjà saisies, avec « Autre… » pour en écrire une nouvelle,
+// qui sera dans la liste la prochaine fois. La valeur reste toujours dans input. sync() après l'avoir changée.
+export function desigPicker(input, kind) {
+  const OTHER = '__autre__';
+  let names = [];
+  const sel = h('select', { class: 'select input', 'aria-label': 'Désignation', hidden: true });
+  const el = h('div', { class: 'desig-pick' }, sel);
+  el.sync = () => {
+    const v = input.value.trim();
+    const hit = names.find((n) => same(n, v));
+    sel.hidden = !names.length;
+    sel.value = hit ?? (v ? OTHER : '');
+    input.hidden = names.length > 0 && sel.value !== OTHER;
+    if (input.parentNode !== el) el.append(input);
+  };
+  el.focus = () => (input.hidden ? sel : input).focus();
+  sel.addEventListener('change', () => {
+    const other = sel.value === OTHER;
+    input.value = other ? '' : sel.value;
+    input.hidden = !other;
+    if (other) input.focus();
+  });
+  loadDesigs(kind).then((list) => {
+    names = list;
+    sel.replaceChildren(h('option', { value: '' }, 'Choisir…'), ...names.map((n) => h('option', { value: n }, n)), h('option', { value: OTHER }, 'Autre…'));
+    if (input.parentNode !== el) return; // un autre type d'opération est choisi : sync() viendra avec « Autre »
+    const focused = document.activeElement === input;
+    el.sync();
+    if (focused) el.focus();
+  });
+  return el;
+}
+// Champ libre : les désignations déjà saisies sont proposées pendant la frappe
+export function suggest(input, kind) {
+  const id = `desig-${kind}`;
+  input.setAttribute('list', id);
+  input.setAttribute('autocomplete', 'off');
+  loadDesigs(kind).then((names) => {
+    document.getElementById(id)?.remove();
+    document.body.append(h('datalist', { id }, names.map((n) => h('option', { value: n }))));
+  });
+  return input;
 }
 
 export const typeLabel = { facture: 'Facture', retour: 'Retour', versement: 'Versement', retrait: 'Retrait espèce', autre: 'Autre' };

@@ -7,6 +7,7 @@ const { db, getSettings, getPrivate, setPrivate, tx, DATA_DIR } = require('./db'
 const A = require('./auth');
 const mail = require('./mail');
 const host = require('./hosting');
+const undo = require('./undo');
 
 const app = express();
 app.disable('x-powered-by');
@@ -245,14 +246,16 @@ api.post('/password/reset', wrap((req, res) => {
 }));
 
 api.use(A.authenticate);
+api.use(undo.track);
 
 api.post('/logout', (req, res) => {
   db.prepare('DELETE FROM sessions WHERE token = ?').run(req.cookies.sid);
+  undo.forget(req.cookies.sid);
   res.clearCookie('sid');
   res.json({ ok: true });
 });
 
-api.get('/me', (req, res) => res.json({ user: A.publicUser(req.user), settings: getSettings(), today: today(), online: host.ONLINE }));
+api.get('/me', (req, res) => res.json({ user: A.publicUser(req.user), settings: getSettings(), today: today(), online: host.ONLINE, history: undo.state(req.cookies.sid) }));
 
 api.post('/me/password', wrap((req, res) => {
   const { current, next: nw } = req.body;
@@ -1286,6 +1289,40 @@ api.delete('/employes-operations/:id', A.can('salaries', 'write'), wrap((req, re
   tx(() => { db.prepare('DELETE FROM employee_ops WHERE id=?').run(o.id); checkEmployee(o.employee_id); });
   res.json({ ok: true });
 }));
+
+// ---------- Annuler / rétablir ----------
+// Les règles des salaires restent vraies après coup (avances dans la limite du salaire…)
+const checkReplayed = (rows) => {
+  const ids = new Set();
+  for (const r of rows) {
+    if (!/^employee/.test(r.tbl)) continue;
+    for (const o of [r.old, r.new]) if (o) { const x = JSON.parse(o); ids.add(r.tbl === 'employees' ? x.id : x.employee_id); }
+  }
+  for (const id of ids) if (db.prepare('SELECT 1 FROM employees WHERE id=?').get(id)) checkEmployee(id);
+};
+for (const [url, back] of [['/annuler', true], ['/retablir', false]]) {
+  api.post(url, wrap((req, res) => {
+    const token = req.cookies.sid;
+    const send = (status, data) => res.status(status).json({ ...data, history: undo.state(token) });
+    try {
+      const label = undo.run(token, back, (rights) => rights.every(([m, l]) => A.allows(req, m, l)), checkReplayed);
+      send(200, { label, settings: getSettings() });
+    } catch (e) { if (!e.status) throw e; send(e.status, { error: e.message }); }
+  }));
+}
+
+// ---------- Désignations déjà saisies ----------
+// Proposées dans les listes : une désignation nouvelle y apparaît dès qu'elle a été enregistrée une fois
+api.get('/designations', (req, res) => {
+  const list = (table, where) => db.prepare(`SELECT designation AS d, COUNT(*) n, MAX(id) FROM ${table} WHERE designation<>'' AND ${where}
+    GROUP BY designation COLLATE NOCASE ORDER BY n DESC, d LIMIT 300`).all().map((r) => r.d);
+  res.json({
+    client: A.allows(req, 'clients', 'read') ? list('transactions', "type='autre' AND designation<>'Autre' AND COALESCE(kind,'') NOT IN ('impaye','frais_impaye')") : [],
+    siege: A.allows(req, 'siege', 'read') ? list('siege_entries', "nature='autre'") : [],
+    depense: A.allows(req, 'cahier', 'read') ? list('expenses', '1') : [],
+    motif: A.allows(req, 'salaries', 'read') ? list('employee_ops', "designation NOT LIKE 'Surplus d’avance%'") : [],
+  });
+});
 
 // ---------- Tableau de bord ----------
 api.get('/dashboard', (req, res) => {

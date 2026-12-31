@@ -1,8 +1,7 @@
 import { mount,
   h, GET, POST, PATCH, PUT, DEL, fcfa, eyeAmount, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
   bubble, segmented, popMenu, amountInput, dateInput, parseAmount, toast, typeLabel, state, fmt, specialKinds, opTag, opLabel,
-  rowNotes, noteHead, noteCell,
-} from '../core.js';
+  rowNotes, noteHead, noteCell, desigPicker } from '../core.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 import { filterBar, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel, seedFilter } from '../filters.js';
 
@@ -326,6 +325,7 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
   const addon = h('input', { class: 'addon prefix-input', 'aria-label': 'Préfixe de la facture', title: 'Préfixe : modifiable ou à effacer', autocomplete: 'off', spellcheck: 'false' });
   const numberGroup = h('div', { class: 'input-group' }, addon, number);
   const designation = h('input', { class: 'input', placeholder: 'Désignation', 'aria-label': 'Désignation' });
+  const autrePick = desigPicker(designation, 'client');
   const freeToggle = h('button', { type: 'button', class: 'btn-link xs' });
   const kindSel = h('select', { class: 'select input kind-select', 'aria-label': 'Nomenclature' });
   let sign = init.sign ?? 1;
@@ -367,12 +367,13 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
     if (changed && autoLabel(t)) { designation.value = ''; autoDesig = ''; applyAutoLabel(); }
     else if (changed && designation.value === autoDesig) { designation.value = ''; autoDesig = ''; }
     signSeg.hidden = t !== 'autre';
+    if (t === 'autre') autrePick.sync(); else designation.hidden = false;
     const k = currentKind();
     desigWrap.classList.toggle('is-special', Boolean(k));
     desigWrap.style.setProperty('--kind', k?.color || 'transparent');
     desigWrap.replaceChildren(
       h('span', { style: { display: 'flex', justifyContent: 'space-between', gap: '8px' } }, t === 'facture' ? 'N° de facture' : t === 'retour' ? 'N° de facture retour' : 'Désignation', freeToggle),
-      h('div', { class: 'tx-number' }, kindSel, usePrefix ? numberGroup : designation, signSeg));
+      h('div', { class: 'tx-number' }, kindSel, usePrefix ? numberGroup : t === 'autre' ? autrePick : designation, signSeg));
   }
   freeToggle.addEventListener('click', () => { free = !free; sync(); (free ? designation : number).focus(); });
 
@@ -393,7 +394,7 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
 
   return {
     date, amount, type, desigWrap, number, designation,
-    focusFirst: () => (type.get() === 'facture' || type.get() === 'retour') && !free ? number.focus() : (autoLabel(type.get()) ? amount.focus() : designation.focus()),
+    focusFirst: () => (type.get() === 'facture' || type.get() === 'retour') && !free ? number.focus() : (autoLabel(type.get()) ? amount : type.get() === 'autre' ? autrePick : designation).focus(),
     values() {
       const t = type.get();
       const usePrefix = (t === 'facture' || t === 'retour') && !free;

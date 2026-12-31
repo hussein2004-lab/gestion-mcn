@@ -4,7 +4,7 @@
 // Avance plus grande que le reste du salaire : le serveur la partage, la différence devient un bon.
 // Retenue : déduite du salaire du mois et du crédit. Avances et bons vont tout seuls dans le cahier de jour.
 import { mount, h, GET, POST, PATCH, DEL, fcfa, eyeAmount, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, popMenu, segmented,
-  amountInput, dateInput, parseAmount, toast, localToday, rowNotes, noteHead, noteCell, foldBtn } from '../core.js';
+  amountInput, dateInput, parseAmount, toast, localToday, rowNotes, noteHead, noteCell, foldBtn, suggest } from '../core.js';
 import { filterBar, reportButtons, actionBoxes, isActive, hasPeriod, inPeriod, periodLabel, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 import { monthLabel, shiftMonth } from './siege.js';
@@ -186,7 +186,7 @@ function opFields(employees, ops, init = {}) {
     employees.map((e) => h('option', { value: e.id, selected: e.id === Number(init.employee_id) }, e.name)));
   const date = dateInput(init.date);
   const amount = amountInput({ value: init.amount ? fmt(init.amount) : '', 'aria-label': 'Montant' });
-  const why = h('input', { class: 'input', value: init.designation || '', placeholder: 'Facultatif', 'aria-label': 'Motif' });
+  const why = suggest(h('input', { class: 'input', value: init.designation || '', placeholder: 'Facultatif', 'aria-label': 'Motif' }), 'motif');
   // Ce que l'opération va faire, avec le reste du salarié choisi (sans compter l'opération en cours de modification)
   const hint = h('p', { class: 'small muted sal-hint', 'aria-live': 'polite' });
   function sync() {

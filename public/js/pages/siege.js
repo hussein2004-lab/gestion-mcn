@@ -1,8 +1,7 @@
 import { mount,
   h, GET, POST, PUT, PATCH, DEL, fcfa, eyeAmount, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
   popMenu, segmented, amountInput, dateInput, parseAmount, toast, localToday, state,
-  rowNotes, noteHead, noteCell,
-} from '../core.js';
+  rowNotes, noteHead, noteCell, desigPicker } from '../core.js';
 import { filterBar, reportButtons, actionBoxes, isActive, hasPeriod, periodLabel, seedFilter, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
@@ -575,6 +574,7 @@ function siegeFields(opts, init = {}) {
     label, onClick: () => { factType = k; syncNature(); syncFact(); (isMarge() ? amount : number).focus(); } })));
   syncFact();
   const designation = h('input', { class: 'input', placeholder: 'Nom, n° de chèque…', 'aria-label': 'Désignation', autocomplete: 'off' });
+  const autrePick = desigPicker(designation, 'siege');
   // Versement : en tapant, les clients et les personnes déjà saisies sont proposés. Un nom nouveau est accepté
   // et apparaît dans la liste dès qu'il a été enregistré une fois.
   const listId = `siege-names-${++namesSeq}`;
@@ -664,6 +664,7 @@ function siegeFields(opts, init = {}) {
     if (reset) prefix.value = sitePrefix(nature.get(), date.value);
     versementRow.hidden = !inVersement();
     autreRow.hidden = !isAutre();
+    if (isAutre()) autrePick.sync(); else designation.hidden = false;
     designation.placeholder = isAutre() ? 'De quoi s’agit-il ?' : 'Nom, n° de chèque…';
     unpaidBtn.hidden = !isVersement();
     // Consommation interne et dépenses : la désignation est le nom de la sous-catégorie, rien à saisir
@@ -674,7 +675,7 @@ function siegeFields(opts, init = {}) {
       : isUnpaid() ? 'Versement d’origine, page client et désignation de l’impayé'
       : { facture: 'N° de facture', ciment: 'N° de facture ciment', avoir: 'N° d’avoir', retour: 'N° de retour' }[nature.get()] || 'Désignation';
     if (isUnpaid()) unpaidPick.replaceChildren(origSel, clientSel, designation, feeField, namesList);
-    desigField.replaceChildren(desigLabel, ...(isMarge() ? [margeSign] : hasNum() ? [numberGroup] : isUnpaid() ? [unpaidPick] : isAutre() ? [designation] : [designation, namesList]));
+    desigField.replaceChildren(desigLabel, ...(isMarge() ? [margeSign] : hasNum() ? [numberGroup] : isUnpaid() ? [unpaidPick] : isAutre() ? [autrePick] : [designation, namesList]));
     desigField.classList.toggle('is-unpaid', isUnpaid());
   }
   // Changer la date change l'année du préfixe (26 → 27), sauf si on l'a écrit soi-même

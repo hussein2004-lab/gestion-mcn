@@ -83,14 +83,15 @@ function authenticate(req, res, next) {
 }
 
 // Le droit du compte sur un module, sans répondre (pour les actions qui touchent un autre module)
+// Les droits utilisés sont notés dans req.rights : annuler ou rétablir l'action demandera les mêmes
 const allows = (req, module, level) => {
   const have = req.perms?.[module];
-  return typeof have === 'boolean' ? have : LEVELS.indexOf(have) >= LEVELS.indexOf(level);
+  const ok = typeof have === 'boolean' ? have : LEVELS.indexOf(have) >= LEVELS.indexOf(level);
+  if (ok) (req.rights ||= []).push([module, level]);
+  return ok;
 };
 const can = (module, level) => (req, res, next) => {
-  const have = req.perms[module];
-  const ok = typeof have === 'boolean' ? have : LEVELS.indexOf(have) >= LEVELS.indexOf(level);
-  if (!ok) return res.status(403).json({ error: "Vous n'avez pas les droits pour cette action" });
+  if (!allows(req, module, level)) return res.status(403).json({ error: "Vous n'avez pas les droits pour cette action" });
   next();
 };
 

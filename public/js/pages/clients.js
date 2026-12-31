@@ -4,6 +4,7 @@ import { mount,
   rowNotes, noteHead, noteCell, money, foldBtn, eyeAmount } from '../core.js';
 import { filterBar, filterHead, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
 import { editClient, promoteBtn, txFields, membersEditor, memberSelect, chosenMember } from './client.js';
+import { dragClients } from '../drag-client.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 
 // Soldes du bas de page masqués (•••••) avec le bouton œil ; le choix est retenu sur ce poste
@@ -34,6 +35,11 @@ export async function renderClients(main) {
   const reload = () => renderClients(main);
 
   const grid = h('div', { class: 'cities' });
+  if (write) dragClients(grid, async (id, cityId) => {
+    const to = cities.find((c) => c.id === cityId);
+    const client = cities.flatMap((c) => c.clients).find((c) => c.id === id);
+    if (await attempt(() => PATCH(`/clients/${id}`, { city_id: cityId }), `${client.name} déplacé à ${to.name}`)) reload();
+  });
   const grandEl = h('div');
   const opsEl = h('div');
 
@@ -138,7 +144,8 @@ export async function renderClients(main) {
 
   mount(main,
     h('div', { class: 'page-head' },
-      h('div', {}, h('h1', {}, 'Clients'), h('div', { class: 'sub' }, 'Dettes et avoirs des clients, ville par ville.')),
+      h('div', {}, h('h1', {}, 'Clients'), h('div', { class: 'sub' }, 'Dettes et avoirs des clients, ville par ville.',
+        write && cities.length > 1 ? ' Pour changer un client de ville, maintenez l’appui sur son nom puis glissez-le.' : null)),
       h('div', { class: 'toolbar' }, write ? h('button', { class: 'btn btn-primary', onclick: addCity }, icon('plus'), 'Ajouter une ville') : null)),
     cities.length ? h('div', { class: 'siege-actions' }, boxes.entryBtn, boxes.filterBtn, clearBtn, reportButtons((without) => printClients(cities, fb.state, without))) : null,
     boxes.entryBox, boxes.filterBox,
@@ -544,7 +551,7 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
 
   const n = pick ? clients.length + smallMatch.length : city.clients.length + city.small.length;
   const solde = (pick ? clients : city.clients).reduce((a, c) => a + val(c), 0) + totalSmall;
-  const panel = h('section', { class: `panel city t${city.id % 8}`, 'aria-label': city.name });
+  const panel = h('section', { class: `panel city t${city.id % 8}`, 'data-city': city.id, 'aria-label': city.name });
   const fold = foldBtn(`city-${city.id}`, panel, city.name, filtered); // une recherche montre toujours ses résultats
   mount(panel,
     h('div', { class: 'city-head' }, fold,
@@ -555,7 +562,7 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
       menuBtn),
     h('table', { class: 'grid' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Client'), h('th', { class: 'r' }, pick ? 'Opérations (F CFA)' : 'Montant (F CFA)'), noteHead())),
-      h('tbody', {}, clients.length ? clients.map((c) => h('tr', { class: 'row-link', 'data-v': val(c),
+      h('tbody', {}, clients.length ? clients.map((c) => h('tr', { class: 'row-link', 'data-v': val(c), 'data-client': write ? c.id : null,
         onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${c.id}`; } },
         h('td', { class: 'c-name', title: c.name }, h('a', { href: `#/clients/${c.id}` }, c.name),
           c.members?.length ? h('div', { class: 'city-members' }, icon('users'), h('span', {}, c.members.map((m) => m.name).join(', '))) : null),

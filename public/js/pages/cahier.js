@@ -1,7 +1,7 @@
 import { mount,
   h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, fdateLong, addDays, icon, iconBtn, attempt, canWrite, canRead,
   confirmDialog, bubble, amountInput, parseAmount, toast, localToday, modal, segmented,
-  rowNotes, noteHead, noteCell, money, foldBtn, eyeAmount } from '../core.js';
+  rowNotes, noteHead, noteCell, money, foldBtn, eyeAmount, suggest } from '../core.js';
 import { filterBar, filterHead, periodLabel, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
@@ -245,7 +245,7 @@ function monthPanel(mo, date, go) {
 function expenseForm(date, reload) {
   const last = localStorage.getItem('expCat') || 'generale';
   const cat = segmented(CATS.map(([k, l]) => [k, l]), last, (v) => { localStorage.setItem('expCat', v); des.focus(); }, 'sm cat-seg');
-  const des = h('input', { class: 'input', placeholder: 'Désignation (facultatif)', 'aria-label': 'Désignation de la dépense' });
+  const des = suggest(h('input', { class: 'input', placeholder: 'Désignation (facultatif)', 'aria-label': 'Désignation de la dépense' }), 'depense');
   const amt = amountInput({ 'aria-label': 'Montant de la dépense', placeholder: 'Montant' });
   const form = h('form', { class: 'slip-add-wrap' },
     h('div', { class: 'slip-add-label' }, 'Nouvelle dépense'), cat,
@@ -263,7 +263,7 @@ function expenseForm(date, reload) {
 
 function editExpense(x, reload) {
   const cat = h('select', { class: 'select input' }, CATS.map(([k, l]) => h('option', { value: k, selected: k === x.category }, l)));
-  const des = h('input', { class: 'input', value: x.designation });
+  const des = suggest(h('input', { class: 'input', value: x.designation }), 'depense');
   const amt = amountInput({ value: fmt(x.amount) });
   modal({
     title: 'Modifier la dépense',
