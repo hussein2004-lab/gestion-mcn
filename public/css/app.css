@@ -1464,6 +1464,20 @@ table.grid:not(.stack-sm, .client-ops):not(:has(tfoot)) tbody tr:last-child td, 
 .sal-table .sal-pay { background: #EAF7EF; }
 .op-form .op-three > .seg { grid-template-columns: repeat(3, 1fr); }
 .op-row > .sal-who, .op-row > .sal-why { flex: 1 1 200px; }
+/* Petit « + » dans le coin des cases Salarié, Avances et Bons */
+.sal-table td:has(> .sal-add) { position: relative; }
+.sal-add { position: absolute; top: 2px; left: 2px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--primary); cursor: pointer; }
+.sal-add svg { width: 14px; height: 14px; }
+.sal-add:hover { background: var(--primary-soft, #E3F4F6); }
+.sal-add:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.sal-name .sal-add { left: auto; right: 2px; }
+.sal-table td.sal-name.has-add { padding-right: 26px !important; }
+@media (max-width: 1030px) {
+  .sal-table td:has(> .sal-add) { align-items: center !important; }
+  .sal-add, .sal-name .sal-add { position: static; width: 36px; height: 32px; margin-left: auto; border: 1px solid var(--line); }
+  .sal-table td.sal-name.has-add { padding-right: 0 !important; }
+}
+@media print { .sal-add { display: none; } }
 .sal-hint { margin: 0 auto 0 0; }
 .sal-hint.sal-split { color: #8A5A00; font-weight: 600; }
 

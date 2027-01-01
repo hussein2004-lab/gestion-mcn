@@ -51,13 +51,20 @@ export async function renderSalaries(main, ym) {
   const selectOps = (st) => ops.filter((o) => (hasPeriod(st) ? inPeriod(o.date, st) : o.date.slice(0, 7) === ym) && matchOp(o, st, names));
   const selectRows = (st) => present.filter((e) => !st.emp || String(e.id) === st.emp).map((e) => ({ e, ...monthOf(e, ops, ym) }));
 
+  // Petit « + » dans les cases Salarié, Avances et Bons : une opération pour ce salarié, sans le chercher
+  const quickAdd = (e, type) => {
+    const what = type ? typeName[type].toLowerCase() : 'opération';
+    return h('button', { type: 'button', class: 'sal-add', title: `Ajouter ${type === 'bon' ? 'un' : 'une'} ${what}`, 'aria-label': `Ajouter ${type === 'bon' ? 'un' : 'une'} ${what} pour ${e.name}`,
+      onclick: () => addOp(e, type, ops, ym === thisMonth ? today : `${ym}-01`, (v) => (v.date.slice(0, 7) === ym || hasPeriod(fb.state) ? reload() : go(v.date.slice(0, 7)))) }, icon('plus'));
+  };
   const tableSlot = h('div', { class: 'sal-scroll' });
   const opsSlot = h('div');
   function draw() {
     const st = fb.state;
     boxes.mark(isActive(st));
     tableSlot.replaceChildren(present.length ? moneyTable({ first: 'Salarié', rows: selectRows(st).map((r) => ({ ...r,
-      name: h('a', { href: `#/salaries/employe/${r.e.id}` }, r.e.name),
+      name: [h('a', { href: `#/salaries/employe/${r.e.id}` }, r.e.name), write ? quickAdd(r.e) : null],
+      adds: write ? { avance: quickAdd(r.e, 'avance'), bon: quickAdd(r.e, 'bon') } : {},
       actions: write ? iconBtn('more', `Options de ${r.e.name}`, (ev) => popMenu(ev.currentTarget, employeeMenu(r.e, ym, reload))) : null,
       note: noteCell('employe', `${r.e.id}-${ym}`, notes, write, `${r.e.name}, ${low(ym)}`) })), write, total: true })
       : h('div', { class: 'empty' }, h('strong', {}, employees.length ? `Aucun salarié en ${low(ym)}` : 'Aucun salarié'), write ? 'Ajoutez un salarié avec son salaire du mois.' : ''));
@@ -140,8 +147,8 @@ function moneyTable({ first, rows, write = false, total = false }) {
     h('thead', {}, h('tr', {}, h('th', { class: 'sal-name' }, first), COLS.map(([, l]) => h('th', { class: 'r' }, l)),
       write ? h('th', {}, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
     h('tbody', {}, rows.map((r) => h('tr', { 'data-v': r.payer },
-      h('td', { class: 'sal-name strong' }, r.name),
-      COLS.map(([k]) => h('td', { class: `r amount ${cellCls(k, r[k])}`, 'data-v': r[k] }, fmt(r[k]))),
+      h('td', { class: `sal-name strong ${write ? 'has-add' : ''}` }, r.name),
+      COLS.map(([k]) => h('td', { class: `r amount ${cellCls(k, r[k])}`, 'data-v': r[k] }, r.adds?.[k] || null, fmt(r[k]))),
       write ? h('td', {}, h('div', { class: 'row-actions' }, r.actions)) : null, r.note))),
     total ? h('tfoot', {}, h('tr', {}, h('td', { class: 'sal-name' }, 'Total'), COLS.map(([k]) => h('td', { class: 'r amount' }, fmt(tot[k]))), write ? h('td') : null, h('td', { class: 'note-col' }))) : null);
 }
@@ -236,6 +243,26 @@ function entryForm({ employees, ops, date, afterAdd, pick = false }) {
     if (ok) { toast(savedText(ok)); sessionStorage.setItem('salType', v.type); await afterAdd(v); }
   });
   return form;
+}
+
+// Depuis le tableau : le salarié est déjà choisi, et le type aussi si on a cliqué dans Avances ou Bons
+function addOp(e, type, ops, date, afterAdd) {
+  const f = opFields([e], ops, { date, type: type || 'avance' });
+  f.amount.setAttribute('autofocus', '');
+  let busy = false;
+  modal({
+    title: `Nouvelle opération : ${e.name}`, wide: true,
+    body: [h('div', { class: 'field op-three' }, h('span', {}, 'Type'), f.type), f.hint,
+      h('div', { class: 'two-cols' }, label('Montant (F CFA)', f.amount), label('Date', f.date)), label('Motif', f.why)],
+    actions: [{ label: 'Annuler' }, { label: 'Ajouter l’opération', class: 'btn-primary', submit: true, onClick: async (close) => {
+      if (busy) return;
+      let v; try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
+      busy = true;
+      const ok = await attempt(() => POST('/employes-operations', v));
+      busy = false;
+      if (ok) { toast(savedText(ok)); close(); afterAdd(v); }
+    } }],
+  });
 }
 
 function editOp(o, employees, ops, reload) {

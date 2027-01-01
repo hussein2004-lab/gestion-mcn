@@ -178,7 +178,7 @@ document.addEventListener('mousedown', () => { skipClick = false; }, true);
 document.addEventListener('mousedown', (e) => {
   if (e.button !== 0 || touch) return; // au doigt, toucher une ligne l'ouvre comme avant
   const cell = cellAt(e.target);
-  if (!cell || e.target.closest('.row-actions, .chip-add')) return;
+  if (!cell || e.target.closest('.row-actions, .chip-add, .sal-add')) return;
   e.preventDefault();
   document.activeElement?.blur?.(); // valide la case de saisie en cours
   if (!cell.isConnected) return;
