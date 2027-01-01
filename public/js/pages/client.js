@@ -11,7 +11,7 @@ export function membersEditor(members = []) {
   const box = h('div', { class: 'members-rows' });
   const inputs = () => [...box.querySelectorAll('input')];
   const addRow = (m = {}) => {
-    const input = h('input', { class: 'input', value: m.name || '', maxlength: '100', placeholder: 'Nom du membre', 'aria-label': 'Nom du membre', autocomplete: 'off' });
+    const input = h('input', { class: 'input maj', value: m.name || '', maxlength: '100', placeholder: 'Nom du membre', 'aria-label': 'Nom du membre', autocomplete: 'off' });
     if (m.id) input.dataset.id = m.id;
     // Entrée passe au membre suivant ; sur une case vide, elle valide la fenêtre
     input.addEventListener('keydown', (e) => {
@@ -320,11 +320,11 @@ export function txFields(init = {}, { optionalNumber = false } = {}) {
   let free = false;
   const date = dateInput(init.date);
   const amount = amountInput({ value: init.amount ? fmt(init.amount) : '', placeholder: 'Montant', 'aria-label': 'Montant en francs CFA' });
-  const number = h('input', { class: 'input', inputmode: 'numeric', placeholder: optionalNumber ? 'Numéro (facultatif)' : 'Numéro', 'aria-label': 'Numéro de facture' });
+  const number = h('input', { class: 'input maj', inputmode: 'numeric', placeholder: optionalNumber ? 'Numéro (facultatif)' : 'Numéro', 'aria-label': 'Numéro de facture' });
   // Préfixe modifiable : FACS par défaut, on peut le remplacer (ex. MA) ou l'effacer
-  const addon = h('input', { class: 'addon prefix-input', 'aria-label': 'Préfixe de la facture', title: 'Préfixe : modifiable ou à effacer', autocomplete: 'off', spellcheck: 'false' });
+  const addon = h('input', { class: 'addon prefix-input maj', 'aria-label': 'Préfixe de la facture', title: 'Préfixe : modifiable ou à effacer', autocomplete: 'off', spellcheck: 'false' });
   const numberGroup = h('div', { class: 'input-group' }, addon, number);
-  const designation = h('input', { class: 'input', placeholder: 'Désignation', 'aria-label': 'Désignation' });
+  const designation = h('input', { class: 'input maj', placeholder: 'Désignation', 'aria-label': 'Désignation' });
   const autrePick = desigPicker(designation, 'client');
   const freeToggle = h('button', { type: 'button', class: 'btn-link xs' });
   const kindSel = h('select', { class: 'select input kind-select', 'aria-label': 'Nomenclature' });
@@ -488,7 +488,7 @@ export const promoteBtn = (c, then) => h('button', { type: 'button', class: 'btn
   } }, icon('user'), h('span', {}, 'Créer sa page'));
 
 export function editClient(c, cities, reload) {
-  const name = h('input', { class: 'input', value: c.name, required: true, autofocus: true });
+  const name = h('input', { class: 'input maj', value: c.name, required: true, autofocus: true });
   const city = h('select', { class: 'select input' }, cities.map((ci) => h('option', { value: ci.id, selected: ci.id === c.city_id }, ci.name)));
   const phone = h('input', { class: 'input', value: c.phone || '', inputmode: 'tel', placeholder: 'Ex. 07 00 00 00 00' });
   phone.addEventListener('input', () => { const v = phone.value.replace(/[^\d+()./\s-]/g, ''); if (v !== phone.value) phone.value = v; });

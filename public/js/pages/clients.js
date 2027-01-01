@@ -44,7 +44,7 @@ export async function renderClients(main) {
   const opsEl = h('div');
 
   const addCity = () => {
-    const input = h('input', { class: 'input', required: true, autofocus: true });
+    const input = h('input', { class: 'input maj', required: true, autofocus: true });
     const dir = directionSelect(cities);
     modal({
       title: 'Ajouter une ville',
@@ -257,7 +257,7 @@ function toastLink(msg, href) {
 // city : ville déjà connue ; sinon on la choisit (et le petit client est proposé). then(client créé)
 function newClientDialog(cities, { name = '', city = null }, then) {
   const nameLabel = h('span');
-  const input = h('input', { class: 'input', value: name, maxlength: '100', autofocus: true });
+  const input = h('input', { class: 'input maj', value: name, maxlength: '100', autofocus: true });
   const citySel = city ? null : h('select', { class: 'select input' }, cities.map((ci) => h('option', { value: ci.id }, ci.name)));
   const small = h('input', { type: 'checkbox' });
   const smallRow = city ? null : h('label', { class: 'check' }, small, 'Petit client (une seule ligne, dans la page Petits clients)');
@@ -298,7 +298,7 @@ function newClientDialog(cities, { name = '', city = null }, then) {
 // Champ client : saisie avec suggestions + liste complète. Les petits clients sont signalés, avec leur ville.
 function clientPicker(all, cities, onChoose) {
   let chosen = null, active = -1, shown = [];
-  const input = h('input', { class: 'input', placeholder: 'Nom du client…', autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-label': 'Client' });
+  const input = h('input', { class: 'input maj', placeholder: 'Nom du client…', autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-label': 'Client' });
   const toggle = h('button', { type: 'button', class: 'picker-toggle', 'aria-label': 'Ouvrir la liste des clients', tabindex: '-1' }, icon('down'));
   const list = h('div', { class: 'picker-list', role: 'listbox', hidden: true });
   const badge = h('div', { class: 'picker-chosen', hidden: true });
@@ -539,7 +539,7 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
   ])) : null;
 
   const addClient = (isSmall) => { // isSmall toujours faux ici
-    const input = h('input', { class: 'input', placeholder: isSmall ? 'Nouveau petit client' : 'Nouveau client', 'aria-label': isSmall ? 'Nom du petit client' : 'Nom du client' });
+    const input = h('input', { class: 'input maj', placeholder: isSmall ? 'Nouveau petit client' : 'Nouveau client', 'aria-label': isSmall ? 'Nom du petit client' : 'Nom du client' });
     const submit = async (e) => {
       e.preventDefault();
       const name = input.value.trim();
@@ -595,7 +595,7 @@ export async function renderSmallClients(main, cityId) {
   const reload = () => renderSmallClients(main, cityId);
   const total = city.small.reduce((a, c) => a + c.balance, 0);
 
-  const input = h('input', { class: 'input', placeholder: 'Nouveau petit client', 'aria-label': 'Nom du petit client' });
+  const input = h('input', { class: 'input maj', placeholder: 'Nouveau petit client', 'aria-label': 'Nom du petit client' });
   const add = write ? h('form', { class: 'quick-add', onsubmit: async (e) => {
     e.preventDefault();
     const name = input.value.trim();

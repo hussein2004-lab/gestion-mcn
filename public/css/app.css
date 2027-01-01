@@ -1622,6 +1622,9 @@ a.line-name:hover { color: var(--link); }
    Rien de coupé : textes, champs et tableaux à toutes les largeurs d'écran
    ========================================================================== */
 .input::placeholder { text-overflow: ellipsis; }
+/* Noms et désignations : toujours en majuscules (voir majuscules.js) */
+.maj { text-transform: uppercase; }
+.maj::placeholder { text-transform: none; }
 .user-chip { flex: none; }
 .user-chip .who { white-space: nowrap; }
 

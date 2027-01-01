@@ -42,6 +42,8 @@ const toAmount = (v) => {
   return n;
 };
 const str = (v, max = 300) => String(v ?? '').trim().slice(0, max);
+// Noms et désignations : toujours en majuscules. keep : libellés de l'application, gardés tels quels
+const maj = (v, max = 300, keep = []) => { const s = str(v, max); return keep.includes(s) ? s : s.toLocaleUpperCase('fr').slice(0, max); };
 function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
 const parseJSON = (s, d = {}) => { try { return JSON.parse(s); } catch { return d; } };
 const wrap = (fn) => (req, res, next) => { try { const r = fn(req, res, next); if (r && r.catch) r.catch(next); } catch (e) { next(e); } };
@@ -422,7 +424,7 @@ function setDirection(id, target) {
 }
 
 api.post('/cities', A.can('clients', 'write'), wrap((req, res) => {
-  const name = str(req.body.name, 60);
+  const name = maj(req.body.name, 60);
   if (!name) throw httpError(400, 'Nom de ville requis');
   if (db.prepare('SELECT 1 FROM cities WHERE name=?').get(name)) throw httpError(400, 'Cette ville existe déjà');
   const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 p FROM cities').get().p;
@@ -444,7 +446,7 @@ api.put('/cities/order', A.can('clients', 'write'), wrap((req, res) => {
 }));
 api.patch('/cities/:id', A.can('clients', 'write'), wrap((req, res) => {
   if (req.body.name !== undefined) {
-    const name = str(req.body.name, 60);
+    const name = maj(req.body.name, 60);
     if (!name) throw httpError(400, 'Nom de ville requis');
     db.prepare('UPDATE cities SET name=? WHERE id=?').run(name, req.params.id);
   }
@@ -473,7 +475,7 @@ const activeMembers = (clientId) => db.prepare('SELECT id, name FROM client_memb
 // Enregistre la liste complète des membres : [{ id?, name }]. Liste vide : le compte redevient celui d'un seul client.
 function saveMembers(clientId, list) {
   if (!Array.isArray(list)) throw httpError(400, 'Liste des membres invalide');
-  const wanted = list.map((m) => ({ id: Number(m?.id) || null, name: str(m?.name, 100) })).filter((m) => m.name);
+  const wanted = list.map((m) => ({ id: Number(m?.id) || null, name: maj(m?.name, 100) })).filter((m) => m.name);
   if (wanted.length === 1) throw httpError(400, 'Un compte commun a au moins 2 membres');
   if (wanted.length > 50) throw httpError(400, 'Un compte commun a au plus 50 membres');
   const key = (s) => s.toLocaleLowerCase('fr');
@@ -519,7 +521,7 @@ api.put('/clients/:id/members', A.can('clients', 'write'), wrap((req, res) => {
 }));
 
 api.post('/clients', A.can('clients', 'write'), wrap((req, res) => {
-  const name = str(req.body.name, 100);
+  const name = maj(req.body.name, 100);
   if (!name) throw httpError(400, 'Nom du client requis');
   if (!db.prepare('SELECT 1 FROM cities WHERE id=?').get(req.body.city_id)) throw httpError(400, 'Ville inconnue');
   const group = req.body.members !== undefined;
@@ -593,7 +595,7 @@ api.patch('/clients/:id', A.can('clients', 'write'), wrap((req, res) => {
   const b = req.body;
   if (b.is_small && !c.is_small && activeMembers(c.id).length) throw httpError(400, 'Un compte commun a sa propre page : il ne peut pas être un petit client');
   db.prepare('UPDATE clients SET name=?, city_id=?, is_small=?, phone=?, email=?, ncc=?, notes=? WHERE id=?').run(
-    b.name !== undefined ? (str(b.name, 100) || c.name) : c.name,
+    b.name !== undefined ? (maj(b.name, 100) || c.name) : c.name,
     b.city_id !== undefined ? b.city_id : c.city_id,
     b.is_small !== undefined ? (b.is_small ? 1 : 0) : c.is_small,
     b.phone !== undefined ? (str(b.phone, 40) || null) : c.phone,
@@ -612,12 +614,12 @@ api.delete('/clients/:id', A.can('clients', 'write'), wrap((req, res) => {
 function txFromBody(b, s) {
   const type = ['facture', 'retour', 'versement', 'retrait', 'autre'].includes(b.type) ? b.type : null;
   if (!type) throw httpError(400, "Type d'opération invalide");
-  let designation = str(b.designation, 120);
+  let designation = maj(b.designation, 120, [s.label_versement, 'Retrait espèce', 'Solde de départ']);
   if (!designation) {
     if (type === 'versement') designation = s.label_versement;
     else if (type === 'retrait') designation = 'Retrait espèce';
-    else if (type === 'facture' && b.number) designation = s.prefix_facture + str(b.number, 30);
-    else if (type === 'retour' && b.number) designation = s.prefix_retour + str(b.number, 30);
+    else if (type === 'facture' && b.number) designation = s.prefix_facture + maj(b.number, 30);
+    else if (type === 'retour' && b.number) designation = s.prefix_retour + maj(b.number, 30);
     else throw httpError(400, 'Désignation requise');
   }
   const sign = type === 'facture' || type === 'retrait' ? 1 : type === 'autre' ? (Number(b.sign) === -1 ? -1 : 1) : -1;
@@ -789,7 +791,7 @@ function siegeFromBody(b, id = 0, oldMember = null) {
   if (nature === 'marge') return margeFromBody(b, id);
   // Autre : désignation libre ; positif il s'ajoute au solde du siège, négatif il s'en déduit
   if (nature === 'autre') {
-    const designation = str(b.designation, 200);
+    const designation = maj(b.designation, 200);
     if (!designation) throw httpError(400, 'Saisissez la désignation');
     const amount = signedAmount(b.amount);
     if (!amount) throw httpError(400, 'Saisissez un montant');
@@ -800,13 +802,15 @@ function siegeFromBody(b, id = 0, oldMember = null) {
   // Seul un versement normal a un type de paiement ; la banque accompagne un chèque ou un virement
   if (nature !== 'versement') {
     // Consommation interne et dépenses : la désignation est le nom de la sous-catégorie
-    const designation = { conso: 'Consommation interne', depense: 'Dépenses' }[nature] || str(b.designation, 200);
+    const designation = { conso: 'Consommation interne', depense: 'Dépenses' }[nature] || maj(b.designation, 200);
     return { date: dateOr(b.date), payment_type: '', bank: null, nature, designation, amount: toAmount(b.amount), unpaid: 0, client_id: null, orig_id: null, fee: 0 };
   }
-  const payment_type = str(b.payment_type, 60);
+  // Un type ou une banque déjà dans la liste garde son nom, même tapé autrement ; un nouveau est en majuscules
+  const known = (table, v) => db.prepare(`SELECT name FROM ${table}`).all().find((r) => r.name.toLocaleLowerCase('fr') === v.toLocaleLowerCase('fr') || (isCash(v) && isCash(r.name)))?.name || maj(v, 60);
+  const payment_type = str(b.payment_type, 60) && known('payment_types', str(b.payment_type, 60));
   if (!payment_type) throw httpError(400, 'Type de paiement requis');
   const needsBank = /^(ch[eè]que|virement)/i.test(payment_type);
-  const bank = needsBank ? str(b.bank, 60) : '';
+  const bank = needsBank && str(b.bank, 60) ? known('banks', str(b.bank, 60)) : '';
   if (needsBank && !bank) throw httpError(400, 'Choisissez la banque du chèque ou du virement');
   // Les nouvelles valeurs « Autre » sont mémorisées de façon permanente
   db.prepare('INSERT OR IGNORE INTO payment_types(name) VALUES (?)').run(payment_type);
@@ -822,7 +826,7 @@ function siegeFromBody(b, id = 0, oldMember = null) {
   const orig_id = unpaid && Number(b.orig_id) && db.prepare(`SELECT 1 FROM siege_entries WHERE id=? AND nature='versement' AND unpaid=0 AND NOT ${isCashSql}`).get(Number(b.orig_id)) ? Number(b.orig_id) : null;
   // Frais d'impayé : montant des Paramètres par défaut, modifiable sur la ligne
   const fee = unpaid ? (b.fee === undefined || b.fee === null || b.fee === '' ? defaultFee() : toAmount(b.fee)) : 0;
-  return { date: dateOr(b.date), payment_type: canonical, bank: bankName, nature, designation: str(b.designation, 200), amount: toAmount(b.amount), unpaid, client_id, member_id, orig_id, fee };
+  return { date: dateOr(b.date), payment_type: canonical, bank: bankName, nature, designation: maj(b.designation, 200), amount: toAmount(b.amount), unpaid, client_id, member_id, orig_id, fee };
 }
 
 // La ligne « Versement impayé » sur la page du client suit la ligne du compte siège (création, modification, suppression).
@@ -1132,7 +1136,7 @@ const EXP_CATS = ['generale', 'journalier', 'dechargement', 'gazoil'];
 api.post('/expenses', A.can('cahier', 'write'), wrap((req, res) => {
   if (!EXP_CATS.includes(req.body.category)) throw httpError(400, 'Catégorie de dépense invalide');
   db.prepare('INSERT INTO expenses(date,category,designation,amount,created_by) VALUES (?,?,?,?,?)')
-    .run(dateOr(req.body.date), req.body.category, str(req.body.designation, 200), toAmount(req.body.amount), req.user.id);
+    .run(dateOr(req.body.date), req.body.category, maj(req.body.designation, 200), toAmount(req.body.amount), req.user.id);
   res.json({ ok: true });
 }));
 api.patch('/expenses/:id', A.can('cahier', 'write'), wrap((req, res) => {
@@ -1140,7 +1144,7 @@ api.patch('/expenses/:id', A.can('cahier', 'write'), wrap((req, res) => {
   if (!o) throw httpError(404, 'Dépense introuvable');
   const b = { ...o, ...req.body };
   if (!EXP_CATS.includes(b.category)) throw httpError(400, 'Catégorie de dépense invalide');
-  db.prepare('UPDATE expenses SET category=?, designation=?, amount=? WHERE id=?').run(b.category, str(b.designation, 200), toAmount(b.amount), o.id);
+  db.prepare('UPDATE expenses SET category=?, designation=?, amount=? WHERE id=?').run(b.category, maj(b.designation, 200), toAmount(b.amount), o.id);
   res.json({ ok: true });
 }));
 api.delete('/expenses/:id', A.can('cahier', 'write'), (req, res) => {
@@ -1154,7 +1158,7 @@ api.patch('/salaries/:id', A.can('cahier', 'write'), wrap((req, res) => {
   if (!o) throw httpError(404, 'Retrait introuvable');
   const b = { ...o, ...req.body };
   db.prepare('UPDATE salary_withdrawals SET designation=?, amount=?, red=? WHERE id=?')
-    .run(str(b.designation, 200) || o.designation, toAmount(b.amount), b.red ? 1 : 0, o.id);
+    .run(maj(b.designation, 200) || o.designation, toAmount(b.amount), b.red ? 1 : 0, o.id);
   res.json({ ok: true });
 }));
 api.delete('/salaries/:id', A.can('cahier', 'write'), (req, res) => {
@@ -1200,7 +1204,7 @@ function opFromBody(b) {
   if (!isDate(b.date)) throw httpError(400, 'Date invalide');
   const amount = toAmount(b.amount);
   if (!amount) throw httpError(400, 'Saisissez un montant');
-  return { employee: getEmployee(b.employee_id).id, date: b.date, type: b.type, designation: str(b.designation, 200), amount };
+  return { employee: getEmployee(b.employee_id).id, date: b.date, type: b.type, designation: maj(b.designation, 200), amount };
 }
 
 // Avance plus grande que le reste du salaire : le reste est une avance, la différence devient un bon.
@@ -1228,7 +1232,7 @@ api.get('/employes', A.can('salaries', 'read'), wrap((req, res) => {
   });
 }));
 api.post('/employes', A.can('salaries', 'write'), wrap((req, res) => {
-  const name = str(req.body.name, 100);
+  const name = maj(req.body.name, 100);
   if (!name) throw httpError(400, 'Indiquez le nom du salarié');
   if (!isMonth(req.body.start)) throw httpError(400, 'Mois invalide');
   const id = tx(() => {
@@ -1242,7 +1246,7 @@ api.post('/employes', A.can('salaries', 'write'), wrap((req, res) => {
 api.patch('/employes/:id', A.can('salaries', 'write'), wrap((req, res) => {
   const old = getEmployee(req.params.id);
   const b = { ...old, ...req.body };
-  const name = str(b.name, 100);
+  const name = maj(b.name, 100);
   if (!name) throw httpError(400, 'Indiquez le nom du salarié');
   if (!isMonth(b.start) || (b.end && !isMonth(b.end))) throw httpError(400, 'Mois invalide');
   tx(() => {
@@ -1315,7 +1319,7 @@ for (const [url, back] of [['/annuler', true], ['/retablir', false]]) {
 // Proposées dans les listes : une désignation nouvelle y apparaît dès qu'elle a été enregistrée une fois
 api.get('/designations', (req, res) => {
   const list = (table, where) => db.prepare(`SELECT designation AS d, COUNT(*) n, MAX(id) FROM ${table} WHERE designation<>'' AND ${where}
-    GROUP BY designation COLLATE NOCASE ORDER BY n DESC, d LIMIT 300`).all().map((r) => r.d);
+    GROUP BY designation COLLATE NOCASE ORDER BY n DESC, d LIMIT 300`).all().map((r) => maj(r.d)).filter((d, i, all) => all.indexOf(d) === i);
   res.json({
     client: A.allows(req, 'clients', 'read') ? list('transactions', "type='autre' AND designation<>'Autre' AND COALESCE(kind,'') NOT IN ('impaye','frais_impaye')") : [],
     siege: A.allows(req, 'siege', 'read') ? list('siege_entries', "nature='autre'") : [],

@@ -186,7 +186,7 @@ function opFields(employees, ops, init = {}) {
     employees.map((e) => h('option', { value: e.id, selected: e.id === Number(init.employee_id) }, e.name)));
   const date = dateInput(init.date);
   const amount = amountInput({ value: init.amount ? fmt(init.amount) : '', 'aria-label': 'Montant' });
-  const why = suggest(h('input', { class: 'input', value: init.designation || '', placeholder: 'Facultatif', 'aria-label': 'Motif' }), 'motif');
+  const why = suggest(h('input', { class: 'input maj', value: init.designation || '', placeholder: 'Facultatif', 'aria-label': 'Motif' }), 'motif');
   // Ce que l'opération va faire, avec le reste du salarié choisi (sans compter l'opération en cours de modification)
   const hint = h('p', { class: 'small muted sal-hint', 'aria-live': 'polite' });
   function sync() {
@@ -271,7 +271,7 @@ function employeeMenu(e, ym, reload) {
 }
 
 function employeeDialog(e, ym, reload) {
-  const name = h('input', { class: 'input', value: e?.name || '', required: true, autofocus: true, autocomplete: 'off' });
+  const name = h('input', { class: 'input maj', value: e?.name || '', required: true, autofocus: true, autocomplete: 'off' });
   const before = e ? salaryAt(e, ym) : 0;
   const salary = amountInput({ value: before ? fmt(before) : '', 'aria-label': 'Salaire' });
   const from = h('input', { type: 'month', class: 'input', value: ym, required: true });

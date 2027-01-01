@@ -534,7 +534,7 @@ function selectWithOther(options, value, label) {
   const sel = h('select', { class: 'select input', 'aria-label': label },
     options.map((o) => h('option', { value: o, selected: o === value }, o)),
     h('option', { value: OTHER }, 'Autre…'));
-  const other = h('input', { class: 'input', placeholder: `Nouveau : ${label.toLowerCase()}`, hidden: true, 'aria-label': `${label} (autre)` });
+  const other = h('input', { class: 'input maj', placeholder: `Nouveau : ${label.toLowerCase()}`, hidden: true, 'aria-label': `${label} (autre)` });
   const wrap = h('div', { style: { display: 'grid', gap: '6px' } }, sel, other);
   sel.addEventListener('change', () => { other.hidden = sel.value !== OTHER; if (!other.hidden) other.focus(); wrap.dispatchEvent(new Event('change')); });
   wrap.value = () => (sel.value === OTHER ? other.value.trim() : sel.value);
@@ -573,7 +573,7 @@ function siegeFields(opts, init = {}) {
   const openFact = () => popMenu(factBtn, FACTS.map(([k, label]) => ({
     label, onClick: () => { factType = k; syncNature(); syncFact(); (isMarge() ? amount : number).focus(); } })));
   syncFact();
-  const designation = h('input', { class: 'input', placeholder: 'Nom, n° de chèque…', 'aria-label': 'Désignation', autocomplete: 'off' });
+  const designation = h('input', { class: 'input maj', placeholder: 'Nom, n° de chèque…', 'aria-label': 'Désignation', autocomplete: 'off' });
   const autrePick = desigPicker(designation, 'siege');
   // Versement : en tapant, les clients et les personnes déjà saisies sont proposés. Un nom nouveau est accepté
   // et apparaît dans la liste dès qu'il a été enregistré une fois.
@@ -586,8 +586,8 @@ function siegeFields(opts, init = {}) {
   designation.setAttribute('list', listId);
   const namesList = h('datalist', { id: listId }, nameOpts);
   // Factures, avoirs, retours : préfixe (26SMF…) modifiable ou à effacer, suivi du numéro
-  const prefix = h('input', { class: 'addon prefix-input', 'aria-label': 'Préfixe', title: 'Préfixe : modifiable ou à effacer', autocomplete: 'off', spellcheck: 'false' });
-  const number = h('input', { class: 'input', placeholder: 'Numéro', 'aria-label': 'Numéro' });
+  const prefix = h('input', { class: 'addon prefix-input maj', 'aria-label': 'Préfixe', title: 'Préfixe : modifiable ou à effacer', autocomplete: 'off', spellcheck: 'false' });
+  const number = h('input', { class: 'input maj', placeholder: 'Numéro', 'aria-label': 'Numéro' });
   const numberGroup = h('div', { class: 'input-group' }, prefix, number);
   const desigLabel = h('span', {});
   const desigField = h('div', { class: 'field siege-desig' }, desigLabel, designation);

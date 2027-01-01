@@ -245,7 +245,7 @@ function monthPanel(mo, date, go) {
 function expenseForm(date, reload) {
   const last = localStorage.getItem('expCat') || 'generale';
   const cat = segmented(CATS.map(([k, l]) => [k, l]), last, (v) => { localStorage.setItem('expCat', v); des.focus(); }, 'sm cat-seg');
-  const des = suggest(h('input', { class: 'input', placeholder: 'Désignation (facultatif)', 'aria-label': 'Désignation de la dépense' }), 'depense');
+  const des = suggest(h('input', { class: 'input maj', placeholder: 'Désignation (facultatif)', 'aria-label': 'Désignation de la dépense' }), 'depense');
   const amt = amountInput({ 'aria-label': 'Montant de la dépense', placeholder: 'Montant' });
   const form = h('form', { class: 'slip-add-wrap' },
     h('div', { class: 'slip-add-label' }, 'Nouvelle dépense'), cat,
@@ -263,7 +263,7 @@ function expenseForm(date, reload) {
 
 function editExpense(x, reload) {
   const cat = h('select', { class: 'select input' }, CATS.map(([k, l]) => h('option', { value: k, selected: k === x.category }, l)));
-  const des = suggest(h('input', { class: 'input', value: x.designation }), 'depense');
+  const des = suggest(h('input', { class: 'input maj', value: x.designation }), 'depense');
   const amt = amountInput({ value: fmt(x.amount) });
   modal({
     title: 'Modifier la dépense',

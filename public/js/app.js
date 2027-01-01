@@ -12,6 +12,7 @@ import { renderCalendrier } from './pages/calendrier.js';
 import { diskButton } from './disk.js';
 import { fileRestoreButton, mailRecoverForm } from './mailbox.js';
 import './select-search.js'; // listes déroulantes avec recherche, partout
+import './majuscules.js'; // noms et désignations en majuscules
 import './cell-select.js'; // sélection de cases comme dans Excel, avec la somme
 
 const root = $('#app');
