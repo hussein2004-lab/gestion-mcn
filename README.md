@@ -102,7 +102,7 @@ Une action est refusée si ses données ont été modifiées entre-temps par que
 - **Compte siège, Excel et PDF** : deux formats au choix. **Tableau complet** : les colonnes de la page, avec le calcul du solde.
   **Fin de mois** : date, désignation, facture (« Autre » y est avec son signe), versement. La marge est dans la colonne facture mais hors de son total ;
   avoirs et retours y sont en négatif, les versements impayés sont en négatif dans la colonne versement.
-- **Bilan du compte siège** (sous-onglet « Bilan »), par année ou d'un inventaire au suivant : marge = somme des marges des mois ;
+- **Bilan du compte siège** (sous-onglet « Bilan »), par année ou d'un inventaire au suivant : marge = somme des marges des mois, avec leur moyenne par mois ;
   chiffre d'affaires = versements (impayés retirés) + consommation interne + dépenses − marge (une marge négative s'ajoute donc).
   Une période d'inventaire va du jour d'arrêt d'un inventaire à la veille du suivant ; une marge y compte à sa date.
   Un arrêt le 1er du mois ou le dernier jour du mois ne partage pas le mois : il est seulement marqué « inventaire » (après un arrêt

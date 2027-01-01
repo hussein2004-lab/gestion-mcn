@@ -51,7 +51,7 @@ export async function renderSalaries(main, ym) {
   const selectOps = (st) => ops.filter((o) => (hasPeriod(st) ? inPeriod(o.date, st) : o.date.slice(0, 7) === ym) && matchOp(o, st, names));
   const selectRows = (st) => present.filter((e) => !st.emp || String(e.id) === st.emp).map((e) => ({ e, ...monthOf(e, ops, ym) }));
 
-  // Petit « + » dans les cases Salarié, Avances et Bons : une opération pour ce salarié, sans le chercher
+  // Petit « + » dans les cases Salarié, Avances, Bons et Retenues : une opération pour ce salarié, sans le chercher
   const quickAdd = (e, type) => {
     const what = type ? typeName[type].toLowerCase() : 'opération';
     return h('button', { type: 'button', class: 'sal-add', title: `Ajouter ${type === 'bon' ? 'un' : 'une'} ${what}`, 'aria-label': `Ajouter ${type === 'bon' ? 'un' : 'une'} ${what} pour ${e.name}`,
@@ -64,7 +64,7 @@ export async function renderSalaries(main, ym) {
     boxes.mark(isActive(st));
     tableSlot.replaceChildren(present.length ? moneyTable({ first: 'Salarié', rows: selectRows(st).map((r) => ({ ...r,
       name: [h('a', { href: `#/salaries/employe/${r.e.id}` }, r.e.name), write ? quickAdd(r.e) : null],
-      adds: write ? { avance: quickAdd(r.e, 'avance'), bon: quickAdd(r.e, 'bon') } : {},
+      adds: write ? { avance: quickAdd(r.e, 'avance'), bon: quickAdd(r.e, 'bon'), retenue: quickAdd(r.e, 'retenue') } : {},
       actions: write ? iconBtn('more', `Options de ${r.e.name}`, (ev) => popMenu(ev.currentTarget, employeeMenu(r.e, ym, reload))) : null,
       note: noteCell('employe', `${r.e.id}-${ym}`, notes, write, `${r.e.name}, ${low(ym)}`) })), write, total: true })
       : h('div', { class: 'empty' }, h('strong', {}, employees.length ? `Aucun salarié en ${low(ym)}` : 'Aucun salarié'), write ? 'Ajoutez un salarié avec son salaire du mois.' : ''));
@@ -245,7 +245,7 @@ function entryForm({ employees, ops, date, afterAdd, pick = false }) {
   return form;
 }
 
-// Depuis le tableau : le salarié est déjà choisi, et le type aussi si on a cliqué dans Avances ou Bons
+// Depuis le tableau : le salarié est déjà choisi, et le type aussi si on a cliqué dans Avances, Bons ou Retenues
 function addOp(e, type, ops, date, afterAdd) {
   const f = opFields([e], ops, { date, type: type || 'avance' });
   f.amount.setAttribute('autofocus', '');

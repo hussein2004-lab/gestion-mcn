@@ -92,11 +92,11 @@ export const partOf = (date, inventories) => monthParts(date.slice(0, 7), invent
 // Sous-onglets du compte siège, affichés dans l'en-tête sous « Compte siège ». « Opérations » ramène au dernier mois ouvert.
 let lastPage = '#/siege';
 const TABS = [
-  ['operations', 'Opérations', 'bank'], ['bilan', 'Bilan', 'scale'], ['marges', 'Marges', 'coins'],
+  ['operations', 'Opérations', 'bank'], ['bilan', 'Bilan', 'scale'],
   ['inventaire', 'Inventaire', 'flag', true], ['solde-initial', 'Solde initial', 'edit', true], ['listes', 'Listes', 'sliders', true],
 ];
 export function siegeTabs() {
-  const active = location.hash.match(/^#\/siege\/(bilan|marges|inventaire|solde-initial|listes)/)?.[1] || 'operations';
+  const active = location.hash.match(/^#\/siege\/(bilan|inventaire|solde-initial|listes)/)?.[1] || 'operations';
   return TABS.filter(([, , , edit]) => !edit || canWrite('siege')).map(([id, label, ico]) => h('a', {
     href: id !== 'operations' ? `#/siege/${id}` : active === id ? location.hash : lastPage,
     class: id === active ? 'on' : '', 'aria-current': id === active ? 'page' : null }, icon(ico), label));
@@ -116,17 +116,15 @@ function tabPanel({ title, body, actions = [] }) {
 }
 
 const TAB_SUBS = {
-  marges: 'Les marges de chaque mois, leur moyenne et leur total.',
   inventaire: 'Marquez le jour où vous arrêtez le compte pour faire l’inventaire.',
   'solde-initial': 'Le point de départ du compte : solde du premier mois et montants depuis le dernier inventaire.',
   listes: 'Les types de paiement et les banques proposés à la saisie.',
 };
 export async function renderSiegeTab(main, tab) {
-  if (tab !== 'marges' && !canWrite('siege')) { location.hash = '#/siege'; return; }
+  if (!canWrite('siege')) { location.hash = '#/siege'; return; }
   const [{ entries, inventories, depart }, opts] = await Promise.all([GET('/siege'), tab === 'listes' ? GET('/siege/options') : null]);
   const reload = () => renderSiegeTab(main, tab);
-  const page = tab === 'marges' ? margesPage(entries.filter((e) => e.nature === 'marge'), inventories)
-    : tab === 'inventaire' ? inventoryPage(inventories, reload)
+  const page = tab === 'inventaire' ? inventoryPage(inventories, reload)
     : tab === 'solde-initial' ? departPage(depart, entries[0]?.date.slice(0, 7) || localToday().slice(0, 7), reload)
     : listsPage(opts, reload);
   mount(main, siegeHead(tab, TAB_SUBS[tab]), page);
@@ -276,42 +274,6 @@ export async function renderSiege(main, ym, part) {
     h('p', { class: 'xs muted' }, 'Calcul du solde : factures et factures ciment s’ajoutent ; avoirs, retours et versements (consommation interne et dépenses comprises) se déduisent. La marge du mois s’ajoute si elle est positive, se déduit si elle est négative ; « Autre » s’ajoute ou se déduit selon votre choix.'),
     h('p', { class: 'xs muted' }, `Pour additionner${write ? ' ou surligner' : ''} : cochez les cases au début des lignes (plusieurs à la fois, glissez sur les cases pour une suite, Maj+clic pour une plage, la case du haut pour tout). On peut aussi cliquer-glisser sur des cases du tableau ou cliquer un en-tête pour toute la colonne. La moyenne, le nombre et la somme s’affichent en bas de l’écran.`));
   draw();
-}
-
-// Marges de tous les mois : liste, et total / moyenne de la période choisie
-function margesPage(marges, inventories) {
-  const list = [...marges].sort((x, y) => y.date.localeCompare(x.date));
-  const months = list.map((m) => m.date.slice(0, 7));
-  const from = h('input', { type: 'month', class: 'input', value: months[months.length - 1] || '' });
-  const to = h('input', { type: 'month', class: 'input', value: months[0] || '' });
-  const tone = (v) => (v < 0 ? 'debt' : 'credit');
-  const body = h('tbody');
-  const result = h('div', { class: 'totals-strip marge-total', 'aria-live': 'polite' });
-  const draw = () => {
-    const shown = list.filter((m) => (!from.value || m.date.slice(0, 7) >= from.value) && (!to.value || m.date.slice(0, 7) <= to.value));
-    const sum = shown.reduce((a, m) => a + m.amount, 0);
-    body.replaceChildren(...(shown.length ? shown.map((m) => h('tr', { 'data-v': m.amount },
-      h('td', {}, h('a', { href: partOf(m.date, inventories).href, title: 'Ouvrir ce mois', onclick: () => seedFilter('siegeMois', { from: '', to: '' }) }, monthLabel(m.date.slice(0, 7))), hasInventory(m.date.slice(0, 7), inventories) ? h('span', { class: 'inv-tag' }, 'Inventaire') : null),
-      h('td', { class: `r amount strong ${tone(m.amount)}` }, fmt(m.amount))))
-      : [h('tr', {}, h('td', { colspan: 2 }, h('div', { class: 'empty' }, list.length ? 'Aucune marge pour ces mois.' : 'Aucune marge saisie. Dans « Opérations », choisissez « Marge » dans la nouvelle ligne, à la fin du mois.')))]));
-    const stat = (label, v, cls = '') => h('div', {}, h('div', { class: 'muted xs' }, label), h('b', { class: `num ${cls}` }, v));
-    result.replaceChildren(
-      stat('Mois', String(shown.length)),
-      stat('Moyenne par mois', shown.length ? fcfa(Math.round(sum / shown.length)) : '–', shown.length ? tone(sum) : ''),
-      stat('Total des marges', eyeAmount('siege-marges', 'Total des marges', fcfa(sum)), shown.length ? tone(sum) : ''));
-  };
-  [from, to].forEach((i) => i.addEventListener('change', draw));
-  draw();
-  return tabPanel({
-    title: 'Marges par mois',
-    body: [
-      h('div', { class: 'depart-grid' },
-        h('label', { class: 'field' }, h('span', {}, 'Du mois de'), from),
-        h('label', { class: 'field' }, h('span', {}, 'Au mois de'), to)),
-      h('div', { class: 'tab-table' }, h('table', { class: 'grid' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Mois'), h('th', { class: 'r' }, 'Marge (F CFA)'))), body), result),
-    ],
-  });
 }
 
 // Inventaires : on marque seulement le jour de l'arrêt (la durée n'est pas connue). Le bilan par inventaire repart de zéro ensuite.

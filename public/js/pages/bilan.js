@@ -125,6 +125,9 @@ export async function renderBilan(main, key = '') {
   const margeDetail = !nMarges ? 'Aucune marge saisie'
     : [nMonths ? `Somme de ${nMonths} marge${nMonths > 1 ? 's mensuelles' : ' mensuelle'}` : '', nMarges > nMonths ? 'marge d’avant l’utilisation' : ''].filter(Boolean).join(' + ').replace(/^./, (c) => c.toUpperCase());
 
+  // Moyenne des mois où la marge est saisie ; les montants d'avant l'utilisation couvrent plusieurs mois et n'y comptent pas
+  const moyenne = nMonths ? Math.round(sum(months, 'marge') / nMonths) : null;
+
   const COLS = [['versement', 'Versements'], ['conso', 'Consommation interne'], ['depense', 'Dépenses'], ['marge', 'Marge'], ['ca', 'Chiffre d’affaires']];
   const stopped = (r) => !r.depart && hasInventory(r.ym, inventories);
   const shown = (r, k) => (k === 'marge' ? r.hasMarge : r.active && (k === 'ca' || r[k]));
@@ -133,7 +136,7 @@ export async function renderBilan(main, key = '') {
     h('div', { class: 'bilan-bar' }, mode,
       h('div', { class: 'day-nav' }, step('chevL', 'Période précédente', periods[at - 1]), select, step('chevR', 'Période suivante', periods[at + 1])), enter, h('div', { class: 'bilan-out' }, reportButtons(() => report()))),
     h('div', { class: 'bilan-figures' },
-      figure(margeName, tot.marge, margeDetail, nMarges ? tone(tot.marge) : ''),
+      figure(margeName, tot.marge, [margeDetail, moyenne === null ? null : h('div', { class: 'bilan-avg' }, 'Moyenne par mois : ', eyeAmount('bilan-moyenne', 'Moyenne des marges', fcfa(moyenne)))], nMarges ? tone(tot.marge) : ''),
       figure(caName, tot.ca, tot.marge < 0 ? 'Versements + consommation interne + dépenses + marge négative' : 'Versements + consommation interne + dépenses − marge')),
     warnings.length ? h('div', { class: 'bilan-warn' }, icon('flag'), h('div', {}, warnings.map((w) => h('div', {}, w)))) : null,
     h('div', { class: 'panel' },
@@ -153,7 +156,7 @@ export async function renderBilan(main, key = '') {
       title: `Bilan du compte siège : ${name.replace(/^./, (c) => c.toLowerCase())}`,
       filename: fileName('Bilan compte siege', name.replace(/\//g, '-')),
       filters: `Du ${fdate(period.from)} au ${fdate(period.to)}`,
-      summary: [[margeName, fcfa(tot.marge), nMarges ? tone(tot.marge) : ''], [caName, fcfa(tot.ca)]],
+      summary: [[margeName, fcfa(tot.marge), nMarges ? tone(tot.marge) : ''], ...(moyenne === null ? [] : [['Moyenne par mois', fcfa(moyenne), tone(moyenne)]]), [caName, fcfa(tot.ca)]],
       sections: [{
         name: 'Mois par mois', columns: [{ label: 'Mois' }, ...COLS.map(([, label]) => ({ label, align: 'r' }))],
         rows: rows.map((r) => [rowName(r) + (r.cut ? ` (${r.cut})` : '') + (stopped(r) ? ' · inventaire' : ''), ...COLS.map(([k]) => ({ text: shown(r, k) ? fmt(r[k]) : '–', cls: k === 'marge' && r.hasMarge ? tone(r.marge) : k === 'ca' ? 'strong' : '' }))]),
