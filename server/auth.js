@@ -6,18 +6,19 @@ const { db, DATA_DIR } = require('./db');
 
 const SESSION_DAYS = 7;
 // Quitter le navigateur oblige à se reconnecter. Le cookie s'efface à la fermeture ; comme certains navigateurs le gardent
-// (« reprendre où vous en étiez »), la page prévient quand on la ferme : 15 minutes plus tard, la connexion est fermée.
-// Une page qui se tait sans avoir été fermée est en veille (ordinateur, téléphone, onglet endormi) : on la garde 12 heures.
-const CLOSED_MS = 15 * 60 * 1000;
-const IDLE_MS = 12 * 60 * 60 * 1000;
-// Connexion → { at : dernier signe, closed : page fermée }. Dans un fichier à part : un redémarrage ne déconnecte personne,
-// et la base ne change pas (donc pas de sauvegarde pour rien). Les connexions y sont hachées.
+// (« reprendre où vous en étiez »), il ne suffit pas : après 15 minutes de silence, seule une page restée ouverte peut continuer.
+// Chaque page a un code secret, gardé dans sa mémoire seulement (public/js/page-id.js, en-tête X-Page). Une page en veille
+// (ordinateur, téléphone, onglet endormi) l'a toujours : on la garde 12 heures. Un navigateur rouvert ne l'a plus.
+const SILENT_MS = 15 * 60 * 1000;
+const PAGE_MS = 12 * 60 * 60 * 1000;
+const MAX_PAGES = 50;
+// Connexion → { at : dernier signe, pages : { page : dernier signe, ou 0 si elle est fermée } }. Dans un fichier à part :
+// un redémarrage ne déconnecte personne, et la base ne change pas (donc pas de sauvegarde pour rien). Tout y est haché.
 const SEEN_FILE = path.join(DATA_DIR, 'connexions.json');
 const keyOf = (token) => crypto.createHash('sha256').update(token).digest('hex');
 let lastSeen = new Map();
 try { lastSeen = new Map(Object.entries(JSON.parse(fs.readFileSync(SEEN_FILE, 'utf8')))); } catch { /* premier démarrage */ }
 let seenChanged = false;
-function see(token, closed = false) { lastSeen.set(keyOf(token), { at: Date.now(), closed }); seenChanged = true; }
 function saveSeen() {
   if (!seenChanged) return;
   const open = new Set(db.prepare('SELECT token FROM sessions').all().map((s) => keyOf(s.token)));
@@ -29,11 +30,28 @@ function saveSeen() {
   } catch (e) { console.error('connexions.json :', e.message); }
 }
 setInterval(saveSeen, 60 * 1000).unref();
-const isIdle = (token) => { const s = lastSeen.get(keyOf(token)); return !s || Date.now() - s.at > (s.closed ? CLOSED_MS : IDLE_MS); };
-// La page vient d'être fermée. S'il en reste une autre ouverte, son prochain signe (chaque minute) annule.
-function pageClosed(token) {
-  if (!token || isIdle(token) || lastSeen.get(keyOf(token)).closed) return;
-  see(token, true);
+const pageKey = (page) => (/^[0-9a-f]{32}$/.test(page || '') ? keyOf(page) : '');
+const fresh = (at, ms) => at > 0 && Date.now() - at <= ms;
+const pagesOf = (s) => Object.entries(s?.pages || {});
+// La demande peut-elle continuer la connexion ? Sans code connu, seulement dans les 15 minutes après le dernier signe.
+function alive(token, page) {
+  const s = lastSeen.get(keyOf(token));
+  return Boolean(s) && (fresh(s.at, SILENT_MS) || fresh(s.pages?.[pageKey(page)], PAGE_MS));
+}
+// Note un signe de la page. Une page déjà fermée ne compte plus : ses dernières demandes ne prolongent rien.
+function see(token, page) {
+  const k = pageKey(page), old = lastSeen.get(keyOf(token));
+  if (k && old?.pages?.[k] === 0) return;
+  const pages = pagesOf(old).filter(([p, at]) => p !== k && (at === 0 || fresh(at, PAGE_MS)));
+  if (k) pages.push([k, Date.now()]);
+  lastSeen.set(keyOf(token), { at: Date.now(), pages: Object.fromEntries(pages.slice(-MAX_PAGES)) });
+  seenChanged = true;
+}
+function pageClosed(token, page) {
+  const s = token && lastSeen.get(keyOf(token)), k = pageKey(page);
+  if (!s || !s.pages?.[k]) return;
+  s.pages[k] = 0;
+  seenChanged = true;
   saveSeen();
 }
 const MODULES = ['clients', 'siege', 'cahier', 'salaries', 'calendrier'];
@@ -87,7 +105,7 @@ function createSession(userId) {
   const expires = Date.now() + SESSION_DAYS * 864e5;
   db.prepare('INSERT INTO sessions(token,user_id,expires_at) VALUES (?,?,?)').run(token, userId, expires);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-  see(token);
+  see(token, '');
   saveSeen();
   return token;
 }
@@ -106,12 +124,14 @@ function authenticate(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Non connecté' });
   const row = db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
                           WHERE s.token = ? AND s.expires_at > ?`).get(token, Date.now());
-  if (!row || isIdle(token)) {
-    if (row) db.prepare('DELETE FROM sessions WHERE token=?').run(token);
-    lastSeen.delete(keyOf(token));
+  const page = req.get('x-page');
+  if (!row || !alive(token, page)) {
+    // Une autre page en veille peut encore avoir besoin de cette connexion
+    const s = lastSeen.get(keyOf(token));
+    if (row && !pagesOf(s).some(([, at]) => fresh(at, PAGE_MS))) db.prepare('DELETE FROM sessions WHERE token=?').run(token);
     return res.status(401).json({ error: 'Session expirée' });
   }
-  see(token);
+  see(token, page);
   if (!row.active) return res.status(403).json({ error: 'Compte désactivé' });
   req.user = row;
   req.perms = effectivePerms(row);

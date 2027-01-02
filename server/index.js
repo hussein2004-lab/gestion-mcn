@@ -49,6 +49,8 @@ const parseJSON = (s, d = {}) => { try { return JSON.parse(s); } catch { return 
 const wrap = (fn) => (req, res, next) => { try { const r = fn(req, res, next); if (r && r.catch) r.catch(next); } catch (e) { next(e); } };
 
 function setSessionCookie(res, userId) {
+  const old = res.req.cookies.sid; // l'ancienne connexion de ce navigateur ne sert plus
+  if (old) { db.prepare('DELETE FROM sessions WHERE token=?').run(old); undo.forget(old); }
   const token = A.createSession(userId);
   res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', secure: host.ONLINE }); // sans durée : effacé à la fermeture du navigateur
 }
@@ -248,7 +250,7 @@ api.post('/password/reset', wrap((req, res) => {
 }));
 
 // La page se ferme (voir auth.js)
-api.post('/fermeture', (req, res) => { A.pageClosed(req.cookies.sid); res.status(204).end(); });
+api.post('/fermeture', (req, res) => { A.pageClosed(req.cookies.sid, req.body?.page); res.status(204).end(); });
 
 api.use(A.authenticate);
 api.use(undo.track);

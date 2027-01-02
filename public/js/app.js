@@ -37,13 +37,11 @@ async function boot() {
 window.addEventListener('auth:lost', () => { state.me = null; boot(); });
 window.addEventListener('auth:mustchange', () => { state.me = null; renderForcedPassword(); });
 
-// La page ouverte se signale chaque minute et à son réveil ; elle prévient quand on la ferme : le serveur ferme alors la connexion
-// au bout de 15 minutes. Une page en veille, elle, reste connectée.
+// La page ouverte se signale chaque minute et à son réveil (voir page-id.js et server/auth.js)
 const signal = () => { if (state.me) GET('/me').catch(() => {}); };
 setInterval(signal, 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) signal(); });
 window.addEventListener('pageshow', (e) => { if (e.persisted) signal(); });
-window.addEventListener('pagehide', () => { if (state.me) navigator.sendBeacon('/api/fermeture'); });
 
 // ---------- Écrans d'accès ----------
 const BRAND = (sub) => [h('img', { class: 'brand-mark', src: '/img/logo-192.png', alt: '' }),
