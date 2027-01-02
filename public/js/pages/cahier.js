@@ -102,6 +102,9 @@ export async function renderCahier(main, date) {
 
   const versLines = d.versements.map((v) => h('div', { class: 'slip-line no-tag', 'data-v': v.amount },
     clientText(v, (x) => x === 'versement'), h('span'), h('span', { class: 'amount' }, fcfa(v.amount))));
+  (d.tournees || []).forEach((v) => versLines.push(h('div', { class: 'slip-line', 'data-v': v.amount }, h('span', { class: 'tag tournee' }, 'Tournée'),
+    lineText(v.tournee, canRead('clients') ? `#/clients/tournees/${v.tournee_id}` : null, [v.designation, `saisi à ${v.created_at.slice(11, 16)}`]),
+    h('span'), h('span', { class: 'amount' }, fcfa(v.amount)))));
 
   // ---------- Sorties ----------
   // Dépenses rangées par catégorie
@@ -171,7 +174,7 @@ export async function renderCahier(main, date) {
     sec('factures', '+', 'Factures du jour', t.factures, write ? 'Tapez le total des factures, puis Entrée.' : null,
       write ? h('div', { class: 'big-input' }, factInput, h('button', { class: 'btn', onclick: saveFact }, 'Enregistrer')) : null),
     sec('versements', '+', 'Versements clients', t.versements, null,
-      versLines.length ? h('div', { class: 'slip-lines' }, versLines) : empty('Aucun versement client ce jour. Ils viennent des fiches clients.')),
+      versLines.length ? h('div', { class: 'slip-lines' }, versLines) : empty('Aucun versement client ce jour. Ils viennent des fiches clients et des tournées.')),
     sec('depenses', '−', 'Dépenses', t.depenses, null,
       catSums.length > 1 ? h('div', { class: 'cat-sums' }, catSums.map(([k, l, v]) => h('span', { class: `tag cat-${k}` }, `${l} : `, money(fmt(v))))) : null,
       expLines.length ? h('div', { class: 'slip-lines' }, expLines) : (write ? null : empty('Aucune dépense ce jour.')),
@@ -317,11 +320,11 @@ export async function renderCahierSearch(main) {
   let data = { lines: [], fond_debut: 0, fond_fin: 0 };
   let loadedFor = null;
   // Note de fin de ligne : chaque rubrique garde ses notes avec la ligne d'origine (opération client, dépense…)
-  const NOTE_OF = [['versement', 'tx'], ['retrait', 'tx'], ['depense', 'depense'], ['salaire', 'salaire'], ['factures', 'factures'], ['banque', 'siege'], ['op', 'salop']];
+  const NOTE_OF = [['versement', 'tx'], ['retrait', 'tx'], ['depense', 'depense'], ['salaire', 'salaire'], ['factures', 'factures'], ['banque', 'siege'], ['op', 'salop'], ['tour', 'tournee']];
   let noteMaps = NOTE_OF.map(() => ({}));
   const writeNotes = canWrite('cahier');
   const lineNote = (l) => {
-    const i = NOTE_OF.findIndex(([k]) => k === (l.op ? 'op' : l.kind));
+    const i = NOTE_OF.findIndex(([k]) => k === (l.op ? 'op' : l.tournee_id ? 'tour' : l.kind));
     if (i < 0) return h('td', { class: 'note-col' });
     const ref = l.kind === 'factures' ? l.date : l.kind === 'banque' ? `e${l.id}` : l.id;
     return noteCell(NOTE_OF[i][1], ref, noteMaps[i], writeNotes, `${lineLabel(l)} du ${fdate(l.date)}`);
@@ -372,7 +375,7 @@ export async function renderCahierSearch(main) {
     tbody.replaceChildren(...(list.length ? list.map((l) => h('tr', { class: l.red ? 'sal-red' : '', 'data-v': signed(l) },
       h('td', { class: 'amount' }, h('a', { href: `#/cahier/${l.date}` }, fdate(l.date))),
       h('td', {}, h('span', { class: `tag ${lineTag(l)}` }, lineLabel(l))),
-      h('td', {}, l.client_id ? h('a', { href: `#/clients/${l.client_id}` }, l.designation) : l.employee_id && canRead('salaries') ? h('a', { href: `#/salaries/employe/${l.employee_id}` }, l.designation) : (l.designation || h('span', { class: 'muted' }, 'Sans désignation'))),
+      h('td', {}, l.client_id ? h('a', { href: `#/clients/${l.client_id}` }, l.designation) : l.tournee_id && canRead('clients') ? h('a', { href: `#/clients/tournees/${l.tournee_id}` }, l.designation) : l.employee_id && canRead('salaries') ? h('a', { href: `#/salaries/employe/${l.employee_id}` }, l.designation) : (l.designation || h('span', { class: 'muted' }, 'Sans désignation'))),
       h('td', { class: `r amount strong ${isIn(l) ? 'credit' : 'debt'}` }, `${isIn(l) ? '+' : '−'}${fmt(l.amount)}`),
       lineNote(l)))
       : [h('tr', {}, h('td', { colspan: 5 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne'), 'Essayez une autre période ou une autre rubrique.')))]));

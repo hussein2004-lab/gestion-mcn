@@ -5,6 +5,7 @@ import { renderClient } from './pages/client.js';
 import { renderSiege, renderSiegeTab, siegeTabs } from './pages/siege.js';
 import { renderBilan } from './pages/bilan.js';
 import { renderSalaries, renderEmployee } from './pages/salaries.js';
+import { renderTournee } from './pages/tournees.js';
 import { renderCahier, renderCahierSearch } from './pages/cahier.js';
 import { renderUsers } from './pages/users.js';
 import { renderSettings } from './pages/settings.js';
@@ -397,6 +398,7 @@ const ROUTES = [
   [/^#?\/?$/, () => renderDashboard(mainEl)],
   [/^#\/clients\/?$/, () => renderClients(mainEl)],
   [/^#\/clients\/petits\/(\d+)$/, (m) => renderSmallClients(mainEl, Number(m[1]))],
+  [/^#\/clients\/tournees\/(\d+)$/, (m) => renderTournee(mainEl, Number(m[1]))],
   [/^#\/clients\/(\d+)$/, (m) => renderClient(mainEl, Number(m[1]))],
   [/^#\/siege(?:\/(\d{4}-\d{2})(?:\/(\d+|fin))?)?\/?$/, (m) => renderSiege(mainEl, m[1], m[2])],
   [/^#\/siege\/bilan(?:\/(\d{4}|inventaire(?:-\d+)?))?\/?$/, (m) => renderBilan(mainEl, m[1])],

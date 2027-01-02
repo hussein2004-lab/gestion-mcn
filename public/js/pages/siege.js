@@ -103,8 +103,8 @@ export function siegeTabs() {
     href: id !== 'operations' ? `#/siege/${id}` : active === id ? location.hash : lastPage,
     class: id === active ? 'on' : '', 'aria-current': id === active ? 'page' : null }, icon(ico), label));
 }
-export const siegeHead = (id, sub) => h('div', { class: 'page-head siege-head' },
-  h('div', {}, h('h1', {}, id === 'operations' ? 'Compte siège' : TABS.find(([k]) => k === id)[1]), h('div', { class: 'sub' }, sub)));
+export const siegeHead = (id, sub, side = null) => h('div', { class: 'page-head siege-head' },
+  h('div', {}, h('h1', {}, id === 'operations' ? 'Compte siège' : TABS.find(([k]) => k === id)[1]), h('div', { class: 'sub' }, sub)), side);
 
 
 // Page d'un sous-onglet : un panneau avec titre, contenu et boutons
@@ -229,21 +229,36 @@ export async function renderSiege(main, ym, part) {
     summary.replaceChildren(h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { for (const k of Object.keys(st)) st[k] = ''; reload(); } }, 'Effacer les filtres'), h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''} sur ${view.entries.length}, ${view.page.label.toLowerCase()}${view.period && view.page.from !== view.page.to ? ' (tous les mois compris)' : ''}.`, view.noSolde ? null : [' Solde de fin (toutes les lignes) : ', h('b', { class: 'num' }, fcfa(view.solde))]));
   }
 
-  // Calendrier des mois, une année à la fois, comme celui du cahier de jour : teinté = des opérations, trait orange = un arrêt pour inventaire
+  // Mois affiché en grand, ‹ › pour le précédent et le suivant ; un clic sur son nom ouvre la grille des mois de l'année
   const used = new Set(all.map((e) => e.date.slice(0, 7)));
-  const monthsEl = h('nav', { class: 'panel months', 'aria-label': 'Mois du compte siège' });
+  const monthsEl = h('div', { class: 'month-pop', role: 'dialog', 'aria-label': 'Choisir un mois', hidden: true });
   const drawMonths = (year) => monthsEl.replaceChildren(
-    h('div', { class: 'months-head' },
-      iconBtn('chevL', 'Année précédente', () => drawMonths(year - 1)), h('h2', {}, String(year)), iconBtn('chevR', 'Année suivante', () => drawMonths(year + 1)),
-      ym !== thisMonth || year !== Number(thisMonth.slice(0, 4)) ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => goHref(`#/siege/${thisMonth}`) }, 'Ce mois-ci') : null,
-      h('div', { class: 'months-legend' }, h('span', { class: 'lg-used' }, 'Avec des opérations'), h('span', { class: 'lg-inv' }, 'Inventaire'))),
-    h('div', { class: 'months-grid' }, MONTHS.map((name, i) => {
+    h('div', { class: 'month-pop-head' }, iconBtn('chevL', 'Année précédente', () => { drawMonths(year - 1); monthsEl.querySelector('.btn-icon').focus(); }), h('b', { 'aria-live': 'polite' }, String(year)),
+      iconBtn('chevR', 'Année suivante', () => { drawMonths(year + 1); monthsEl.querySelectorAll('.btn-icon')[1].focus(); })),
+    h('div', { class: 'month-pop-grid' }, MONTHS.map((name, i) => {
       const m = `${year}-${String(i + 1).padStart(2, '0')}`;
       const inv = hasInventory(m, inventories);
       const cls = ['month', used.has(m) ? 'used' : '', inv ? 'inv' : '', m === ym ? 'sel' : '', m === thisMonth ? 'now' : ''].filter(Boolean).join(' ');
-      return h('button', { type: 'button', class: cls, 'aria-current': m === ym ? 'date' : null, 'aria-label': `${name} ${year}${inv ? ', inventaire' : ''}`, onclick: () => goHref(`#/siege/${m}`) }, name);
-    })));
-  drawMonths(Number(ym.slice(0, 4)));
+      return h('button', { type: 'button', class: cls, 'aria-current': m === ym ? 'date' : null, 'aria-label': `${name} ${year}${used.has(m) ? ', avec des opérations' : ''}${inv ? ', inventaire' : ''}`, onclick: () => goHref(`#/siege/${m}`) }, name);
+    })),
+    h('div', { class: 'month-pop-legend' }, h('span', { class: 'lg-used' }, 'Avec des opérations'), h('span', { class: 'lg-inv' }, 'Inventaire')));
+  const monthBtn = h('button', { type: 'button', class: 'month-now', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', title: 'Choisir un autre mois', onclick: () => openMonths(monthsEl.hidden) },
+    h('span', {}, monthLabel(ym)), icon('down'));
+  const monthNav = h('div', { class: 'month-nav' },
+    ym !== thisMonth ? h('button', { type: 'button', class: 'btn btn-sm', onclick: () => goHref(`#/siege/${thisMonth}`) }, 'Ce mois-ci') : null,
+    iconBtn('chevL', `Mois précédent : ${monthLabel(prevYm)}`, () => goHref(`#/siege/${prevYm}`)), monthBtn,
+    iconBtn('chevR', `Mois suivant : ${monthLabel(shiftMonth(ym, 1))}`, () => goHref(`#/siege/${shiftMonth(ym, 1)}`)), monthsEl);
+  const outside = (e) => { if (!monthNav.contains(e.target)) openMonths(false); };
+  function openMonths(on) {
+    monthsEl.hidden = !on;
+    monthBtn.setAttribute('aria-expanded', String(on));
+    document.removeEventListener('mousedown', outside);
+    if (!on) return;
+    drawMonths(Number(ym.slice(0, 4)));
+    document.addEventListener('mousedown', outside);
+    monthsEl.querySelector('.month.sel')?.focus();
+  }
+  monthNav.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !monthsEl.hidden) { e.stopPropagation(); openMonths(false); monthBtn.focus(); } });
   // Date proposée à la saisie : aujourd'hui s'il est dans la partie affichée, sinon son premier jour
   const entryDate = today >= page.from && today <= page.to ? today : page.from;
 
@@ -263,8 +278,7 @@ export async function renderSiege(main, ym, part) {
     form: write ? entryForm(opts, (v) => (hasPeriod(fb.state) || v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate) : null });
 
   mount(main,
-    siegeHead('operations', `${page.label}${parts.length > 1 ? ` (du ${fdate(page.from)} au ${fdate(page.to)})` : ''}. ${monthView.noSolde ? 'Avant le solde initial : un versement saisi ici ne change pas le solde et compte dans le cahier du jour de sa saisie.' : 'Le solde précédent est repris automatiquement.'}`),
-    monthsEl,
+    siegeHead('operations', `${parts.length > 1 ? `${page.label}, du ${fdate(page.from)} au ${fdate(page.to)}. ` : ''}${monthView.noSolde ? 'Avant le solde initial : un versement saisi ici ne change pas le solde et compte dans le cahier du jour de sa saisie.' : 'Le solde précédent est repris automatiquement.'}`, monthNav),
     invBar,
     h('div', { class: 'siege-actions' }, entryBtn, filterBtn, reportButtons((_, format) => printSiege(filterList(fb.state), fb.state, viewOf(fb.state), format, rnotes))),
     entryBox, filterBox,

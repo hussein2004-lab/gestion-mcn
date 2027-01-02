@@ -11,6 +11,7 @@ const MAX = 50; // actions gardées par connexion
 // Tables suivies, de la plus parlante à la plus secondaire : la première touchée donne son nom à l'action
 const TABLES = {
   cities: 'ville', clients: 'client', siege_entries: 'ligne du compte siège', siege_inventories: 'arrêt pour inventaire', siege_depart: 'solde initial',
+  tournees: 'tournée', tournee_ops: 'versement de tournée',
   transactions: 'opération client', client_members: 'membre', employees: 'salarié', employee_ops: 'opération de salarié', employee_salaries: 'salaire',
   expenses: 'dépense', salary_withdrawals: 'retrait de salaire', daybook: 'cahier de jour', row_notes: 'note',
   cal_notes: 'note du calendrier', cal_categories: 'catégorie du calendrier', cal_groupes: 'groupe du calendrier',

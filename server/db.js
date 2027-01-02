@@ -237,6 +237,49 @@ if (!db.prepare('PRAGMA table_info(cities)').all().some((c) => c.name === 'direc
     .filter((c) => ['ISSIA', 'SAYWA', 'SAIOUA', 'SINFRA'].includes(c.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase()));
   for (const c of same.slice(1)) db.prepare('UPDATE cities SET direction=? WHERE id=?').run(same[0].id, c.id);
 }
+// Tournées : un agent passe dans les villes d'une même route et rapporte des versements. Ils comptent dans le cahier de jour
+// (versements clients) mais pas dans les comptes des clients. Une ville a une tournée ou aucune ; les villes d'une même
+// tournée sont superposées dans une colonne de la page Clients (remplace l'ancienne colonne cities.direction).
+if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tournees'").get()) {
+  db.exec('BEGIN');
+  try {
+    db.exec(`CREATE TABLE tournees (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE
+    );
+    CREATE TABLE tournee_ops (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tournee_id INTEGER NOT NULL REFERENCES tournees(id) ON DELETE RESTRICT,
+      date TEXT NOT NULL,
+      designation TEXT NOT NULL,
+      amount INTEGER NOT NULL CHECK (amount > 0),
+      created_by INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    );
+    CREATE INDEX idx_tourops_date ON tournee_ops(date);
+    CREATE INDEX idx_tourops_tour ON tournee_ops(tournee_id);`);
+    if (!db.prepare('PRAGMA table_info(cities)').all().some((c) => c.name === 'tournee_id')) db.exec('ALTER TABLE cities ADD COLUMN tournee_id INTEGER REFERENCES tournees(id)');
+    // Premier rangement : les trois tournées existantes, puis les villes déjà réunies dans une même direction
+    const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+    const cities = db.prepare('SELECT id, name, direction FROM cities ORDER BY position, name').all();
+    const free = new Set(cities);
+    const add = (name, list) => {
+      const id = db.prepare('INSERT INTO tournees(name) VALUES (?)').run(name).lastInsertRowid;
+      for (const c of list) { free.delete(c); db.prepare('UPDATE cities SET tournee_id=? WHERE id=?').run(id, c.id); }
+    };
+    const root = (c) => c.direction || c.id;
+    for (const name of ['ISSIA - SINFRA', 'DUEKOUE - GUIGLO', 'BOUAFLE']) {
+      const roots = [...free].filter((c) => name.split(' - ').includes(plain(c.name))).map(root);
+      const list = [...free].filter((c) => roots.includes(root(c)));
+      if (list.length) add(name, list);
+    }
+    for (const r of new Set([...free].map(root))) {
+      const list = [...free].filter((c) => root(c) === r);
+      if (list.length > 1) add(list.map((c) => c.name.toUpperCase()).join(' - '), list);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
 // Nomenclature spéciale d'une opération (identifiant pris dans le paramètre special_kinds)
 const txCols = db.prepare('PRAGMA table_info(transactions)').all().map((c) => c.name);
 if (!txCols.includes('kind')) db.exec('ALTER TABLE transactions ADD COLUMN kind TEXT');

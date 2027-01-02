@@ -401,27 +401,97 @@ api.get('/clients/overview', A.can('clients', 'read'), (req, res) => {
   res.json({ cities: out });
 });
 
-// Sort une ville de sa direction. Si c'est elle qui portait le groupe, la ville suivante prend le relais.
-function leaveDirection(id) {
-  const next = db.prepare('SELECT id FROM cities WHERE direction=? ORDER BY position, name').get(id);
-  if (next) {
-    db.prepare('UPDATE cities SET direction=? WHERE direction=?').run(next.id, id);
-    db.prepare('UPDATE cities SET direction=NULL WHERE id=?').run(next.id);
-  }
-  db.prepare('UPDATE cities SET direction=NULL WHERE id=?').run(id);
+// ---------- Tournées ----------
+// Le nom d'une tournée liste ses villes (« ISSIA - SINFRA »). Il suit les villes qu'on ajoute, retire ou renomme, et se change à la main.
+const nameParts = (name) => name.split(' - ').filter(Boolean);
+const sameName = (a, b) => a.toLocaleLowerCase('fr') === b.toLocaleLowerCase('fr');
+const getTournee = (id) => {
+  const t = db.prepare('SELECT * FROM tournees WHERE id=?').get(Number(id) || 0);
+  if (!t) throw httpError(404, 'Tournée introuvable');
+  return t;
+};
+function nameTournee(id, name) {
+  if (!name) throw httpError(400, 'Indiquez le nom de la tournée');
+  if (db.prepare('SELECT 1 FROM tournees WHERE name=? AND id<>?').get(name, id)) throw httpError(400, `La tournée « ${name} » existe déjà`);
+  db.prepare('UPDATE tournees SET name=? WHERE id=?').run(name, id);
 }
-// Met une ville dans la direction d'une autre (target vide : sa propre direction)
-function setDirection(id, target) {
-  const root = (c) => c.direction || c.id;
-  const city = db.prepare('SELECT * FROM cities WHERE id=?').get(Number(id));
+// target : id d'une tournée, 'nouvelle' (au nom de la ville) ou vide (aucune)
+function setTournee(cityId, target) {
+  const city = db.prepare('SELECT * FROM cities WHERE id=?').get(Number(cityId));
   if (!city) throw httpError(404, 'Ville introuvable');
-  if (!target) return leaveDirection(city.id);
-  const to = db.prepare('SELECT * FROM cities WHERE id=?').get(Number(target));
-  if (!to) throw httpError(400, 'Direction inconnue');
-  if (root(to) === root(city)) return;
-  leaveDirection(city.id);
-  db.prepare('UPDATE cities SET direction=? WHERE id=?').run(root(to), city.id);
+  const to = target && target !== 'nouvelle' ? getTournee(target) : null;
+  if (to ? to.id === city.tournee_id : !target && !city.tournee_id) return;
+  const from = city.tournee_id;
+  db.prepare('UPDATE cities SET tournee_id=NULL WHERE id=?').run(city.id);
+  if (from) {
+    const left = db.prepare('SELECT COUNT(*) n FROM cities WHERE tournee_id=?').get(from).n;
+    const used = db.prepare('SELECT 1 FROM tournee_ops WHERE tournee_id=? LIMIT 1').get(from);
+    if (!left && !used) db.prepare('DELETE FROM tournees WHERE id=?').run(from);
+    else {
+      // Une tournée qui a des versements garde toujours un nom
+      const rest = nameParts(getTournee(from).name).filter((p) => !sameName(p, city.name)).join(' - ');
+      if (left && rest && !db.prepare('SELECT 1 FROM tournees WHERE name=? AND id<>?').get(rest, from)) nameTournee(from, rest);
+    }
+  }
+  if (!target) return;
+  let id = to?.id;
+  if (to) {
+    if (!nameParts(to.name).some((p) => sameName(p, city.name))) nameTournee(to.id, `${to.name} - ${city.name}`.slice(0, 120));
+  } else {
+    if (db.prepare('SELECT 1 FROM tournees WHERE name=?').get(city.name)) throw httpError(400, `La tournée « ${city.name} » existe déjà : choisissez-la dans la liste`);
+    id = Number(db.prepare('INSERT INTO tournees(name) VALUES (?)').run(city.name).lastInsertRowid);
+  }
+  db.prepare('UPDATE cities SET tournee_id=? WHERE id=?').run(id, city.id);
 }
+api.get('/tournees', A.can('clients', 'read'), (req, res) => {
+  const cities = db.prepare('SELECT id, name, tournee_id FROM cities WHERE tournee_id IS NOT NULL ORDER BY position, name').all();
+  // Dans l'ordre des villes de la page Clients ; les tournées sans ville à la fin
+  const rank = (t) => { const i = cities.findIndex((c) => c.tournee_id === t.id); return i < 0 ? cities.length : i; };
+  res.json({
+    tournees: db.prepare('SELECT id, name FROM tournees ORDER BY name').all().sort((a, b) => rank(a) - rank(b))
+      .map((t) => ({ ...t, cities: cities.filter((c) => c.tournee_id === t.id).map((c) => c.name) })),
+    ops: db.prepare('SELECT id, tournee_id, date, designation, amount FROM tournee_ops ORDER BY date, id').all(),
+  });
+});
+api.patch('/tournees/:id', A.can('clients', 'write'), wrap((req, res) => {
+  nameTournee(getTournee(req.params.id).id, maj(req.body.name, 120));
+  res.json({ ok: true });
+}));
+api.delete('/tournees/:id', A.can('clients', 'write'), wrap((req, res) => {
+  const t = getTournee(req.params.id);
+  if (db.prepare('SELECT 1 FROM tournee_ops WHERE tournee_id=? LIMIT 1').get(t.id)) throw httpError(400, 'Cette tournée a des versements, comptés dans le cahier de jour : elle ne peut pas être supprimée');
+  tx(() => {
+    db.prepare('UPDATE cities SET tournee_id=NULL WHERE tournee_id=?').run(t.id);
+    db.prepare('DELETE FROM tournees WHERE id=?').run(t.id);
+  });
+  res.json({ ok: true });
+}));
+function tourOpFromBody(b) {
+  if (!isDate(b.date)) throw httpError(400, 'Date invalide');
+  const designation = maj(b.designation, 120);
+  if (!designation) throw httpError(400, 'Indiquez l’agent envoyé');
+  const amount = toAmount(b.amount);
+  if (!amount) throw httpError(400, 'Saisissez un montant');
+  return [getTournee(b.tournee_id).id, b.date, designation, amount];
+}
+const getTourOp = (id) => {
+  const o = db.prepare('SELECT * FROM tournee_ops WHERE id=?').get(id);
+  if (!o) throw httpError(404, 'Versement introuvable');
+  return o;
+};
+api.post('/tournees-operations', A.can('clients', 'write'), wrap((req, res) => {
+  const r = db.prepare('INSERT INTO tournee_ops(tournee_id,date,designation,amount,created_by) VALUES (?,?,?,?,?)').run(...tourOpFromBody(req.body), req.user.id);
+  res.json({ id: Number(r.lastInsertRowid) });
+}));
+api.patch('/tournees-operations/:id', A.can('clients', 'write'), wrap((req, res) => {
+  const old = getTourOp(req.params.id);
+  db.prepare('UPDATE tournee_ops SET tournee_id=?, date=?, designation=?, amount=? WHERE id=?').run(...tourOpFromBody({ ...old, ...req.body }), old.id);
+  res.json({ ok: true });
+}));
+api.delete('/tournees-operations/:id', A.can('clients', 'write'), wrap((req, res) => {
+  db.prepare('DELETE FROM tournee_ops WHERE id=?').run(getTourOp(req.params.id).id);
+  res.json({ ok: true });
+}));
 
 api.post('/cities', A.can('clients', 'write'), wrap((req, res) => {
   const name = maj(req.body.name, 60);
@@ -430,7 +500,7 @@ api.post('/cities', A.can('clients', 'write'), wrap((req, res) => {
   const pos = db.prepare('SELECT COALESCE(MAX(position),0)+1 p FROM cities').get().p;
   const id = tx(() => {
     const newId = Number(db.prepare('INSERT INTO cities(name,position) VALUES (?,?)').run(name, pos).lastInsertRowid);
-    if (req.body.direction) setDirection(newId, req.body.direction);
+    if (req.body.tournee) setTournee(newId, req.body.tournee);
     return newId;
   });
   res.json({ id });
@@ -448,9 +518,15 @@ api.patch('/cities/:id', A.can('clients', 'write'), wrap((req, res) => {
   if (req.body.name !== undefined) {
     const name = maj(req.body.name, 60);
     if (!name) throw httpError(400, 'Nom de ville requis');
-    db.prepare('UPDATE cities SET name=? WHERE id=?').run(name, req.params.id);
+    const old = db.prepare('SELECT * FROM cities WHERE id=?').get(req.params.id);
+    if (!old) throw httpError(404, 'Ville introuvable');
+    tx(() => {
+      db.prepare('UPDATE cities SET name=? WHERE id=?').run(name, old.id);
+      const t = old.tournee_id && getTournee(old.tournee_id);
+      if (t && nameParts(t.name).some((p) => sameName(p, old.name))) nameTournee(t.id, nameParts(t.name).map((p) => (sameName(p, old.name) ? name : p)).join(' - '));
+    });
   }
-  if (req.body.direction !== undefined) tx(() => setDirection(req.params.id, req.body.direction));
+  if (req.body.tournee !== undefined) tx(() => setTournee(req.params.id, req.body.tournee));
   if (req.body.position !== undefined) db.prepare('UPDATE cities SET position=? WHERE id=?').run(Number(req.body.position) || 0, req.params.id);
   res.json({ ok: true });
 }));
@@ -458,7 +534,7 @@ api.delete('/cities/:id', A.can('clients', 'write'), wrap((req, res) => {
   const n = db.prepare('SELECT COUNT(*) c FROM clients WHERE city_id=?').get(req.params.id).c;
   if (n) throw httpError(400, `Impossible : ${n} client(s) sont rattachés à cette ville. Déplacez-les ou supprimez-les d'abord.`);
   tx(() => {
-    leaveDirection(Number(req.params.id));
+    setTournee(req.params.id, null);
     db.prepare('DELETE FROM cities WHERE id=?').run(req.params.id);
   });
   res.json({ ok: true });
@@ -940,6 +1016,7 @@ function dailyNets(upTo) {
   const add = (rows, sign) => rows.forEach((r) => { map[r.date] = (map[r.date] || 0) + sign * r.total; });
   add(q('SELECT date, total_factures AS total FROM daybook WHERE date <= ?'), 1);
   add(q("SELECT date, SUM(amount) total FROM transactions WHERE type='versement' AND date <= ? GROUP BY date"), 1);
+  add(q('SELECT date, SUM(amount) total FROM tournee_ops WHERE date <= ? GROUP BY date'), 1);
   add(q('SELECT date, SUM(amount) total FROM expenses WHERE date <= ? GROUP BY date'), -1);
   add(q('SELECT date, SUM(amount) total FROM salary_withdrawals WHERE date <= ? GROUP BY date'), -1);
   add(q("SELECT date, SUM(amount) total FROM transactions WHERE type='retrait' AND date <= ? GROUP BY date"), -1);
@@ -955,7 +1032,7 @@ function cahier(date) {
   for (const [d, v] of Object.entries(nets)) if (d < date) previous += v;
   const prevDay = db.prepare(`SELECT MAX(date) d FROM (
       SELECT date FROM daybook WHERE date < ?1 UNION SELECT date FROM transactions WHERE type IN ('versement','retrait') AND date < ?1
-      UNION SELECT date FROM expenses WHERE date < ?1 UNION SELECT date FROM salary_withdrawals WHERE date < ?1
+      UNION SELECT date FROM tournee_ops WHERE date < ?1 UNION SELECT date FROM expenses WHERE date < ?1 UNION SELECT date FROM salary_withdrawals WHERE date < ?1
       UNION SELECT date FROM employee_ops WHERE type IN ('avance','bon') AND date < ?1
       UNION SELECT COALESCE(cahier_date, date) FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) < ?1)`).get(date).d;
 
@@ -964,6 +1041,9 @@ function cahier(date) {
       FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id LEFT JOIN client_members m ON m.id=t.member_id
       WHERE t.type=? AND t.date=? ORDER BY t.id`).all(type, date);
   const versements = clientLines('versement');
+  // Versements rapportés des tournées : avec ceux des clients, sans toucher à leurs comptes
+  const tournees = db.prepare(`SELECT o.id, o.amount, o.designation, o.created_at, t.id AS tournee_id, t.name AS tournee
+      FROM tournee_ops o JOIN tournees t ON t.id=o.tournee_id WHERE o.date=? ORDER BY o.id`).all(date);
   // Retraits espèces des clients : leur propre rubrique
   const retraits = clientLines('retrait');
   const expenses = db.prepare('SELECT * FROM expenses WHERE date=? ORDER BY id').all(date);
@@ -978,11 +1058,11 @@ function cahier(date) {
   for (const r of [...bank, ...bankMoved]) r.avant_solde = beforeDepart(r, dep);
   const sum = (a) => a.reduce((x, r) => x + r.amount, 0);
   const totals = {
-    factures: book.total_factures, versements: sum(versements), depenses: sum(expenses),
+    factures: book.total_factures, versements: sum(versements) + sum(tournees), depenses: sum(expenses),
     salaires: sum(salaries) + sum(avances), retraits: sum(retraits), banque: sum(bank), precedent: previous,
   };
   totals.fond = totals.factures + totals.versements - totals.depenses - totals.salaires - totals.retraits - totals.banque + totals.precedent;
-  return { date, previous_date: prevDay, book, versements, expenses, salaries, retraits, avances, bank, bank_moved: bankMoved, totals };
+  return { date, previous_date: prevDay, book, versements, tournees, expenses, salaries, retraits, avances, bank, bank_moved: bankMoved, totals };
 }
 
 api.get('/cahier/:date', A.can('cahier', 'read'), wrap((req, res) => {
@@ -1009,7 +1089,8 @@ api.get('/cahier-mois/:ym', A.can('cahier', 'read'), wrap((req, res) => {
   const sum = (sql) => db.prepare(sql).get(first, last).t || 0;
   const totals = {
     factures: sum('SELECT SUM(total_factures) t FROM daybook WHERE date BETWEEN ? AND ?'),
-    versements: sum("SELECT SUM(amount) t FROM transactions WHERE type='versement' AND date BETWEEN ? AND ?"),
+    versements: sum("SELECT SUM(amount) t FROM transactions WHERE type='versement' AND date BETWEEN ? AND ?")
+      + sum('SELECT SUM(amount) t FROM tournee_ops WHERE date BETWEEN ? AND ?'),
     depenses: sum('SELECT SUM(amount) t FROM expenses WHERE date BETWEEN ? AND ?'),
     salaires: sum('SELECT SUM(amount) t FROM salary_withdrawals WHERE date BETWEEN ? AND ?')
       + sum("SELECT SUM(amount) t FROM employee_ops WHERE type IN ('avance','bon') AND date BETWEEN ? AND ?"),
@@ -1038,11 +1119,12 @@ api.get('/cahier-mois/:ym', A.can('cahier', 'read'), wrap((req, res) => {
 // Chaque sorte de ligne a sa page d'origine (premier module), qui donne accès à toutes ses notes.
 // Via le cahier seulement, on n'atteint que les lignes que le cahier montre.
 const NOTE_KINDS = {
-  client: ['clients'], tx: ['clients', 'cahier'], siege: ['siege', 'cahier'],
+  client: ['clients'], tournee: ['clients', 'cahier'], tx: ['clients', 'cahier'], siege: ['siege', 'cahier'],
   depense: ['cahier'], salaire: ['cahier'], factures: ['cahier'], user: ['users'],
   employe: ['salaries'], salop: ['salaries', 'cahier'],
 };
 const CAHIER_ROWS = {
+  tournee: 'SELECT CAST(id AS TEXT) FROM tournee_ops',
   tx: "SELECT CAST(id AS TEXT) FROM transactions WHERE type IN ('versement','retrait')",
   siege: "SELECT 'e' || id FROM siege_entries WHERE nature='versement' AND unpaid=0",
   salop: "SELECT CAST(id AS TEXT) FROM employee_ops WHERE type IN ('avance','bon')",
@@ -1098,6 +1180,9 @@ api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
   db.prepare(`SELECT t.id, t.date, t.amount, t.designation, c.id AS client_id, c.name AS client, m.name AS member FROM transactions t
               JOIN clients c ON c.id=t.client_id LEFT JOIN client_members m ON m.id=t.member_id WHERE t.type='versement' AND t.date BETWEEN ? AND ?`).all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'versement', designation: clientLine(r), client_id: r.client_id, amount: r.amount }));
+  db.prepare(`SELECT o.id, o.date, o.amount, o.designation, t.id AS tournee_id, t.name AS tournee FROM tournee_ops o
+              JOIN tournees t ON t.id=o.tournee_id WHERE o.date BETWEEN ? AND ?`).all(from, to)
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'versement', tournee_id: r.tournee_id, designation: `Tournée ${r.tournee} · ${r.designation}`, amount: r.amount }));
   db.prepare('SELECT id, date, category, designation, amount FROM expenses WHERE date BETWEEN ? AND ?').all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'depense', category: r.category, designation: r.designation, amount: r.amount }));
   db.prepare('SELECT id, date, designation, amount, red FROM salary_withdrawals WHERE date BETWEEN ? AND ?').all(from, to)
@@ -1340,6 +1425,7 @@ api.get('/designations', (req, res) => {
     GROUP BY designation COLLATE NOCASE ORDER BY n DESC, d LIMIT 300`).all().map((r) => maj(r.d)).filter((d, i, all) => all.indexOf(d) === i);
   res.json({
     client: A.allows(req, 'clients', 'read') ? list('transactions', "type='autre' AND designation<>'Autre' AND COALESCE(kind,'') NOT IN ('impaye','frais_impaye')") : [],
+    tournee: A.allows(req, 'clients', 'read') ? list('tournee_ops', '1') : [],
     siege: A.allows(req, 'siege', 'read') ? list('siege_entries', "nature='autre'") : [],
     depense: A.allows(req, 'cahier', 'read') ? list('expenses', '1') : [],
     motif: A.allows(req, 'salaries', 'read') ? list('employee_ops', "designation NOT LIKE 'Surplus d’avance%'") : [],

@@ -889,13 +889,13 @@ a.moved-tag:hover { text-decoration: none; filter: brightness(.97); }
 .slip-line.moved-out .amount { text-decoration: line-through; }
 .nature-cell { display: inline-flex; align-items: center; gap: 0; white-space: nowrap; }
 .nature-cell .moved-tag { margin-left: 6px; }
-/* Une colonne par direction, ses villes superposées ; les colonnes passent à la ligne, sans défilement de côté */
+/* Une colonne par tournée, ses villes superposées ; les colonnes passent à la ligne, sans défilement de côté */
 .cities { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
 .direction { display: grid; gap: 12px; align-content: start; }
 .direction > * { min-width: 0; }
 .direction-head { display: flex; align-items: center; gap: 6px; padding: 2px 4px; font-size: var(--fs-sm); font-weight: 700; color: var(--ink-2); }
 .direction-head svg { flex: none; width: 16px; height: 16px; color: var(--primary); }
-.direction-head span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.direction-head :is(a, span) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Cartes de ville : rien de coupé */
 .cities { gap: 12px; }
 .cities .city-head { gap: 8px; padding: 10px 8px 10px 10px; }
@@ -1322,27 +1322,32 @@ table.grid tr[data-v] > td.xsel { box-shadow: inset 0 0 0 2px var(--focus); back
 .tab-foot { display: flex; justify-content: flex-end; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--line-strong); background: var(--head); }
 .tab-table { border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; }
 .bilan-out { margin-left: auto; }
-.months { padding: 16px 18px 18px; margin-bottom: 16px; }
-.months-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 14px; }
-.months-head h2 { font-size: 1.375rem; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 62px; text-align: center; }
-.months-head .btn-icon { width: 38px; height: 38px; border: 1px solid var(--line-strong); color: var(--ink-2); }
-.months-head .btn-icon svg { width: 20px; height: 20px; }
-.months-head .btn-sm { height: 38px; padding: 0 14px; margin-left: 8px; font-size: var(--fs-sm); }
-.months-legend { margin-left: auto; display: flex; gap: 18px; font-size: var(--fs-sm); color: var(--ink-2); }
-.months-legend span { display: flex; align-items: center; gap: 7px; }
-.months-legend span::before { content: ''; width: 18px; height: 14px; border-radius: 4px; }
+/* Mois du compte siège : son nom en grand, la grille de l'année s'ouvre dessous */
+.month-nav { position: relative; display: flex; align-items: center; gap: 4px; }
+.month-nav > .btn-sm { margin-right: 8px; }
+.month-nav > .btn-icon { width: 44px; height: 44px; color: var(--ink-2); }
+.month-nav > .btn-icon svg { width: 24px; height: 24px; }
+.month-now { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 300px; padding: 4px 14px; border: 0; border-radius: 12px; background: none; color: #0A4F5A; font-family: var(--display); font-size: 2.125rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.15; white-space: nowrap; cursor: pointer; }
+.month-now:hover, .month-now[aria-expanded="true"] { background: #DCEFF2; }
+.month-now svg { flex: none; width: 20px; height: 20px; color: var(--primary); }
+.month-pop { position: absolute; z-index: 30; top: calc(100% + 6px); right: 0; width: min(380px, calc(100vw - 28px)); padding: 14px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
+.month-pop[hidden] { display: none; }
+.month-pop-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.month-pop-head b { font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+.month-pop-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.month-pop-legend { display: flex; gap: 16px; margin-top: 12px; font-size: var(--fs-xs); color: var(--ink-2); }
+.month-pop-legend span { display: flex; align-items: center; gap: 7px; }
+.month-pop-legend span::before { content: ''; width: 16px; height: 12px; border-radius: 4px; }
 .lg-used::before { background: #D3EDF1; border: 1px solid #8CC9D2; }
 .lg-inv::before { height: 5px !important; background: #F08A1C; }
-.months-grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 8px; }
-.month { position: relative; overflow: hidden; height: 52px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: #F8FAFC; color: var(--ink-2); font: inherit; font-size: var(--fs-md); font-weight: 600; cursor: pointer; transition: background .12s, border-color .12s; }
+.month { position: relative; overflow: hidden; height: 40px; padding: 0 4px; border: 1px solid var(--line-strong); border-radius: 10px; background: #F8FAFC; color: var(--ink-2); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; transition: background .12s, border-color .12s; }
 .month:hover { background: #E6F2F5; border-color: var(--primary); color: var(--ink); }
 .month.used { background: #D3EDF1; border-color: #8CC9D2; color: #0A4F5A; font-weight: 700; }
 .month.used:hover { background: #BFE4EA; }
 .month.now { border: 2px solid var(--primary); }
 .month.sel { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 800; box-shadow: 0 6px 14px -7px rgba(14, 138, 154, .9); }
 .month.inv::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: #F08A1C; }
-@media (max-width: 1250px) { .months-grid { grid-template-columns: repeat(6, 1fr); } }
-@media (max-width: 640px) { .months-grid { grid-template-columns: repeat(3, 1fr); } .months-legend { margin-left: 0; flex-basis: 100%; } }
+@media (max-width: 640px) { .month-nav { width: 100%; flex-wrap: wrap; } .month-nav > .btn-sm { order: 1; flex: 1 1 100%; margin: 4px 0 0; } .month-now { flex: 1; min-width: 0; padding-inline: 4px; font-size: 1.625rem; } .month-pop { left: 0; width: auto; } }
 
 /* Case « Nouvelle opération » : blanche et calme, un champ après l'autre, bouton en bas à droite */
 .op-box { position: relative; margin-bottom: 16px; background: var(--surface); border: 2px solid #4FA9B6; border-radius: var(--r-lg); box-shadow: 0 16px 34px -20px rgba(31, 42, 55, .5); }
@@ -1720,7 +1725,6 @@ table.sheet .amount { white-space: nowrap; }
   .day-nav { flex-wrap: wrap; }
   .day-nav .input { flex: 1 1 140px; width: auto; min-width: 140px; }
   .day-nav > .btn { flex: 1 1 100%; }
-  .month { font-size: .9rem; }
   .cj-head { flex-wrap: wrap; row-gap: 2px; }
   .cj-head h2 { flex: 1 1 auto; }
   .cj-head .total { margin-left: auto; }
@@ -1809,7 +1813,6 @@ table.sheet .amount { white-space: nowrap; }
 .sal-panel > .panel-head h2 { flex: 1 1 200px; }
 @media (min-width: 641px) and (max-width: 780px) {
   .topbar .nav a { font-size: .84rem; padding-inline: 6px; }
-  .month { font-size: .9rem; }
   .small-page .row-actions .btn > span { display: none; }
   table.grid:is(.client-ops, .stack-sm) :is(th, td) { padding-inline: 5px; }
   table.grid:is(.client-ops, .stack-sm) .note-btn { padding-inline: 5px; }
@@ -1848,7 +1851,6 @@ table.sheet .amount { white-space: nowrap; }
   .tab-body { padding-inline: 10px; }
   .client-title, .client-meta { overflow-wrap: anywhere; min-width: 0; }
   .month { font-size: .8rem; padding: 0 1px; }
-  .months-grid { gap: 5px; }
   .main .filters-q .input, .main .quick-add .input, .day-nav select.input { font-size: .8125rem; }
   .main .filters-q .input { padding-right: 4px; letter-spacing: -.01em; }
   .main .quick-add .input { padding-inline: 7px; }
@@ -1884,3 +1886,62 @@ table.sheet .amount { white-space: nowrap; }
 .drag-src td { opacity: .4; }
 .drag-ghost { position: fixed; top: 0; left: 0; z-index: 9000; max-width: 260px; padding: 9px 14px; border-radius: 10px; background: var(--surface); color: var(--ink); border: 2px solid var(--primary); box-shadow: 0 10px 26px rgba(15, 30, 45, .25); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
 .city.drop-here { outline: 3px solid var(--tint); outline-offset: 2px; }
+
+/* ---------- Tournées : barre à droite de la page Clients ---------- */
+.with-tours { display: flex; align-items: flex-start; gap: 22px; }
+.with-tours-main { flex: 1; min-width: 0; }
+.main:has(> .with-tours) { max-width: 1900px; }
+.tour-bar { position: sticky; top: 92px; flex: none; width: min(var(--tour-w, 350px), 60vw); background: var(--surface); border: 2px solid var(--frame); border-radius: var(--r-md); box-shadow: var(--shadow-card); container-type: inline-size; }
+/* Bord gauche : on le tire pour étirer la barre */
+.tour-grip { position: absolute; z-index: 2; left: -12px; top: 0; bottom: 0; width: 20px; cursor: ew-resize; touch-action: none; }
+.tour-grip::after { content: ''; position: absolute; left: 8px; top: 50%; width: 5px; height: 52px; margin-top: -26px; border-radius: 3px; background: #8FA3B8; }
+.tour-grip:is(:hover, :focus-visible)::after, .tour-resizing .tour-grip::after { background: var(--primary); height: 76px; margin-top: -38px; }
+.tour-grip:focus-visible { outline: none; }
+.tour-resizing { cursor: ew-resize; user-select: none; }
+.tour-head { display: flex; align-items: center; gap: 10px; padding: 12px 10px 12px 18px; border-bottom: 1px solid var(--line-strong); background: var(--head); border-radius: 12px 12px 0 0; }
+.tour-head h2 { flex: 1; font-size: 1.1875rem; font-weight: 800; }
+.tour-body { max-height: calc(100vh - 170px); overflow-y: auto; padding: 14px 18px 18px; }
+.tour-body .siege-actions { gap: 8px; }
+.tour-body .siege-actions > .btn { flex: 1 1 auto; height: 40px; padding: 0 12px; font-size: var(--fs-sm); }
+.tour-body .filters-out { flex: 1 1 100%; margin: 0; gap: 8px; }
+.tour-body .out-btn { flex: 1 1 0; justify-content: center; height: 38px; padding: 0 6px; gap: 6px; font-size: var(--fs-sm); }
+.tour-body .zone-head { padding: 10px 14px; }
+.tour-body .op-form { gap: 14px; padding: 14px; }
+.tour-body .op-row { gap: 12px; }
+.tour-body .op-row > .field { flex: 1 1 200px; margin: 0; }
+.tour-body .filters > *, .tour-body .filters-period > .select { flex: 1 1 100%; }
+.tour-body .filters-date { flex: 1 1 130px; }
+.tour-body .filters-date .date-box { flex: 1; width: auto; }
+.tour-body .siege-filter .filters { padding-inline: 14px; }
+.tour-item + .tour-item { margin-top: 20px; }
+/* Le nom de la tournée se lit comme une route : ses étapes reliées par un trait */
+.tour-name { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.tour-name a { display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; min-width: 0; font-weight: 800; color: var(--ink); text-decoration: none; }
+.tour-name a:hover { color: var(--link); text-decoration: underline; }
+.tour-stop + .tour-stop::before { content: ''; display: inline-block; width: 16px; height: 3px; margin: 0 7px; border-radius: 2px; background: var(--yellow); vertical-align: middle; }
+.tour-name .num { flex: none; font-weight: 800; color: var(--credit); }
+.tour-lines { margin: 6px 0 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
+.tour-lines li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+.tour-lines li > :nth-child(2) { overflow-wrap: anywhere; }
+.tour-lines .num, .tour-lines time { font-variant-numeric: tabular-nums; }
+.tour-lines time, .tour-none { color: var(--muted); }
+.tour-none { margin: 4px 0 0; font-size: var(--fs-sm); }
+.tour-sum { margin: 0 0 14px; font-size: var(--fs-sm); color: var(--ink-2); }
+/* Rétractée : une bande étroite avec son nom */
+.tour-bar.closed { width: 46px; }
+.tour-open { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; min-height: 190px; padding: 14px 0; border: 0; border-radius: 12px; background: var(--head); color: var(--ink); font: inherit; font-weight: 800; cursor: pointer; }
+.tour-open span { writing-mode: vertical-rl; }
+.tour-open:hover { background: #DCEFF2; }
+.tour-open svg { width: 20px; height: 20px; color: var(--primary); }
+.tag.tournee { background: #FFF1D6; color: #7A4F00; }
+.tour-page { max-width: 1000px; }
+/* Écran étroit : la barre passe au-dessus des villes, sur toute la largeur */
+@media (max-width: 1000px) {
+  .with-tours { flex-direction: column; align-items: stretch; gap: 16px; }
+  .with-tours-main { order: 2; width: 100%; }
+  .tour-bar, .tour-bar.closed { position: static; width: 100%; }
+  .tour-grip { display: none; }
+  .tour-body { max-height: none; }
+  .tour-open { flex-direction: row; min-height: 48px; padding: 0 16px; }
+  .tour-open span { writing-mode: horizontal-tb; }
+}

@@ -4,6 +4,7 @@ import { mount,
   rowNotes, noteHead, noteCell, money, foldBtn, eyeAmount } from '../core.js';
 import { filterBar, filterHead, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
 import { editClient, promoteBtn, txFields, membersEditor, memberSelect, chosenMember } from './client.js';
+import { tourBar } from './tournees.js';
 import { dragClients } from '../drag-client.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 
@@ -30,7 +31,8 @@ const totalPill = (name, cls, text) => secret(name, name, `money-pill ${cls}`, t
 
 export async function renderClients(main) {
   if (!document.querySelector('.cities')) shownOne.clear(); // on revient sur la page : tout est de nouveau caché
-  const [{ cities }, notes] = await Promise.all([GET('/clients/overview'), rowNotes('client')]);
+  const [{ cities }, notes, tours] = await Promise.all([GET('/clients/overview'), rowNotes('client'), GET('/tournees')]);
+  const { tournees } = tours;
   const write = canWrite('clients');
   const reload = () => renderClients(main);
 
@@ -45,15 +47,15 @@ export async function renderClients(main) {
 
   const addCity = () => {
     const input = h('input', { class: 'input maj', required: true, autofocus: true });
-    const dir = directionSelect(cities);
+    const tour = tourSelect(tournees, 'nouvelle');
     modal({
       title: 'Ajouter une ville',
       body: [h('label', { class: 'field' }, h('span', {}, 'Nom de la ville'), input),
-        cities.length ? h('label', { class: 'field' }, h('span', {}, 'Direction'), dir) : null],
+        h('label', { class: 'field' }, h('span', {}, 'Tournée'), tour)],
       actions: [{ label: 'Annuler' }, { label: 'Ajouter la ville', class: 'btn-primary', submit: true, onClick: async (close) => {
         const name = input.value.trim();
         if (!name) return input.focus();
-        if (await attempt(() => POST('/cities', { name, direction: Number(dir.value) || null }), `Ville « ${name} » ajoutée`)) {
+        if (await attempt(() => POST('/cities', { name, tournee: tour.value || null }), `Ville « ${name} » ajoutée`)) {
           sessionStorage.setItem('showCity', name); // la nouvelle ville sera amenée à l'écran
           close(); reload();
         }
@@ -89,12 +91,10 @@ export async function renderClients(main) {
 
     // Pendant une recherche ou un filtre d'opérations, on ne garde que les villes concernées
     const visible = q || pick ? shown.filter((c) => [...c.clients, ...c.small].some(match)) : shown;
-    // Une colonne par direction ; le nom de la direction s'affiche dès que des villes sont regroupées
-    const grouped = cities.some((c) => c.direction);
-    const panelOf = (city) => cityPanel(city, cities, match, write, reload, Boolean(q || st.status || pick), pick, st, notes);
-    const names = Object.fromEntries(directionsOf(cities).map((d) => [d.id, d.name]));
-    grid.replaceChildren(...directionsOf(visible).map((d) => h('div', { class: 'direction' },
-      grouped ? h('h2', { class: 'direction-head' }, icon('pin'), h('span', {}, `Direction ${names[d.id]}`)) : null,
+    const panelOf = (city) => cityPanel(city, cities, match, write, reload, Boolean(q || st.status || pick), pick, st, notes, tournees);
+    const names = Object.fromEntries(tournees.map((t) => [t.id, t.name]));
+    grid.replaceChildren(...columnsOf(visible).map((d) => h('div', { class: 'direction' },
+      tournees.length ? h('h2', { class: 'direction-head' }, d.tour ? [icon('pin'), h('a', { href: `#/clients/tournees/${d.tour}`, title: 'Ouvrir la tournée' }, `Tournée ${names[d.tour]}`)] : h('span', { class: 'muted' }, 'Sans tournée')) : null,
       d.cities.map(panelOf))));
     if ((q || pick) && !visible.length) grid.replaceChildren(h('div', { class: 'panel empty', style: { gridColumn: '1/-1' } },
       h('strong', {}, 'Aucun client ne correspond'), pick ? 'Aucune opération pour ces filtres.' : `« ${st.q} »`));
@@ -142,7 +142,9 @@ export async function renderClients(main) {
     opsEl.replaceChildren(opsPanel(data, st, txNotes));
   }
 
-  mount(main,
+  const content = h('div', { class: 'with-tours-main' });
+  mount(main, h('div', { class: 'with-tours' }, content, tourBar(tours, write)));
+  mount(content,
     h('div', { class: 'page-head' },
       h('div', {}, h('h1', {}, 'Clients'), h('div', { class: 'sub' }, 'Dettes et avoirs des clients, ville par ville.',
         write && cities.length > 1 ? ' Pour changer un client de ville, maintenez l’appui sur son nom puis glissez-le.' : null)),
@@ -160,37 +162,35 @@ export async function renderClients(main) {
   }
 }
 
-// ---------- Directions : une colonne par direction, ses villes superposées ----------
-// Les colonnes suivent l'ordre des villes ; une direction porte le nom de sa première ville.
-function directionsOf(cities) {
+// ---------- Une colonne par tournée, ses villes superposées ; une ville sans tournée a sa propre colonne ----------
+// Les colonnes suivent l'ordre des villes.
+function columnsOf(cities) {
   const groups = new Map();
   for (const c of cities) {
-    const k = c.direction || c.id;
+    const k = c.tournee_id ? `t${c.tournee_id}` : `c${c.id}`;
     groups.set(k, [...(groups.get(k) || []), c]);
   }
-  return [...groups].map(([id, list]) => ({ id, name: list[0].name, cities: list }));
+  return [...groups.values()].map((list) => ({ tour: list[0].tournee_id, cities: list }));
 }
-const directionSelect = (cities, city = null) => h('select', { class: 'select input', 'aria-label': 'Direction' },
-  h('option', { value: '' }, 'Seule, dans sa propre colonne'),
-  directionsOf(cities).map((d) => ({ ...d, others: d.cities.filter((c) => c.id !== city?.id) })).filter((d) => d.others.length)
-    .map((d) => h('option', { value: d.others[0].id, selected: Boolean(city) && d.cities.some((c) => c.id === city.id) },
-      `Avec ${d.others.map((c) => c.name).join(', ')}`)));
+const tourSelect = (tournees, value) => h('select', { class: 'select input', 'aria-label': 'Tournée' },
+  [['nouvelle', 'Créer une nouvelle tournée'], ...tournees.map((t) => [String(t.id), t.name]), ['', 'Aucune tournée']]
+    .map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
 
-function directionDialog(city, cities, reload) {
-  const sel = directionSelect(cities, city);
+function tourDialog(city, tournees, reload) {
+  const sel = tourSelect(tournees, city.tournee_id ? String(city.tournee_id) : '');
   modal({
-    title: `Direction de ${city.name}`,
-    body: [h('label', { class: 'field' }, h('span', {}, 'Placer cette ville'), sel),
-      h('p', { class: 'xs muted', style: { margin: 0 } }, 'Les villes d’une même direction sont superposées dans la même colonne.')],
+    title: `Tournée de ${city.name}`,
+    body: [h('label', { class: 'field' }, h('span', {}, 'Tournée'), sel),
+      h('p', { class: 'xs muted', style: { margin: 0 } }, 'Les villes d’une même tournée sont superposées dans la même colonne. Les versements déjà saisis restent dans leur tournée.')],
     actions: [{ label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
-      if (await attempt(() => PATCH(`/cities/${city.id}`, { direction: Number(sel.value) || null }), 'Direction enregistrée')) { close(); reload(); }
+      if (await attempt(() => PATCH(`/cities/${city.id}`, { tournee: sel.value || null }), 'Tournée enregistrée')) { close(); reload(); }
     } }],
   });
 }
 
 // Déplacements proposés dans le menu d'une ville : monter / descendre dans sa colonne, colonne à gauche / à droite
 function moveItems(city, cities, reload) {
-  const dirs = directionsOf(cities);
+  const dirs = columnsOf(cities);
   const d = dirs.findIndex((x) => x.cities.includes(city));
   const i = dirs[d].cities.indexOf(city);
   const swap = (list, a, b) => { const l = [...list]; [l[a], l[b]] = [l[b], l[a]]; return l; };
@@ -518,7 +518,7 @@ function balanceCell(b) {
   return h('td', { class: 'r amount muted' }, '0', h('span', { class: 'pill solde' }, 'Soldé'));
 }
 
-function cityPanel(city, cities, match, write, reload, filtered, pick = null, st = {}, notes = {}) {
+function cityPanel(city, cities, match, write, reload, filtered, pick = null, st = {}, notes = {}, tournees = []) {
   const clients = city.clients.filter(match);
   const smallMatch = city.small.filter(match);
   // Avec un filtre d'opérations, les montants sont ceux des opérations retenues (et non les soldes)
@@ -530,7 +530,7 @@ function cityPanel(city, cities, match, write, reload, filtered, pick = null, st
       const name = await promptDialog('Renommer la ville', 'Nouveau nom', city.name);
       if (name && name !== city.name) await attempt(() => PATCH(`/cities/${city.id}`, { name }), 'Ville renommée') && reload();
     } },
-    cities.length > 1 ? { label: 'Changer de direction', onClick: () => directionDialog(city, cities, reload) } : null,
+    { label: 'Changer de tournée', onClick: () => tourDialog(city, tournees, reload) },
     ...moveItems(city, cities, reload),
     { label: 'Supprimer la ville', danger: true, onClick: async () => {
       if (await confirmDialog('Supprimer la ville', `Supprimer « ${city.name} » ? Seule une ville sans client peut être supprimée.`))
