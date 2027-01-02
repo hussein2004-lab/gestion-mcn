@@ -1,6 +1,6 @@
 {
-  "name": "Calendrier",
-  "short_name": "Calendrier",
+  "name": "Agenda",
+  "short_name": "Agenda",
   "description": "Commandes, chèques, rendez-vous et rappels.",
   "lang": "fr",
   "id": "./",

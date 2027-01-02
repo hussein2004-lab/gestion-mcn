@@ -126,7 +126,7 @@ Une action est refusée si ses données ont été modifiées entre-temps par que
 
 ## Droits
 
-Le gérant a tous les droits. Chaque sous-admin reçoit, pour Clients, Compte siège, Cahier de jour, Salariés et Calendrier : aucun accès, lecture ou écriture,
+Le gérant a tous les droits. Chaque sous-admin reçoit, pour Clients, Compte siège, Cahier de jour, Salariés et Agenda : aucun accès, lecture ou écriture,
 plus deux options : gérer les sous-admins et modifier les nomenclatures (FACS, FRCC, libellé des versements).
 Un sous-admin ne peut jamais donner plus de droits qu'il n'en a.
 

@@ -5,5 +5,5 @@ window.calendrierMode = () => ({ droit: hasWrite('calendrier'), ecriture: canWri
 
 // Le calendrier (ancien planning MCN) s'affiche en pleine page sous le header
 export function renderCalendrier(main) {
-  mount(main, h('iframe', { class: 'cal-frame', src: '/calendrier/', title: 'Calendrier' }));
+  mount(main, h('iframe', { class: 'cal-frame', src: '/calendrier/', title: 'Agenda' }));
 }

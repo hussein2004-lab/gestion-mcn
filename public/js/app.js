@@ -245,7 +245,7 @@ const NAV = [
   { href: '#/siege', label: 'Compte siège', icon: 'bank', match: /^#\/siege/, perm: 'siege' },
   { href: '#/cahier', label: 'Cahier de jour', icon: 'book', match: /^#\/cahier/, perm: 'cahier' },
   { href: '#/salaries', label: 'Salariés', icon: 'cash', match: /^#\/salaries/, perm: 'salaries' },
-  { href: '#/calendrier', label: 'Calendrier', icon: 'calendar', match: /^#\/calendrier/, perm: 'calendrier' },
+  { href: '#/calendrier', label: 'Agenda', icon: 'calendar', match: /^#\/calendrier/, perm: 'calendrier' },
   { sep: true },
   { href: '#/utilisateurs', label: 'Sous-admins', icon: 'shield', match: /^#\/utilisateurs/, flag: 'users' },
   { href: '#/parametres', label: 'Paramètres', icon: 'sliders', match: /^#\/parametres/ },

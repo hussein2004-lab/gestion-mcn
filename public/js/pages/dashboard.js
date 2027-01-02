@@ -7,7 +7,7 @@ const DOORS = [
   { href: '#/siege', label: 'Compte siège', hint: 'Factures et versements au siège', icon: 'bank', tone: 'slate', perm: 'siege' },
   { href: '#/cahier', label: 'Cahier de jour', hint: 'La caisse de la journée', icon: 'book', tone: 'amber', perm: 'cahier' },
   { href: '#/salaries', label: 'Salariés', hint: 'Salaires, avances et crédits', icon: 'salary', tone: 'rose', perm: 'salaries' },
-  { href: '#/calendrier', label: 'Calendrier', hint: 'Commandes, chèques et rendez-vous', icon: 'calendar', tone: 'violet', perm: 'calendrier' },
+  { href: '#/calendrier', label: 'Agenda', hint: 'Commandes, chèques et rendez-vous', icon: 'calendar', tone: 'violet', perm: 'calendrier' },
   { href: '#/utilisateurs', label: 'Sous-admins', hint: 'Comptes et droits d’accès', icon: 'shield', tone: 'green', flag: 'users' },
   { href: '#/parametres', label: 'Paramètres', hint: 'Préférences et mot de passe', icon: 'sliders', tone: 'grey' },
 ];
