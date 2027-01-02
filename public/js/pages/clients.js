@@ -1,9 +1,9 @@
 import { mount,
   h, GET, POST, PATCH, PUT, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, promptDialog,
-  popMenu, bubble, segmented, amountInput, dateInput, fphone, parseAmount, toast, typeLabel, state, kindOf, opTag, opLabel,
+  popMenu, bubble, segmented, amountInput, dateInput, phonesInput, fphone, parseAmount, toast, typeLabel, state, kindOf, opTag, opLabel,
   rowNotes, noteHead, noteCell, money, foldBtn, eyeAmount } from '../core.js';
 import { filterBar, filterHead, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
-import { editClient, promoteBtn, txFields, membersEditor, memberSelect, chosenMember } from './client.js';
+import { editClient, deleteText, promoteBtn, txFields, membersEditor, memberSelect, chosenMember } from './client.js';
 import { tourBar } from './tournees.js';
 import { dragClients } from '../drag-client.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
@@ -31,7 +31,7 @@ const totalPill = (name, cls, text) => secret(name, name, `money-pill ${cls}`, t
 
 export async function renderClients(main) {
   if (!document.querySelector('.cities')) shownOne.clear(); // on revient sur la page : tout est de nouveau caché
-  const [{ cities }, notes, tours] = await Promise.all([GET('/clients/overview'), rowNotes('client'), GET('/tournees')]);
+  const [{ cities, deleted }, notes, tours] = await Promise.all([GET('/clients/overview'), rowNotes('client'), GET('/tournees')]);
   const { tournees } = tours;
   const write = canWrite('clients');
   const reload = () => renderClients(main);
@@ -151,7 +151,8 @@ export async function renderClients(main) {
       h('div', { class: 'toolbar' }, write ? h('button', { class: 'btn btn-primary', onclick: addCity }, icon('plus'), 'Ajouter une ville') : null)),
     cities.length ? h('div', { class: 'siege-actions' }, boxes.entryBtn, boxes.filterBtn, clearBtn, reportButtons((without) => printClients(cities, fb.state, without))) : null,
     boxes.entryBox, boxes.filterBox,
-    opsEl, grid, grandEl);
+    opsEl, grid, grandEl,
+    deleted ? h('button', { type: 'button', class: 'btn btn-sm gone-btn', onclick: goneDialog }, `Clients supprimés (${deleted})`) : null);
   draw();
   // Après l'ajout d'une ville : on fait défiler jusqu'à elle
   const added = sessionStorage.getItem('showCity');
@@ -253,6 +254,25 @@ function toastLink(msg, href) {
   setTimeout(() => t.remove(), 6000);
 }
 
+// Clients supprimés : leur page et leurs opérations restent consultables ; on les remet depuis leur page
+async function goneDialog() {
+  const list = await attempt(() => GET('/clients/supprimes'));
+  if (!list) return;
+  let shut;
+  modal({
+    title: 'Clients supprimés', wide: true,
+    body: [h('p', { class: 'small muted', style: { margin: 0 } }, 'Leurs opérations sont gardées. Ouvrez un client pour les voir ou pour le remettre dans la liste.'),
+      h('div', { style: { overflowX: 'auto' } }, h('table', { class: 'grid' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Client'), h('th', {}, 'Ville'), h('th', {}, 'Supprimé le'), h('th', { class: 'r' }, 'Opérations'), h('th', { class: 'r' }, 'Solde (F CFA)'))),
+        h('tbody', {}, list.map((c) => h('tr', {},
+          h('td', {}, h('a', { href: `#/clients/${c.id}`, onclick: () => shut() }, c.name)), h('td', { class: 'muted' }, c.city),
+          h('td', { class: 'num' }, fdate(c.deleted_at.slice(0, 10))), h('td', { class: 'r num' }, String(c.n)), balanceCell(c.balance))))))],
+    actions: [{ label: 'Fermer', onClick: (close) => close() }],
+  });
+  const back = [...document.querySelectorAll('.modal-back')].at(-1);
+  shut = () => back.querySelector('.modal-foot .btn').click();
+}
+
 // Nouveau client : un seul client, ou un compte commun (plusieurs clients sur une seule page, chacun son solde).
 // city : ville déjà connue ; sinon on la choisit (et le petit client est proposé). then(client créé)
 function newClientDialog(cities, { name = '', city = null }, then) {
@@ -262,6 +282,8 @@ function newClientDialog(cities, { name = '', city = null }, then) {
   const small = h('input', { type: 'checkbox' });
   const smallRow = city ? null : h('label', { class: 'check' }, small, 'Petit client (une seule ligne, dans la page Petits clients)');
   const ed = membersEditor();
+  const phone = phonesInput('');
+  const phoneField = h('div', { class: 'field' }, h('span', {}, 'Téléphone (facultatif)'), phone);
   const kind = segmented([['un', 'Un seul client'], ['commun', 'Compte commun']], 'un', () => sync());
   const groupBox = h('div', { class: 'members-box' }, ed.el,
     h('p', { class: 'xs muted', style: { margin: 0 } }, 'Une seule page pour tous. Chaque opération est au nom d’un membre, et chaque membre a son solde. Le solde du compte est leur somme.'));
@@ -270,24 +292,26 @@ function newClientDialog(cities, { name = '', city = null }, then) {
     nameLabel.textContent = group ? 'Nom du compte (facultatif)' : 'Nom du client';
     input.placeholder = group ? 'Sinon, les noms des membres' : '';
     groupBox.hidden = !group;
+    phoneField.hidden = group; // chaque membre a les siens
     if (smallRow) smallRow.hidden = group;
   }
   sync();
   modal({
-    title: city ? `Nouveau client à ${city.name}` : 'Nouveau client',
+    title: city ? `Nouveau client à ${city.name}` : 'Nouveau client', wide: true,
     body: [h('div', { class: 'field' }, h('span', {}, 'Type de compte'), kind),
       h('label', { class: 'field' }, nameLabel, input),
-      citySel ? h('label', { class: 'field' }, h('span', {}, 'Ville'), citySel) : null, smallRow, groupBox],
+      citySel ? h('label', { class: 'field' }, h('span', {}, 'Ville'), citySel) : null, phoneField, smallRow, groupBox],
     actions: [{ label: 'Annuler' }, { label: 'Créer le client', class: 'btn-primary', submit: true, onClick: async (close) => {
       const group = kind.get() === 'commun';
       const members = group ? ed.get() : [];
       if (group && members.length < 2) return toast('Un compte commun a au moins 2 membres', 'error');
+      if (members.some((m) => !m.name)) return toast('Écrivez le nom du membre à côté de son numéro', 'error');
       const names = members.map((m) => m.name);
       const label = input.value.trim() || (group ? `${names.slice(0, -1).join(', ')} et ${names.at(-1)}`.slice(0, 100) : '');
       if (!label) return input.focus();
       const ci = city || cities.find((x) => x.id === Number(citySel.value));
       const isSmall = !group && small.checked;
-      const r = await attempt(() => POST('/clients', { name: label, city_id: ci.id, is_small: isSmall, ...(group ? { members } : {}) }), `${label} ajouté à ${ci.name}`);
+      const r = await attempt(() => POST('/clients', { name: label, city_id: ci.id, is_small: isSmall, ...(group ? { members } : { phone: phone.value }) }), `${label} ajouté à ${ci.name}`);
       if (!r) return;
       close();
       then({ id: r.id, name: label, is_small: isSmall ? 1 : 0, city: ci.name, balance: 0, members: r.members || [] });
@@ -492,7 +516,7 @@ function opsPanel({ rows, truncated, totals }, st, notes = {}) {
       h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Client'), h('th', {}, 'Ville'), h('th', {}, 'Désignation'), h('th', { class: 'r' }, 'Montant (F CFA)'), noteHead())),
       h('tbody', {}, rows.map((t) => h('tr', { class: 'row-link', 'data-v': t.amount * t.sign, onclick: (e) => { if (!e.target.closest('a')) location.hash = `#/clients/${t.client_id}`; } },
         h('td', { class: 'amount' }, fdate(t.date)),
-        h('td', {}, h('a', { href: `#/clients/${t.client_id}` }, t.client), t.is_small ? h('span', { class: 'tag', style: { marginLeft: '6px' } }, 'Petit') : null),
+        h('td', {}, h('a', { href: `#/clients/${t.client_id}` }, t.client), t.is_small ? h('span', { class: 'tag', style: { marginLeft: '6px' } }, 'Petit') : null, t.deleted ? h('span', { class: 'tag', style: { marginLeft: '6px' } }, 'Supprimé') : null),
         h('td', { class: 'muted' }, t.city),
         h('td', {}, opTag(t), ' ', h('span', { class: 'strong' }, t.designation), t.member ? h('span', { class: 'tag member-tag' }, icon('user'), t.member) : null),
         h('td', { class: `r amount strong ${t.sign < 0 ? 'credit' : ''}` }, (t.sign < 0 ? '−' : '+') + fmt(t.amount)),
@@ -503,7 +527,7 @@ function opsPanel({ rows, truncated, totals }, st, notes = {}) {
 }
 
 // Le texte cherché correspond au nom, au téléphone, à l'e-mail ou au N°CC du client
-const memberHit = (c, q) => (c.members || []).some((m) => norm(m.name).includes(q));
+const memberHit = (c, q) => (c.members || []).some((m) => norm(m.name).includes(q) || norm(m.phone).includes(q));
 const docHit = (c, q) => (c.entries || []).some((t) => norm(t.designation).includes(q));
 const clientHit = (c, q) => [c.name, c.phone, c.email, c.ncc].some((v) => norm(v).includes(q));
 
@@ -699,7 +723,7 @@ function smallRow(c, entries, write, reload, cities, notes = {}) {
   const more = hidden ? h('span', { class: 'xs muted', title: 'Montants masqués par les filtres' }, `+${hidden} masqué${hidden > 1 ? 's' : ''}`) : null;
   const add = write ? h('button', { class: 'chip-add', type: 'button', 'aria-label': `Ajouter un montant pour ${c.name}`, title: 'Ajouter un montant', onclick: () => amountDialog(c, reload) }, icon('plus')) : null;
   const remove = async () => {
-    if (await confirmDialog('Supprimer le petit client', `Supprimer « ${c.name} » et ses ${c.entries.length} montant(s) ? Cette action est définitive.`))
+    if (await confirmDialog('Supprimer le petit client', deleteText(c.name, c.entries.length)))
       await attempt(() => DEL(`/clients/${c.id}`), 'Petit client supprimé') && reload();
   };
   const actions = write ? h('td', { class: 'r' }, h('div', { class: 'row-actions always' },

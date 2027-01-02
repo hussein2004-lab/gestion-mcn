@@ -1,15 +1,15 @@
 import { mount,
   h, GET, POST, PATCH, PUT, DEL, fcfa, eyeAmount, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
-  bubble, segmented, popMenu, amountInput, dateInput, phoneInput, fphone, parseAmount, toast, typeLabel, state, fmt, specialKinds, opTag, opLabel,
+  bubble, segmented, popMenu, amountInput, dateInput, phonesInput, phoneList, fphone, parseAmount, toast, typeLabel, state, fmt, specialKinds, opTag, opLabel,
   rowNotes, noteHead, noteCell, desigPicker } from '../core.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 import { filterBar, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel, seedFilter } from '../filters.js';
 
 // ---------- Compte commun : plusieurs clients sur une seule page ----------
-// Lignes « nom du membre » qu'on ajoute ou retire ; get() rend [{ id?, name }]
+// Lignes « nom et numéros du membre » qu'on ajoute ou retire ; get() rend [{ id?, name, phone }]
 export function membersEditor(members = []) {
   const box = h('div', { class: 'members-rows' });
-  const inputs = () => [...box.querySelectorAll('input')];
+  const inputs = () => [...box.querySelectorAll('.member-row > .input')];
   const addRow = (m = {}) => {
     const input = h('input', { class: 'input maj', value: m.name || '', maxlength: '100', placeholder: 'Nom du membre', 'aria-label': 'Nom du membre', autocomplete: 'off' });
     if (m.id) input.dataset.id = m.id;
@@ -20,7 +20,9 @@ export function membersEditor(members = []) {
       const all = inputs();
       (all[all.indexOf(input) + 1] || addRow()).focus();
     });
-    const row = h('div', { class: 'member-row' }, input, iconBtn('trash', 'Retirer ce membre', () => { row.remove(); addBtn.focus(); }, 'danger'));
+    const phone = phonesInput(m.phone, 'Téléphone du membre');
+    input.phone = phone;
+    const row = h('div', { class: 'member-row' }, input, phone, iconBtn('trash', 'Retirer ce membre', () => { row.remove(); addBtn.focus(); }, 'danger'));
     box.append(row);
     return input;
   };
@@ -29,7 +31,7 @@ export function membersEditor(members = []) {
   while (inputs().length < 2) addRow();
   return {
     el: h('div', { class: 'field' }, h('span', {}, 'Membres'), box, h('div', {}, addBtn)),
-    get: () => inputs().map((i) => ({ id: Number(i.dataset.id) || undefined, name: i.value.trim() })).filter((m) => m.name),
+    get: () => inputs().map((i) => ({ id: Number(i.dataset.id) || undefined, name: i.value.trim(), phone: i.phone.value })).filter((m) => m.name || m.phone),
   };
 }
 // Liste des membres pour une opération : elle appartient toujours à l'un d'eux (t : opération corrigée)
@@ -44,6 +46,11 @@ export function chosenMember(select) {
   if (!select.value) { select.focus(); throw new Error('Choisissez le membre'); }
   return Number(select.value);
 }
+// Un lien d'appel par numéro
+const phoneLinks = (s) => phoneList(s).map((n) => h('a', { class: 'num', href: `tel:${n.replace(/\s+/g, '')}` }, n));
+export const deleteText = (name, n) => `Supprimer ${name} ? ${n
+  ? `Ses ${n} opération${n > 1 ? 's sont gardées et restent' : ' est gardée et reste'} dans le cahier de jour. Le client quitte la liste et son solde ne compte plus dans les totaux. Vous pourrez le remettre depuis « Clients supprimés ».`
+  : 'Il n’a aucune opération.'}`;
 // Solde de chaque membre : ses opérations. Leur somme est le solde du compte.
 // Un membre retiré reste compté tant qu'il a des opérations ; id 0 : opérations qui n'ont pas encore de membre.
 export function memberBalances(members, list) {
@@ -60,10 +67,10 @@ export function memberBalances(members, list) {
 }
 function membersDialog(client, reload) {
   const isGroup = client.members.length > 0;
-  const ed = membersEditor(isGroup ? client.members : [{ name: client.name }]);
+  const ed = membersEditor(isGroup ? client.members : [{ name: client.name, phone: client.phone }]);
   const save = async (close, members, msg) => { if (await attempt(() => PUT(`/clients/${client.id}/members`, { members }), msg)) { close(); reload(); } };
   modal({
-    title: isGroup ? `Membres de ${client.name}` : 'Passer en compte commun',
+    title: isGroup ? `Membres de ${client.name}` : 'Passer en compte commun', wide: true,
     body: [ed.el, h('p', { class: 'xs muted', style: { margin: 0 } }, isGroup
       ? 'Les anciennes opérations d’un membre retiré restent dans l’historique, avec son nom.'
       : 'Chaque membre a son solde sur cette page. Les opérations déjà saisies vont au premier membre de la liste ; vous pourrez ensuite corriger celles des autres.')],
@@ -75,6 +82,7 @@ function membersDialog(client, reload) {
       { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: (close) => {
         const members = ed.get();
         if (members.length < 2) return toast('Un compte commun a au moins 2 membres', 'error');
+        if (members.some((m) => !m.name)) return toast('Écrivez le nom du membre à côté de son numéro', 'error');
         save(close, members, 'Membres enregistrés');
       } }].filter(Boolean),
   });
@@ -91,8 +99,9 @@ const COLS = { date: 'Date', designation: 'Désignation', amount: 'Montant' };
 export async function renderClient(main, id) {
   const [{ client, transactions }, { cities }, rnotes] = await Promise.all([GET(`/clients/${id}`), GET('/clients/overview'), rowNotes('tx')]);
   client.members ||= []; // serveur pas encore redémarré après une mise à jour
-  const write = canWrite('clients');
+  const write = canWrite('clients') && !client.deleted_at;
   const reload = () => renderClient(main, id);
+  const goBack = () => { location.hash = client.is_small ? `#/clients/petits/${client.city_id}` : '#/clients'; };
   const b = client.balance;
   const isGroup = client.members.length > 0;
 
@@ -101,8 +110,8 @@ export async function renderClient(main, id) {
     h('div', { class: `value ${b < 0 ? 'credit' : b > 0 ? 'debt' : ''}` }, eyeAmount(`client-${id}`, 'Solde du client', fcfa(Math.abs(b)))));
 
   const del = async () => {
-    if (await confirmDialog('Supprimer le client', `Supprimer ${client.name} et ses ${transactions.length} opération(s) ? Cette action est définitive.`)) {
-      if (await attempt(() => DEL(`/clients/${id}`), 'Client supprimé')) location.hash = '#/clients';
+    if (await confirmDialog('Supprimer le client', deleteText(client.name, transactions.length))) {
+      if (await attempt(() => DEL(`/clients/${id}`), 'Client supprimé')) goBack();
     }
   };
   const back = client.is_small ? `#/clients/petits/${client.city_id}` : '#/clients';
@@ -120,7 +129,7 @@ export async function renderClient(main, id) {
         write && client.is_small ? promoteBtn(client, reload) : null),
       h('div', { class: 'client-meta' },
         h('span', {}, icon('store'), client.city),
-        client.phone ? h('a', { href: `tel:${client.phone.split('/')[0].replace(/\s+/g, '')}` }, fphone(client.phone)) : null,
+        phoneLinks(client.phone),
         client.email ? h('a', { href: `mailto:${client.email}` }, client.email) : null,
         client.ncc ? h('span', {}, `N°CC ${client.ncc}`) : null,
         h('span', {}, `${transactions.length} opération${transactions.length > 1 ? 's' : ''}`),
@@ -128,6 +137,9 @@ export async function renderClient(main, id) {
         client.is_small ? h('span', { class: 'tag' }, 'Petit client') : null)),
     balanceBox);
 
+  const gone = client.deleted_at ? h('div', { class: 'client-gone', role: 'status' },
+    h('div', {}, h('b', {}, `Client supprimé le ${fdate(client.deleted_at.slice(0, 10))}. `), 'Ses opérations sont gardées et restent dans le cahier de jour. Son solde ne compte plus dans les totaux.'),
+    canWrite('clients') ? h('button', { type: 'button', class: 'btn', onclick: async () => { if (await attempt(() => POST(`/clients/${id}/remettre`), `${client.name} est de nouveau dans la liste`)) reload(); } }, 'Remettre ce client') : null) : null;
   const notes = client.notes ? h('div', { class: 'client-note' }, icon('note'), h('span', {}, client.notes)) : null;
 
   // Compte commun : solde de chaque membre, puis leur somme. Un clic sur un membre ne montre que ses opérations.
@@ -149,7 +161,8 @@ export async function renderClient(main, id) {
       h('thead', {}, h('tr', {}, h('th', {}, 'Membre'), h('th', { class: 'r' }, 'A versé (F CFA)'), h('th', { class: 'r' }, 'Solde (F CFA)'))),
       h('tbody', {}, people.map((m) => {
         const tr = h('tr', { class: 'row-link', title: `Voir seulement les opérations de ${m.name}`, onclick: () => (transactions.length ? pickMember(m.id) : null) },
-          h('td', {}, h('button', { type: 'button', class: 'member-name', 'aria-pressed': 'false' }, m.name)),
+          h('td', {}, h('button', { type: 'button', class: 'member-name', 'aria-pressed': 'false' }, m.name),
+            h('div', { class: 'member-phones', onclick: (e) => { if (e.target.closest('a')) e.stopPropagation(); } }, phoneLinks(client.members.find((x) => x.id === m.id)?.phone))),
           h('td', { class: 'r amount' }, fmt(m.paid)), soldeCell(m.balance));
         memberRows.set(String(m.id), tr);
         return tr;
@@ -221,7 +234,7 @@ export async function renderClient(main, id) {
       write ? h('th', {}, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
     tbody);
 
-  mount(main, head, notes,
+  mount(main, head, gone, notes,
     write || transactions.length || membersBox ? h('div', { class: 'siege-actions' }, boxes.entryBtn, boxes.filterBtn, boxes.extraBtn, clearBtn,
       transactions.length ? reportButtons(() => printStatement(client, transactions, filterList(fb.state), fb.state)) : null) : null,
     boxes.entryBox, boxes.filterBox, boxes.extraBox,
@@ -259,7 +272,7 @@ function printStatement(client, all, list, st) {
     title: `Relevé de compte · ${client.name}${chosen ? ` · ${chosen.name}` : ''}`,
     filename: fileName('Releve', client.name, chosen?.name, st.from && fdate(st.from).replace(/\//g, '-'), st.to && fdate(st.to).replace(/\//g, '-')),
     info: [['Ville', client.city], ['Téléphone', fphone(client.phone)], ['E-mail', client.email], ['N°CC', client.ncc],
-      ...(client.members.length ? [['Membres', client.members.map((m) => m.name).join(', ')]] : [])],
+      ...(client.members.length ? [['Membres', client.members.map((m) => m.name + (m.phone ? ` (${fphone(m.phone)})` : '')).join(', ')]] : [])],
     filters: filtersText(st, { typeNames: typeLabel })
       + (chosen ? `   ·   Membre : ${chosen.name}` : ''),
     summary,
@@ -490,7 +503,7 @@ export const promoteBtn = (c, then) => h('button', { type: 'button', class: 'btn
 export function editClient(c, cities, reload) {
   const name = h('input', { class: 'input maj', value: c.name, required: true, autofocus: true });
   const city = h('select', { class: 'select input' }, cities.map((ci) => h('option', { value: ci.id, selected: ci.id === c.city_id }, ci.name)));
-  const phone = phoneInput({ value: c.phone });
+  const phone = phonesInput(c.phone);
   const email = h('input', { class: 'input', value: c.email || '', type: 'email', placeholder: 'nom@exemple.com' });
   const ncc = h('input', { class: 'input', value: c.ncc || '', placeholder: 'Numéro de compte contribuable' });
   const small = h('input', { type: 'checkbox', checked: Boolean(c.is_small) });
@@ -501,7 +514,7 @@ export function editClient(c, cities, reload) {
       h('label', { class: 'field' }, h('span', {}, 'Nom'), name),
       h('div', { class: 'two-cols' },
         h('label', { class: 'field' }, h('span', {}, 'Ville'), city),
-        h('label', { class: 'field' }, h('span', {}, 'Téléphone'), phone)),
+        h('div', { class: 'field' }, h('span', {}, 'Téléphone'), phone)),
       h('label', { class: 'field' }, h('span', {}, 'E-mail'), email),
       h('label', { class: 'field' }, h('span', {}, 'N°CC'), ncc),
       c.members?.length ? null : h('label', { class: 'check' }, small, 'Petit client (sur une seule ligne, dans la page Petits clients de la ville)'),

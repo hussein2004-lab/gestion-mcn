@@ -223,6 +223,25 @@ export function phoneInput(attrs = {}) {
   return el;
 }
 
+// Plusieurs numéros : un champ par numéro, « + » pour en ajouter. .value rend les numéros séparés par « / »
+export const phoneList = (s) => fphone(s).split(' / ').filter(Boolean);
+export function phonesInput(value, label = 'Téléphone') {
+  const box = h('div', { class: 'phones' });
+  const add = (v = '') => {
+    const input = phoneInput({ value: v, 'aria-label': label, autocomplete: 'off' });
+    const first = !box.children.length;
+    const row = h('div', { class: 'phone-row' }, input, first
+      ? iconBtn('plus', 'Ajouter un autre numéro', () => add().focus())
+      : iconBtn('close', 'Retirer ce numéro', () => { row.remove(); box.querySelector('input').focus(); }));
+    box.append(row);
+    return input;
+  };
+  const list = phoneList(value);
+  (list.length ? list : ['']).forEach(add);
+  Object.defineProperty(box, 'value', { get: () => [...box.querySelectorAll('input')].map((i) => i.value.trim()).filter(Boolean).join(' / ') });
+  return box;
+}
+
 // Champ montant : espaces de milliers à la volée
 export function amountInput(attrs = {}) {
   const el = h('input', { class: 'input amount-input', inputmode: 'numeric', autocomplete: 'off', placeholder: '0', ...attrs });

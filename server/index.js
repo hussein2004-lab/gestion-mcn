@@ -388,7 +388,7 @@ const balanceSql = `COALESCE((SELECT SUM(amount*sign) FROM transactions t WHERE 
 
 api.get('/clients/overview', A.can('clients', 'read'), (req, res) => {
   const cities = db.prepare('SELECT * FROM cities ORDER BY position, name').all();
-  const clients = db.prepare(`SELECT c.*, ${balanceSql} AS balance FROM clients c ORDER BY c.name COLLATE NOCASE`).all();
+  const clients = db.prepare(`SELECT c.*, ${balanceSql} AS balance FROM clients c WHERE c.deleted_at IS NULL ORDER BY c.name COLLATE NOCASE`).all();
   // Opérations de tous les clients : la page filtre les tableaux par période / type sans autre requête
   const allTx = db.prepare(`SELECT t.id, t.client_id, t.date, t.type, t.designation, t.amount, t.sign, t.kind, t.member_id, m.name AS member
                             FROM transactions t LEFT JOIN client_members m ON m.id=t.member_id
@@ -396,14 +396,14 @@ api.get('/clients/overview', A.can('clients', 'read'), (req, res) => {
   const txBy = {};
   for (const t of allTx) (txBy[t.client_id] ||= []).push(t);
   const membersBy = {};
-  for (const m of db.prepare('SELECT id, client_id, name FROM client_members WHERE active=1 ORDER BY id').all()) (membersBy[m.client_id] ||= []).push({ id: m.id, name: m.name });
+  for (const m of db.prepare('SELECT id, client_id, name, phone FROM client_members WHERE active=1 ORDER BY id').all()) (membersBy[m.client_id] ||= []).push({ id: m.id, name: m.name, phone: m.phone });
   const full = (c) => ({ ...c, entries: txBy[c.id] || [], members: membersBy[c.id] || [] });
   const out = cities.map((ci) => ({
     ...ci,
     clients: clients.filter((c) => c.city_id === ci.id && !c.is_small).map(full),
     small: clients.filter((c) => c.city_id === ci.id && c.is_small).map(full),
   }));
-  res.json({ cities: out });
+  res.json({ cities: out, deleted: db.prepare('SELECT COUNT(*) n FROM clients WHERE deleted_at IS NOT NULL').get().n });
 });
 
 // ---------- Tournées ----------
@@ -537,7 +537,9 @@ api.patch('/cities/:id', A.can('clients', 'write'), wrap((req, res) => {
 }));
 api.delete('/cities/:id', A.can('clients', 'write'), wrap((req, res) => {
   const n = db.prepare('SELECT COUNT(*) c FROM clients WHERE city_id=?').get(req.params.id).c;
-  if (n) throw httpError(400, `Impossible : ${n} client(s) sont rattachés à cette ville. Déplacez-les ou supprimez-les d'abord.`);
+  const gone = db.prepare('SELECT COUNT(*) c FROM clients WHERE city_id=? AND deleted_at IS NOT NULL').get(req.params.id).c;
+  if (n && n === gone) throw httpError(400, `Impossible : ${n} client(s) supprimé(s) de cette ville ont des opérations gardées dans le cahier de jour et l’historique.`);
+  if (n) throw httpError(400, `Impossible : ${n - gone} client(s) sont rattachés à cette ville. Déplacez-les ou supprimez-les d'abord.`);
   tx(() => {
     setTournee(req.params.id, null);
     db.prepare('DELETE FROM cities WHERE id=?').run(req.params.id);
@@ -551,12 +553,14 @@ function cleanEmail(v) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw httpError(400, 'Adresse e-mail invalide');
   return e;
 }
+// Un ou plusieurs numéros, séparés par « / »
+const phones = (v) => str(v, 300).split('/').map((s) => s.trim()).filter(Boolean).join(' / ') || null;
 // ---------- Comptes communs : plusieurs clients sur une seule page ----------
-const activeMembers = (clientId) => db.prepare('SELECT id, name FROM client_members WHERE client_id=? AND active=1 ORDER BY id').all(clientId);
-// Enregistre la liste complète des membres : [{ id?, name }]. Liste vide : le compte redevient celui d'un seul client.
+const activeMembers = (clientId) => db.prepare('SELECT id, name, phone FROM client_members WHERE client_id=? AND active=1 ORDER BY id').all(clientId);
+// Enregistre la liste complète des membres : [{ id?, name, phone? }]. Liste vide : le compte redevient celui d'un seul client.
 function saveMembers(clientId, list) {
   if (!Array.isArray(list)) throw httpError(400, 'Liste des membres invalide');
-  const wanted = list.map((m) => ({ id: Number(m?.id) || null, name: maj(m?.name, 100) })).filter((m) => m.name);
+  const wanted = list.map((m) => ({ id: Number(m?.id) || null, name: maj(m?.name, 100), phone: m?.phone === undefined ? undefined : phones(m.phone) })).filter((m) => m.name);
   if (wanted.length === 1) throw httpError(400, 'Un compte commun a au moins 2 membres');
   if (wanted.length > 50) throw httpError(400, 'Un compte commun a au plus 50 membres');
   const key = (s) => s.toLocaleLowerCase('fr');
@@ -569,8 +573,8 @@ function saveMembers(clientId, list) {
     // Un ancien membre ajouté de nouveau retrouve ses opérations
     const old = m.id ? null : known.find((k) => !k.active && key(k.name) === key(m.name));
     const id = m.id || old?.id;
-    if (id) { db.prepare('UPDATE client_members SET name=?, active=1 WHERE id=?').run(m.name, id); keep.add(id); }
-    else db.prepare('INSERT INTO client_members(client_id,name) VALUES (?,?)').run(clientId, m.name);
+    if (id) { db.prepare('UPDATE client_members SET name=?, phone=?, active=1 WHERE id=?').run(m.name, m.phone === undefined || (old && !m.phone) ? known.find((k) => k.id === id).phone : m.phone, id); keep.add(id); }
+    else db.prepare('INSERT INTO client_members(client_id,name,phone) VALUES (?,?,?)').run(clientId, m.name, m.phone ?? null);
   }
   for (const k of known) {
     if (!k.active || keep.has(k.id)) continue;
@@ -593,9 +597,15 @@ function memberFor(clientId, value, oldId = null) {
   if (!m || (!m.active && m.id !== oldId)) throw httpError(400, 'Ce membre ne fait pas partie du compte');
   return m.id;
 }
-api.put('/clients/:id/members', A.can('clients', 'write'), wrap((req, res) => {
-  const c = db.prepare('SELECT id, is_small FROM clients WHERE id=?').get(req.params.id);
+// Un client supprimé garde ses opérations telles quelles : on ne modifie rien sans le remettre d'abord
+function openClient(id) {
+  const c = db.prepare('SELECT * FROM clients WHERE id=?').get(id);
   if (!c) throw httpError(404, 'Client introuvable');
+  if (c.deleted_at) throw httpError(400, 'Ce client est supprimé : remettez-le d’abord dans la liste');
+  return c;
+}
+api.put('/clients/:id/members', A.can('clients', 'write'), wrap((req, res) => {
+  const c = openClient(req.params.id);
   if (c.is_small) throw httpError(400, 'Créez d’abord la page de ce petit client');
   tx(() => saveMembers(c.id, req.body.members));
   res.json({ members: activeMembers(c.id) });
@@ -609,7 +619,7 @@ api.post('/clients', A.can('clients', 'write'), wrap((req, res) => {
   if (group && req.body.is_small) throw httpError(400, 'Un compte commun a sa propre page : il ne peut pas être un petit client');
   const id = tx(() => {
     const r = db.prepare('INSERT INTO clients(city_id,name,is_small,phone,email,ncc,notes) VALUES (?,?,?,?,?,?,?)')
-      .run(req.body.city_id, name, req.body.is_small ? 1 : 0, str(req.body.phone, 40) || null,
+      .run(req.body.city_id, name, req.body.is_small ? 1 : 0, phones(req.body.phone),
         cleanEmail(req.body.email), str(req.body.ncc, 40) || null, str(req.body.notes, 2000) || null);
     const newId = Number(r.lastInsertRowid);
     if (group) {
@@ -624,8 +634,19 @@ api.post('/clients', A.can('clients', 'write'), wrap((req, res) => {
 api.get('/clients/search', A.can('clients', 'read'), (req, res) => {
   const q = `%${str(req.query.q, 60)}%`;
   res.json(db.prepare(`SELECT c.id, c.name, c.is_small, ci.name AS city, ${balanceSql} AS balance FROM clients c
-                       JOIN cities ci ON ci.id=c.city_id WHERE c.name LIKE ? ORDER BY c.name LIMIT 12`).all(q));
+                       JOIN cities ci ON ci.id=c.city_id WHERE c.deleted_at IS NULL AND c.name LIKE ? ORDER BY c.name LIMIT 12`).all(q));
 });
+
+// Clients supprimés : leurs opérations restent consultables, et on peut les remettre
+api.get('/clients/supprimes', A.can('clients', 'read'), (req, res) => {
+  res.json(db.prepare(`SELECT c.id, c.name, c.is_small, c.deleted_at, ci.name AS city, ${balanceSql} AS balance,
+                         (SELECT COUNT(*) FROM transactions t WHERE t.client_id=c.id) AS n
+                       FROM clients c JOIN cities ci ON ci.id=c.city_id WHERE c.deleted_at IS NOT NULL ORDER BY c.deleted_at DESC`).all());
+});
+api.post('/clients/:id/remettre', A.can('clients', 'write'), wrap((req, res) => {
+  if (!db.prepare('UPDATE clients SET deleted_at=NULL WHERE id=?').run(req.params.id).changes) throw httpError(404, 'Client introuvable');
+  res.json({ ok: true });
+}));
 
 // Recherche d'opérations, tous clients confondus (filtres : période, type, ville, texte)
 api.get('/transactions', A.can('clients', 'read'), (req, res) => {
@@ -643,12 +664,12 @@ api.get('/transactions', A.can('clients', 'read'), (req, res) => {
   const q = str(req.query.q, 80);
   if (q) {
     const digits = q.replace(/[\s  ]/g, '');
-    where.push("(c.name LIKE ? OR REPLACE(c.phone, ' ', '') LIKE ? OR c.ncc LIKE ? OR t.designation LIKE ? OR m.name LIKE ? OR REPLACE(t.designation, ' ', '') LIKE ? OR CAST(t.amount AS TEXT) = ?)");
-    args.push(`%${q}%`, `%${digits}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${digits}%`, digits);
+    where.push("(c.name LIKE ? OR REPLACE(c.phone, ' ', '') LIKE ? OR c.ncc LIKE ? OR t.designation LIKE ? OR m.name LIKE ? OR REPLACE(m.phone, ' ', '') LIKE ? OR REPLACE(t.designation, ' ', '') LIKE ? OR CAST(t.amount AS TEXT) = ?)");
+    args.push(`%${q}%`, `%${digits}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${digits}%`, `%${digits}%`, digits);
   }
   const LIMIT = 2000;
   const rows = db.prepare(`SELECT t.id, t.client_id, t.date, t.type, t.designation, t.amount, t.sign, t.kind,
-                                  c.name AS client, c.is_small, ci.name AS city, m.name AS member
+                                  c.name AS client, c.is_small, c.deleted_at IS NOT NULL AS deleted, ci.name AS city, m.name AS member
                            FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id
                            LEFT JOIN client_members m ON m.id=t.member_id
                            ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
@@ -671,15 +692,14 @@ api.get('/clients/:id', A.can('clients', 'read'), wrap((req, res) => {
 }));
 
 api.patch('/clients/:id', A.can('clients', 'write'), wrap((req, res) => {
-  const c = db.prepare('SELECT * FROM clients WHERE id=?').get(req.params.id);
-  if (!c) throw httpError(404, 'Client introuvable');
+  const c = openClient(req.params.id);
   const b = req.body;
   if (b.is_small && !c.is_small && activeMembers(c.id).length) throw httpError(400, 'Un compte commun a sa propre page : il ne peut pas être un petit client');
   db.prepare('UPDATE clients SET name=?, city_id=?, is_small=?, phone=?, email=?, ncc=?, notes=? WHERE id=?').run(
     b.name !== undefined ? (maj(b.name, 100) || c.name) : c.name,
     b.city_id !== undefined ? b.city_id : c.city_id,
     b.is_small !== undefined ? (b.is_small ? 1 : 0) : c.is_small,
-    b.phone !== undefined ? (str(b.phone, 40) || null) : c.phone,
+    b.phone !== undefined ? phones(b.phone) : c.phone,
     b.email !== undefined ? cleanEmail(b.email) : c.email,
     b.ncc !== undefined ? (str(b.ncc, 40) || null) : c.ncc,
     b.notes !== undefined ? (str(b.notes, 2000) || null) : c.notes,
@@ -687,7 +707,11 @@ api.patch('/clients/:id', A.can('clients', 'write'), wrap((req, res) => {
   res.json({ ok: true });
 }));
 api.delete('/clients/:id', A.can('clients', 'write'), wrap((req, res) => {
-  db.prepare('DELETE FROM clients WHERE id=?').run(req.params.id);
+  const c = openClient(req.params.id);
+  // Ses opérations ne sont jamais supprimées : il est seulement retiré des listes. Sans aucune opération, rien n'est à garder.
+  const used = db.prepare('SELECT 1 FROM transactions WHERE client_id=?1 UNION SELECT 1 FROM siege_entries WHERE client_id=?1 LIMIT 1').get(c.id);
+  if (used) db.prepare("UPDATE clients SET deleted_at=datetime('now','localtime') WHERE id=?").run(c.id);
+  else db.prepare('DELETE FROM clients WHERE id=?').run(c.id);
   res.json({ ok: true });
 }));
 
@@ -720,7 +744,7 @@ function checkAvoir(clientId, amount, exceptId = 0, member = null) {
 }
 
 api.post('/clients/:id/transactions', A.can('clients', 'write'), wrap((req, res) => {
-  if (!db.prepare('SELECT 1 FROM clients WHERE id=?').get(req.params.id)) throw httpError(404, 'Client introuvable');
+  openClient(req.params.id);
   const t = txFromBody(req.body, getSettings());
   const member = memberFor(req.params.id, req.body.member_id);
   if (t.type === 'retrait') checkAvoir(req.params.id, t.amount, 0, member);
@@ -734,6 +758,7 @@ const linkedToSiege = (txId) => Boolean(db.prepare('SELECT 1 FROM siege_entries 
 api.patch('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
   const old = db.prepare('SELECT * FROM transactions WHERE id=?').get(req.params.id);
   if (!old) throw httpError(404, 'Opération introuvable');
+  openClient(old.client_id);
   if (req.body.type !== undefined && linkedToSiege(old.id)) throw httpError(400, SIEGE_LINKED);
   if (req.body.notes !== undefined) {
     const notes = {};
@@ -751,6 +776,8 @@ api.patch('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
 }));
 api.delete('/transactions/:id', A.can('clients', 'write'), wrap((req, res) => {
   if (linkedToSiege(Number(req.params.id))) throw httpError(400, SIEGE_LINKED);
+  const old = db.prepare('SELECT client_id FROM transactions WHERE id=?').get(req.params.id);
+  if (old) openClient(old.client_id);
   db.prepare('DELETE FROM transactions WHERE id=?').run(req.params.id);
   res.json({ ok: true });
 }));
@@ -770,7 +797,7 @@ api.get('/siege/options', A.can('siege', 'read'), (req, res) => {
     banks: db.prepare('SELECT * FROM banks ORDER BY name').all(),
     // Pour les versements impayés : à quel client ils appartiennent
     clients: A.allows(req, 'clients', 'read')
-      ? db.prepare('SELECT c.id, c.name, ci.name AS city FROM clients c JOIN cities ci ON ci.id=c.city_id ORDER BY c.name COLLATE NOCASE').all().map((c) => ({ ...c, members: activeMembers(c.id) })) : [],
+      ? db.prepare('SELECT c.id, c.name, ci.name AS city FROM clients c JOIN cities ci ON ci.id=c.city_id WHERE c.deleted_at IS NULL ORDER BY c.name COLLATE NOCASE').all().map((c) => ({ ...c, members: activeMembers(c.id) })) : [],
     // Noms déjà saisis dans la désignation des versements (personnes qui ne sont pas clientes comprises)
     names: db.prepare(`SELECT designation AS name, COUNT(*) n FROM siege_entries WHERE nature='versement' AND designation <> ''
                        GROUP BY designation COLLATE NOCASE ORDER BY n DESC, designation LIMIT 400`).all().map((r) => r.name),
@@ -906,7 +933,8 @@ function siegeFromBody(b, id = 0, oldMember = null) {
   // Versement impayé : le client est facultatif (seulement s'il a une page client)
   const unpaid = unpaidAsked ? 1 : 0;
   const client_id = unpaid ? Number(b.client_id) || null : null;
-  if (client_id && !db.prepare('SELECT 1 FROM clients WHERE id=?').get(client_id)) throw httpError(400, 'Client introuvable');
+  // Un client supprimé reste sur les lignes qui le portent déjà
+  if (client_id && client_id !== db.prepare('SELECT client_id FROM siege_entries WHERE id=?').get(id)?.client_id) openClient(client_id);
   const member_id = client_id ? memberFor(client_id, b.member_id === undefined ? oldMember : b.member_id, oldMember) : null;
   if (unpaid && isCash(payment_type)) throw httpError(400, 'Un versement impayé est toujours un versement bancaire, jamais en espèces');
   const orig_id = unpaid && Number(b.orig_id) && db.prepare(`SELECT 1 FROM siege_entries WHERE id=? AND nature='versement' AND unpaid=0 AND NOT ${isCashSql}`).get(Number(b.orig_id)) ? Number(b.orig_id) : null;
@@ -1442,7 +1470,7 @@ api.get('/dashboard', (req, res) => {
   const d = today();
   const out = { today: d, perms: req.perms };
   if (req.perms.clients !== 'none') {
-    const bal = db.prepare(`SELECT c.id, c.name, c.is_small, ci.name AS city, ${balanceSql} AS balance FROM clients c JOIN cities ci ON ci.id=c.city_id`).all();
+    const bal = db.prepare(`SELECT c.id, c.name, c.is_small, ci.name AS city, ${balanceSql} AS balance FROM clients c JOIN cities ci ON ci.id=c.city_id WHERE c.deleted_at IS NULL`).all();
     out.clients = {
       count: bal.length,
       dette: bal.filter((c) => c.balance > 0).reduce((a, c) => a + c.balance, 0),

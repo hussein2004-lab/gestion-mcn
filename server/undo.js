@@ -58,7 +58,8 @@ function labelOf(rows) {
   const o = JSON.parse(last || old || r.old);
   const name = String(o.name || o.designation || o.titre || o.nom || o.label || o.note || '').slice(0, 40);
   const moved = r.tbl === 'clients' && old && last && JSON.parse(old).city_id !== o.city_id;
-  return `${moved ? 'déplacement' : !old ? 'ajout' : !last ? 'suppression' : 'modification'}, ${TABLES[r.tbl]}${name ? ` « ${name} »` : ''}`;
+  const gone = r.tbl === 'clients' && old && last ? Boolean(o.deleted_at) - Boolean(JSON.parse(old).deleted_at) : 0; // client supprimé (1) ou remis (-1)
+  return `${gone ? (gone > 0 ? 'suppression' : 'remise') : moved ? 'déplacement' : !old ? 'ajout' : !last ? 'suppression' : 'modification'}, ${TABLES[r.tbl]}${name ? ` « ${name} »` : ''}`;
 }
 
 const SKIP = /^\/(me|logout|users|backup|annuler|retablir)(\/|$)/;

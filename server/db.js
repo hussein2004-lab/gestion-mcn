@@ -319,6 +319,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS client_members (
 );
 CREATE INDEX IF NOT EXISTS idx_members_client ON client_members(client_id);`);
 if (!txCols.includes('member_id')) db.exec('ALTER TABLE transactions ADD COLUMN member_id INTEGER REFERENCES client_members(id) ON DELETE SET NULL');
+// Numéros du membre, séparés par « / » comme ceux du client
+if (!db.prepare('PRAGMA table_info(client_members)').all().some((c) => c.name === 'phone')) db.exec('ALTER TABLE client_members ADD COLUMN phone TEXT');
+// Client supprimé : il disparaît des listes et des soldes, mais ses opérations restent (cahier de jour, recherche, compte siège)
+if (!db.prepare('PRAGMA table_info(clients)').all().some((c) => c.name === 'deleted_at')) db.exec('ALTER TABLE clients ADD COLUMN deleted_at TEXT');
 // Versement à la banque reporté dans le cahier à un autre jour (la date du compte siège ne change pas)
 const siegeCols = db.prepare('PRAGMA table_info(siege_entries)').all().map((c) => c.name);
 if (!siegeCols.includes('cahier_date')) db.exec('ALTER TABLE siege_entries ADD COLUMN cahier_date TEXT');

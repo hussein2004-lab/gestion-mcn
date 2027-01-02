@@ -9,6 +9,7 @@
 // Une case à cocher est ajoutée au début de chaque ligne : ligne entière, glisser pour une suite, Maj+clic pour une plage.
 // Le compte siège garde sa propre sélection (siege.js), qui sert aussi à surligner.
 import { h, fcfa } from './core.js';
+import { printBtn } from './print-selection.js';
 
 const sel = new Set(); // cases sélectionnées (td, ou ligne entière du cahier de jour)
 let anchor = null;
@@ -37,7 +38,7 @@ function rect(a, b) {
 
 // ---------- Moyenne, nombre, somme ----------
 const stats = h('span', { class: 'sel-stats', role: 'status' });
-const bar = h('div', { class: 'hl-bar sel-bar', hidden: true }, stats,
+const bar = h('div', { class: 'hl-bar sel-bar', hidden: true }, stats, printBtn(() => [...sel], stats),
   h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => clear() }, 'Annuler la sélection'));
 document.body.append(bar);
 

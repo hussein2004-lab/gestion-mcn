@@ -1,3 +1,4 @@
+import { printBtn } from '../print-selection.js';
 import { mount,
   h, GET, POST, PUT, PATCH, DEL, fcfa, eyeAmount, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
   popMenu, segmented, amountInput, dateInput, parseAmount, toast, localToday, state,
@@ -609,8 +610,10 @@ function siegeFields(opts, init = {}) {
     h('option', { value: '' }, 'Pas de page client'),
     // Compte commun : une ligne par membre, valeur « client:membre »
     picks.map((p) => h('option', { value: p.key }, p.label)));
-  const initKey = init.client_id ? `${init.client_id}${picks.some((p) => p.key === `${init.client_id}:`) ? `:${init.member_id || ''}` : ''}` : '';
-  if (init.member_id && initKey.includes(':') && !picks.some((p) => p.key === initKey)) clientSel.append(h('option', { value: initKey }, `${init.client} · ${init.member} (retiré)`));
+  const initGone = Boolean(init.client_id) && !(opts.clients || []).some((c) => c.id === init.client_id); // client supprimé depuis
+  const initKey = initGone ? `${init.client_id}${init.member_id ? `:${init.member_id}` : ''}` : init.client_id ? `${init.client_id}${picks.some((p) => p.key === `${init.client_id}:`) ? `:${init.member_id || ''}` : ''}` : '';
+  if (initGone) clientSel.append(h('option', { value: initKey }, `${init.client || 'Client'}${init.member ? ` · ${init.member}` : ''} (supprimé)`));
+  else if (init.member_id && initKey.includes(':') && !picks.some((p) => p.key === initKey)) clientSel.append(h('option', { value: initKey }, `${init.client} · ${init.member} (retiré)`));
   clientSel.value = initKey;
   // Versement d'origine : le choisir reprend son montant (et le client si la désignation est son nom)
   const versements = (opts.versements || []).filter((v) => v.id !== init.id);
@@ -764,7 +767,7 @@ function buildSheet(entries, write, reload, { page, prev, report, noSolde, rnote
   const byRid = Object.fromEntries(vrows.map((v) => [v.rid, v]));
   const stats = h('span', { class: 'sel-stats' });
   const bar = h('div', { class: 'hl-bar sel-bar', hidden: true },
-    stats,
+    stats, printBtn(() => vrows.flatMap((v) => COLS.map(([c]) => key(v.rid, c))).filter((k) => sel.has(k)).map((k) => cells.get(k)), stats),
     write ? [h('span', { class: 'sel-sep', 'aria-hidden': 'true' }), h('span', { style: { opacity: .6 } }, 'Surligner :'),
       COLORS.map(([c, name]) => h('button', { type: 'button', class: 'swatch', style: { background: c }, title: name, 'aria-label': `Surligner en ${name.toLowerCase()}`, onclick: () => apply(c) })),
       h('button', { type: 'button', class: 'btn btn-sm', onclick: () => apply(null) }, 'Retirer le surlignage')] : null,
