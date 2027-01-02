@@ -1,13 +1,41 @@
+const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
-const { db } = require('./db');
+const { db, DATA_DIR } = require('./db');
 
 const SESSION_DAYS = 7;
 // Quitter le navigateur oblige à se reconnecter. Le cookie s'efface à la fermeture ; comme certains navigateurs le gardent
-// (« reprendre où vous en étiez »), la connexion est aussi fermée après 15 minutes sans page ouverte (la page se signale chaque minute).
-const IDLE_MS = 15 * 60 * 1000;
-const lastSeen = new Map(); // connexion → dernier signe, en mémoire : la base ne change pas, donc pas de sauvegarde pour rien
-db.prepare('DELETE FROM sessions').run(); // au démarrage du serveur, tout le monde se reconnecte
+// (« reprendre où vous en étiez »), la page prévient quand on la ferme : 15 minutes plus tard, la connexion est fermée.
+// Une page qui se tait sans avoir été fermée est en veille (ordinateur, téléphone, onglet endormi) : on la garde 12 heures.
+const CLOSED_MS = 15 * 60 * 1000;
+const IDLE_MS = 12 * 60 * 60 * 1000;
+// Connexion → { at : dernier signe, closed : page fermée }. Dans un fichier à part : un redémarrage ne déconnecte personne,
+// et la base ne change pas (donc pas de sauvegarde pour rien). Les connexions y sont hachées.
+const SEEN_FILE = path.join(DATA_DIR, 'connexions.json');
+const keyOf = (token) => crypto.createHash('sha256').update(token).digest('hex');
+let lastSeen = new Map();
+try { lastSeen = new Map(Object.entries(JSON.parse(fs.readFileSync(SEEN_FILE, 'utf8')))); } catch { /* premier démarrage */ }
+let seenChanged = false;
+function see(token, closed = false) { lastSeen.set(keyOf(token), { at: Date.now(), closed }); seenChanged = true; }
+function saveSeen() {
+  if (!seenChanged) return;
+  const open = new Set(db.prepare('SELECT token FROM sessions').all().map((s) => keyOf(s.token)));
+  for (const k of lastSeen.keys()) if (!open.has(k)) lastSeen.delete(k);
+  try {
+    fs.writeFileSync(`${SEEN_FILE}.tmp`, JSON.stringify(Object.fromEntries(lastSeen)), { mode: 0o600 });
+    fs.renameSync(`${SEEN_FILE}.tmp`, SEEN_FILE);
+    seenChanged = false;
+  } catch (e) { console.error('connexions.json :', e.message); }
+}
+setInterval(saveSeen, 60 * 1000).unref();
+const isIdle = (token) => { const s = lastSeen.get(keyOf(token)); return !s || Date.now() - s.at > (s.closed ? CLOSED_MS : IDLE_MS); };
+// La page vient d'être fermée. S'il en reste une autre ouverte, son prochain signe (chaque minute) annule.
+function pageClosed(token) {
+  if (!token || isIdle(token) || lastSeen.get(keyOf(token)).closed) return;
+  see(token, true);
+  saveSeen();
+}
 const MODULES = ['clients', 'siege', 'cahier', 'salaries', 'calendrier'];
 const LEVELS = ['none', 'read', 'write'];
 
@@ -59,7 +87,8 @@ function createSession(userId) {
   const expires = Date.now() + SESSION_DAYS * 864e5;
   db.prepare('INSERT INTO sessions(token,user_id,expires_at) VALUES (?,?,?)').run(token, userId, expires);
   db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-  lastSeen.set(token, Date.now());
+  see(token);
+  saveSeen();
   return token;
 }
 
@@ -77,12 +106,12 @@ function authenticate(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Non connecté' });
   const row = db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
                           WHERE s.token = ? AND s.expires_at > ?`).get(token, Date.now());
-  if (!row || Date.now() - (lastSeen.get(token) || 0) > IDLE_MS) {
+  if (!row || isIdle(token)) {
     if (row) db.prepare('DELETE FROM sessions WHERE token=?').run(token);
-    lastSeen.delete(token);
+    lastSeen.delete(keyOf(token));
     return res.status(401).json({ error: 'Session expirée' });
   }
-  lastSeen.set(token, Date.now());
+  see(token);
   if (!row.active) return res.status(403).json({ error: 'Compte désactivé' });
   req.user = row;
   req.perms = effectivePerms(row);
@@ -108,5 +137,5 @@ const can = (module, level) => (req, res, next) => {
 
 module.exports = {
   generatePassword, hash, verify, normalizePerms, capPerms, effectivePerms,
-  createSession, publicUser, authenticate, can, allows, MODULES,
+  createSession, pageClosed, publicUser, authenticate, can, allows, MODULES,
 };

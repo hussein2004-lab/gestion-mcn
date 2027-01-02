@@ -247,6 +247,9 @@ api.post('/password/reset', wrap((req, res) => {
   res.json({ ok: true });
 }));
 
+// La page se ferme (voir auth.js)
+api.post('/fermeture', (req, res) => { A.pageClosed(req.cookies.sid); res.status(204).end(); });
+
 api.use(A.authenticate);
 api.use(undo.track);
 
