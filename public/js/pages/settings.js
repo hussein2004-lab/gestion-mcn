@@ -108,7 +108,7 @@ export async function renderSettings(main, { refreshShell }) {
 function backupPanel() {
   const body = h('div', { class: 'panel-body backup-body' }, h('div', { class: 'xs muted' }, 'Chargement…'));
   const panel = h('section', { class: 'panel backup-panel' }, h('div', { class: 'panel-head' }, h('h2', {}, 'Sauvegardes')), body);
-  const when = (iso) => { const d = new Date(iso); return `${d.toLocaleDateString('fr-FR')} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`; };
+  const when = (iso) => { const d = new Date(iso); return `${d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' })} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`; };
   const size = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} Mo` : `${Math.max(1, Math.round(n / 1024))} Ko`);
 
   function draw(st) {

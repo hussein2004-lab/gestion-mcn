@@ -1,6 +1,7 @@
 // Barre de recherche et de filtres partagée par les pages clients.
 // Les filtres de chaque page sont gardés en mémoire : ils survivent aux rechargements après une saisie.
 import { h, modal, segmented, icon, iconBtn, localToday, addDays, fdate, toast, specialKinds } from './core.js';
+import { dateField } from './datefield.js';
 import { printReport } from './print.js';
 import { downloadPdf } from './pdf.js';
 import { downloadXlsx } from './xlsx.js';
@@ -65,25 +66,29 @@ export function filterBar(key, fields, onChange, opts = {}) {
   };
 
   // Période
-  const from = h('input', { type: 'date', class: 'input', value: st.from, 'aria-label': 'Du' });
-  const to = h('input', { type: 'date', class: 'input', value: st.to, 'aria-label': 'Au' });
+  const from = dateField(h('input', { type: 'date', class: 'input', value: st.from, 'aria-label': 'Du' }));
+  // « Du » sans « Au » : seulement ce jour-là. st.to prend la même date, et st.sansFin retient que la case « Au » est vide.
+  const to = dateField(h('input', { type: 'date', class: 'input', value: st.sansFin ? '' : st.to, 'aria-label': 'Au' }));
   const preset = h('select', { class: 'select input', 'aria-label': 'Période rapide' },
     h('option', { value: '' }, 'Date ou période…'), h('option', { value: 'day' }, 'Un jour précis…'), presets().map(([v, l]) => h('option', { value: v }, l)),
     h('option', { value: 'all' }, 'Toutes les dates'));
   // « Un jour précis » : une seule date à choisir, la case « au » disparaît
   let oneDay = false;
   const fromLabel = h('span', {}, 'Du');
-  const toField = h('label', { class: 'filters-date' }, h('span', {}, 'au'), to);
+  const toField = h('label', { class: 'filters-date' }, h('span', {}, 'au'), to.box);
   const showDay = (on) => { oneDay = on; fromLabel.textContent = on ? 'Le' : 'Du'; toField.hidden = on; };
   const syncPreset = () => { preset.value = presets().find(([, , a, b]) => a === st.from && b === st.to)?.[0] || ''; };
+  const toEmpty = () => { st.to = st.from; st.sansFin = st.from ? '1' : ''; };
   from.addEventListener('change', () => {
     st.from = from.value;
     if (oneDay) { st.to = to.value = st.from; fire(); return; }
+    if (!to.value) { toEmpty(); syncPreset(); fire(); return; }
     if (st.to && st.from > st.to) { st.to = st.from; to.value = st.to; }
     syncPreset(); fire();
   });
-  to.addEventListener('change', () => { st.to = to.value; if (st.from && st.to < st.from) { st.from = st.to; from.value = st.from; } syncPreset(); fire(); });
+  to.addEventListener('change', () => { if (to.value) { st.to = to.value; st.sansFin = ''; } else toEmpty(); if (st.to && st.from && st.to < st.from) { st.from = st.to; from.value = st.from; } syncPreset(); fire(); });
   preset.addEventListener('change', () => {
+    st.sansFin = '';
     if (preset.value === 'day') {
       st.from = st.to = st.from || localToday();
       from.value = to.value = st.from;
@@ -98,7 +103,7 @@ export function filterBar(key, fields, onChange, opts = {}) {
     fire();
   });
   syncPreset();
-  if (!preset.value && st.from && st.from === st.to) { preset.value = 'day'; showDay(true); }
+  if (!preset.value && st.from && st.from === st.to && !st.sansFin) { preset.value = 'day'; showDay(true); }
 
   const resetBtn = h('button', { type: 'button', class: 'btn btn-sm filters-reset', hidden: !isActive(st), onclick: () => {
     for (const k of Object.keys(st)) st[k] = '';
@@ -116,7 +121,7 @@ export function filterBar(key, fields, onChange, opts = {}) {
     (opts.selects || []).map((c) => sel(c.options, c.key, c.label)),
     has('period') ? h('div', { class: 'filters-period' },
       preset,
-      h('label', { class: 'filters-date' }, fromLabel, from),
+      h('label', { class: 'filters-date' }, fromLabel, from.box),
       toField) : null,
     resetBtn,
     opts.onReport ? reportButtons((without) => opts.onReport(st, without)) : null);
@@ -143,7 +148,7 @@ export function actionBoxes(id, { form, filters, title, extra }) {
       const open = openBoxes[id] === key;
       box.hidden = !open;
       btn.setAttribute('aria-expanded', String(open));
-      if (toggle && open) [...box.querySelectorAll('input:not([type=date], .prefix-input)')].find((i) => i.offsetParent)?.focus();
+      if (toggle && open) [...box.querySelectorAll('input:not([type=date], .date-txt, .prefix-input)')].find((i) => i.offsetParent)?.focus();
     });
   }
   show(openBoxes[id] || '');
@@ -262,7 +267,7 @@ export function reportButtons(getReport) {
 }
 
 // Pré-remplit les filtres d'une page (ex. passer la recherche de la page Clients aux petits clients)
-export function seedFilter(key, values) { Object.assign((memory[key] ||= { ...EMPTY }), values); }
+export function seedFilter(key, values) { Object.assign((memory[key] ||= { ...EMPTY }), 'from' in values ? { sansFin: '' } : {}, values); }
 
 export function isActive(st) { return Object.values(st).some(Boolean); }
 export const hasPeriod = (st) => Boolean(st.from || st.to);

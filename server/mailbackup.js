@@ -78,7 +78,7 @@ POUR RÉCUPÉRER LES DONNÉES SUR UN NOUVEAU PC
    Gestion reprend tout seul la sauvegarde la plus récente de cette boîte.
 (Ou : télécharger la pièce jointe gestion-….db.gz et choisir « Restaurer depuis un fichier ».)
 `;
-  const msg = { to: s.to, subject: `${SUBJECT} · ${now.toLocaleDateString('fr-FR')} ${p2(now.getHours())}h${p2(now.getMinutes())}`,
+  const msg = { to: s.to, subject: `${SUBJECT} · ${now.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' })} ${p2(now.getHours())}h${p2(now.getMinutes())}`,
     text, attachments, headers: { [HEADER]: '1' } };
   const r = await mail.sendMail(msg);
   // La récupération ne lit que « Envoyés » : Gmail y range tout seul ce qui part par SMTP, les autres pas toujours

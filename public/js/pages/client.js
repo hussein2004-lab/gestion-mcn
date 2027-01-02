@@ -1,6 +1,6 @@
 import { mount,
   h, GET, POST, PATCH, PUT, DEL, fcfa, eyeAmount, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog,
-  bubble, segmented, popMenu, amountInput, dateInput, parseAmount, toast, typeLabel, state, fmt, specialKinds, opTag, opLabel,
+  bubble, segmented, popMenu, amountInput, dateInput, phoneInput, fphone, parseAmount, toast, typeLabel, state, fmt, specialKinds, opTag, opLabel,
   rowNotes, noteHead, noteCell, desigPicker } from '../core.js';
 import { filtersText, fileName, balanceText, balanceCls } from '../print.js';
 import { filterBar, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, isActive, hasPeriod, periodLabel, seedFilter } from '../filters.js';
@@ -120,7 +120,7 @@ export async function renderClient(main, id) {
         write && client.is_small ? promoteBtn(client, reload) : null),
       h('div', { class: 'client-meta' },
         h('span', {}, icon('store'), client.city),
-        client.phone ? h('a', { href: `tel:${client.phone.replace(/\s+/g, '')}` }, client.phone) : null,
+        client.phone ? h('a', { href: `tel:${client.phone.split('/')[0].replace(/\s+/g, '')}` }, fphone(client.phone)) : null,
         client.email ? h('a', { href: `mailto:${client.email}` }, client.email) : null,
         client.ncc ? h('span', {}, `N°CC ${client.ncc}`) : null,
         h('span', {}, `${transactions.length} opération${transactions.length > 1 ? 's' : ''}`),
@@ -258,7 +258,7 @@ function printStatement(client, all, list, st) {
   return ({
     title: `Relevé de compte · ${client.name}${chosen ? ` · ${chosen.name}` : ''}`,
     filename: fileName('Releve', client.name, chosen?.name, st.from && fdate(st.from).replace(/\//g, '-'), st.to && fdate(st.to).replace(/\//g, '-')),
-    info: [['Ville', client.city], ['Téléphone', client.phone], ['E-mail', client.email], ['N°CC', client.ncc],
+    info: [['Ville', client.city], ['Téléphone', fphone(client.phone)], ['E-mail', client.email], ['N°CC', client.ncc],
       ...(client.members.length ? [['Membres', client.members.map((m) => m.name).join(', ')]] : [])],
     filters: filtersText(st, { typeNames: typeLabel })
       + (chosen ? `   ·   Membre : ${chosen.name}` : ''),
@@ -490,8 +490,7 @@ export const promoteBtn = (c, then) => h('button', { type: 'button', class: 'btn
 export function editClient(c, cities, reload) {
   const name = h('input', { class: 'input maj', value: c.name, required: true, autofocus: true });
   const city = h('select', { class: 'select input' }, cities.map((ci) => h('option', { value: ci.id, selected: ci.id === c.city_id }, ci.name)));
-  const phone = h('input', { class: 'input', value: c.phone || '', inputmode: 'tel', placeholder: 'Ex. 07 00 00 00 00' });
-  phone.addEventListener('input', () => { const v = phone.value.replace(/[^\d+()./\s-]/g, ''); if (v !== phone.value) phone.value = v; });
+  const phone = phoneInput({ value: c.phone });
   const email = h('input', { class: 'input', value: c.email || '', type: 'email', placeholder: 'nom@exemple.com' });
   const ncc = h('input', { class: 'input', value: c.ncc || '', placeholder: 'Numéro de compte contribuable' });
   const small = h('input', { type: 'checkbox', checked: Boolean(c.is_small) });

@@ -65,6 +65,8 @@ export const shiftMonth = (ym, n) => {
 };
 export const dayBefore = (iso) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); };
 const prevName = (prev) => (prev.depart ? 'Solde initial' : `Solde fin ${prev.label.toLowerCase()}`);
+// Versement oublié, daté d'avant le premier mois : déjà compris dans le solde initial, il ne change aucun solde
+export const beforeDepart = (e, depart) => Boolean(depart && e.date < `${depart.month}-01`);
 export const ddmm = (iso) => fdate(iso).slice(0, 5);
 // Ce que la ligne ajoute au solde dû au siège : factures et factures ciment en plus, le reste en moins
 const signed = (e) => (adds(e) || hasSign(e.nature) ? e.amount : -e.amount) + feeOf(e);
@@ -157,22 +159,23 @@ export async function renderSiege(main, ym, part) {
   // Le solde de tout ce qui précède est repris tel quel, positif ou négatif. Il part du solde initial,
   // saisi pour le début du premier mois d'utilisation.
   const start = depart ? `${depart.month}-01` : '';
-  const balanceBefore = (from) => all.filter((e) => e.date < from).reduce((a, e) => a + signed(e), depart && from >= start ? depart.solde : 0);
+  const balanceBefore = (from) => all.filter((e) => e.date < from && !(from >= start && beforeDepart(e, depart))).reduce((a, e) => a + signed(e), depart && from >= start ? depart.solde : 0);
   const report = balanceBefore(page.from);
   const entries = all.filter((e) => e.date >= page.from && e.date <= page.to);
   const solde = report + entries.reduce((a, e) => a + signed(e), 0);
-  const monthView = { page, prev: page.from === start ? { label: prev.label, depart: true } : prev, report, solde, entries };
+  // Mois d'avant le solde initial : seulement des versements oubliés, sans calcul de solde
+  const monthView = { noSolde: page.to < start, page, prev: page.from === start ? { label: prev.label, depart: true } : prev, report, solde, entries };
   // Période choisie dans les filtres : toutes les lignes de ces dates, quel que soit le mois affiché.
   // Le solde reporté est alors celui de la veille du premier jour.
   const viewOf = (st) => {
     if (!hasPeriod(st)) return monthView;
-    let from = st.from || [start || all[0]?.date || today, st.to || today].sort()[0];
+    let from = st.from || [(st.to && st.to < start ? '' : start) || all[0]?.date || today, st.to || today].sort()[0];
     const to = st.to || [all[all.length - 1]?.date || today, today, from].sort()[2];
     if (from < start && to >= start) from = start; // rien avant le premier mois : on part du solde initial
     const before = balanceBefore(from);
     const inside = all.filter((e) => e.date >= from && e.date <= to);
     return {
-      period: true, entries: inside, report: before, solde: before + inside.reduce((a, e) => a + signed(e), 0),
+      noSolde: to < start, period: true, entries: inside, report: before, solde: before + inside.reduce((a, e) => a + signed(e), 0),
       page: { from, to, label: periodLabel({ from, to }), end: fdate(to) }, prev: { label: fdate(dayBefore(from)), depart: from === start },
     };
   };
@@ -207,7 +210,7 @@ export async function renderSiege(main, ym, part) {
     const st = fb.state;
     const view = viewOf(st);
     // Avec seulement une période, le calcul du solde reste complet
-    const partial = isActive({ ...st, from: '', to: '' });
+    const partial = view.noSolde || isOther(st);
     const list = filterList(st);
     const tot = totals(list);
     const sheet = buildSheet(list, write, reload, { ...view, rnotes, openDepart });
@@ -223,7 +226,7 @@ export async function renderSiege(main, ym, part) {
       tot.cheque ? h('div', { class: 'calc-note muted xs' }, 'Dont chèques : ', h('b', { class: 'num' }, fcfa(tot.cheque))) : '');
     summary.hidden = !isActive(st);
     mark(isActive(st));
-    summary.replaceChildren(h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { for (const k of Object.keys(st)) st[k] = ''; reload(); } }, 'Effacer les filtres'), h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''} sur ${view.entries.length}, ${view.page.label.toLowerCase()}${view.period && view.page.from !== view.page.to ? ' (tous les mois compris)' : ''}. Solde de fin (toutes les lignes) : `, h('b', { class: 'num' }, fcfa(view.solde))));
+    summary.replaceChildren(h('button', { type: 'button', class: 'btn btn-sm', onclick: () => { for (const k of Object.keys(st)) st[k] = ''; reload(); } }, 'Effacer les filtres'), h('span', {}, h('b', {}, String(list.length)), ` ligne${list.length > 1 ? 's' : ''} sur ${view.entries.length}, ${view.page.label.toLowerCase()}${view.period && view.page.from !== view.page.to ? ' (tous les mois compris)' : ''}.`, view.noSolde ? null : [' Solde de fin (toutes les lignes) : ', h('b', { class: 'num' }, fcfa(view.solde))]));
   }
 
   // Calendrier des mois, une année à la fois, comme celui du cahier de jour : teinté = des opérations, trait orange = un arrêt pour inventaire
@@ -260,7 +263,7 @@ export async function renderSiege(main, ym, part) {
     form: write ? entryForm(opts, (v) => (hasPeriod(fb.state) || v.date >= page.from && v.date <= page.to ? reload() : goDate(v.date)), entryDate) : null });
 
   mount(main,
-    siegeHead('operations', `${page.label}${parts.length > 1 ? ` (du ${fdate(page.from)} au ${fdate(page.to)})` : ''}. Le solde précédent est repris automatiquement.`),
+    siegeHead('operations', `${page.label}${parts.length > 1 ? ` (du ${fdate(page.from)} au ${fdate(page.to)})` : ''}. ${monthView.noSolde ? 'Avant le solde initial : un versement saisi ici ne change pas le solde et compte dans le cahier du jour de sa saisie.' : 'Le solde précédent est repris automatiquement.'}`),
     monthsEl,
     invBar,
     h('div', { class: 'siege-actions' }, entryBtn, filterBtn, reportButtons((_, format) => printSiege(filterList(fb.state), fb.state, viewOf(fb.state), format, rnotes))),
@@ -406,13 +409,15 @@ const FORMATS = [['complet', 'Tableau complet'], ['fin', 'Fin de mois']];
 function printSiege(list, st, view, format = 'complet', rnotes = {}) {
   return { ...(format === 'fin' ? monthEndReport(list, st, view) : fullReport(list, st, view, rnotes)), formats: { current: format, list: FORMATS } };
 }
+// Un autre filtre que la période est choisi
+const isOther = (st) => isActive({ ...st, from: '', to: '', sansFin: '' });
 const filterParts = (st, page) => [`Du ${fdate(page.from)} au ${fdate(page.to)}`, st.q ? filtersText({ q: st.q }) : '',
   st.nature ? { versement: 'Versements (tous)', paye: 'Versements normaux', impaye: 'Versements impayés' }[st.nature] || natureLabel[st.nature] : '',
   st.ptype ? `Paiement : ${st.ptype}` : '', st.bank ? `Banque : ${st.bank}` : ''].filter(Boolean).join('   ·   ');
 
 // Tableau complet : les colonnes de la page, le solde reporté en tête, le solde de fin en bas et le calcul du solde en haut
-function fullReport(list, st, { page, prev, report, solde }, rnotes) {
-  const partial = isActive({ ...st, from: '', to: '' });
+function fullReport(list, st, { page, prev, report, solde, noSolde }, rnotes) {
+  const partial = noSolde || isOther(st);
   const label = page.end || page.label;
   const withNotes = list.some((r) => rnotes[`e${r.id}`] || (feeOf(r) && rnotes[`f${r.id}`]));
   const note = (rid) => (withNotes ? [rnotes[rid] || ''] : []);
@@ -449,8 +454,8 @@ function fullReport(list, st, { page, prev, report, solde }, rnotes) {
 // Colonne facture : factures, factures ciment, autre (avec son signe), frais d'impayé ; avoirs et retours en négatif ; marge (montrée mais hors du total).
 // Colonne versement : versements, consommation interne, dépenses ; versements impayés en négatif.
 // Ainsi : solde = solde précédent + total factures + marge − total versements. Le surlignage est conservé.
-function monthEndReport(list, st, { page, prev, report, solde }) {
-  const partial = isActive({ ...st, from: '', to: '' });
+function monthEndReport(list, st, { page, prev, report, solde, noSolde }) {
+  const partial = noSolde || isOther(st);
   const inVersements = (e) => e.nature === 'versement' || isSub(e.nature);
   const amountOf = (e) => (e.nature === 'avoir' || e.nature === 'retour' ? -e.amount : shownAmount(e));
   // Le nom de la nature n'est pas répété quand la désignation le dit déjà (marge, consommation interne, dépenses)
@@ -708,7 +713,9 @@ function entryForm(opts, afterAdd, date) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     let v; try { v = f.values(); } catch (x) { toast(x.message, 'error'); return; }
-    if (await attempt(() => POST('/siege', v), 'Ligne ajoutée au compte siège')) {
+    const r = await attempt(() => POST('/siege', v));
+    if (r) {
+      toast(r.cahier_date ? `Versement ajouté au cahier du ${fdate(r.cahier_date)}. Le solde du siège ne change pas.` : 'Ligne ajoutée au compte siège');
       // Une facture n'efface pas le dernier paiement utilisé ; la marge, une fois par mois, n'est pas proposée à la ligne suivante
       const last = JSON.parse(localStorage.getItem('siegeLast') || '{}');
       if (v.nature !== 'marge') last.nature = v.nature;
@@ -723,7 +730,7 @@ function entryForm(opts, afterAdd, date) {
 }
 
 // ---------- Tableau avec sélection de cellules ----------
-function buildSheet(entries, write, reload, { page, prev, report, rnotes = {}, openDepart }) {
+function buildSheet(entries, write, reload, { page, prev, report, noSolde, rnotes = {}, openDepart }) {
   const sel = new Set();
   let anchor = null;
   const cells = new Map();
@@ -889,7 +896,7 @@ function buildSheet(entries, write, reload, { page, prev, report, rnotes = {}, o
       write ? h('th', { style: { width: '80px' } }, h('span', { class: 'sr-only' }, 'Actions')) : null, noteHead())),
     h('tbody', {},
       // Toujours en tête : le solde du mois d'avant, repris tel quel (positif ou négatif)
-      h('tr', { class: 'report-row' }, h('td'),
+      noSolde ? null : h('tr', { class: 'report-row' }, h('td'),
         h('td', { class: 'amount' }, fdate(page.from)), h('td'), h('td'),
         h('td', {}, h('span', { class: 'tag report' }, 'Solde reporté')),
         h('td', { class: 'desig' }, prev.href ? h('a', { href: prev.href }, prevName(prev)) : prevName(prev), prev.depart && write ? h('button', { type: 'button', class: 'btn btn-sm', style: { marginLeft: '10px' }, onclick: openDepart }, 'Modifier') : null),

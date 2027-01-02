@@ -1,6 +1,6 @@
 import { mount,
   h, GET, POST, PATCH, PUT, DEL, fcfa, fmt, fdate, icon, iconBtn, attempt, canWrite, modal, confirmDialog, promptDialog,
-  popMenu, bubble, segmented, amountInput, dateInput, parseAmount, toast, typeLabel, state, kindOf, opTag, opLabel,
+  popMenu, bubble, segmented, amountInput, dateInput, fphone, parseAmount, toast, typeLabel, state, kindOf, opTag, opLabel,
   rowNotes, noteHead, noteCell, money, foldBtn, eyeAmount } from '../core.js';
 import { filterBar, filterHead, reportButtons, actionBoxes, kindSelect, matchKind, inPeriod, matchType, matchTx, matchStatus, isActive, hasPeriod, periodLabel, norm, seedFilter } from '../filters.js';
 import { editClient, promoteBtn, txFields, membersEditor, memberSelect, chosenMember } from './client.js';
@@ -463,7 +463,7 @@ async function printClients(cities, st, without = new Set()) {
   sections.push({
     name: 'Soldes des clients', heading: `Soldes des clients (${list.length})`,
     columns: [{ label: 'Ville' }, { label: 'Client' }, { label: 'Téléphone' }, { label: 'N°CC' }, { label: 'Solde (F CFA)', align: 'r' }],
-    rows: list.map((c) => [c.city, c.name + (c.is_small ? ' (petit)' : ''), c.phone || '', c.ncc || '', { text: balanceText(c.balance), cls: balanceCls(c.balance) }]),
+    rows: list.map((c) => [c.city, c.name + (c.is_small ? ' (petit)' : ''), fphone(c.phone), c.ncc || '', { text: balanceText(c.balance), cls: balanceCls(c.balance) }]),
     foot: list.length ? [['', 'Total', '', '', { text: balanceText(dettes - avoirs), cls: balanceCls(dettes - avoirs) }]] : [],
   });
   return ({
@@ -508,7 +508,7 @@ const docHit = (c, q) => (c.entries || []).some((t) => norm(t.designation).inclu
 const clientHit = (c, q) => [c.name, c.phone, c.email, c.ncc].some((v) => norm(v).includes(q));
 
 function contactLine(c) {
-  const bits = [c.phone, c.email, c.ncc ? `N°CC ${c.ncc}` : null].filter(Boolean);
+  const bits = [fphone(c.phone), c.email, c.ncc ? `N°CC ${c.ncc}` : null].filter(Boolean);
   return bits.length ? h('div', { class: 'xs muted small-contact' }, bits.join(' · ')) : null;
 }
 
@@ -677,7 +677,7 @@ function printSmall(city, { items, sums, n }, st) {
     filters: filtersText(st, { typeNames: TYPE_TITLES }), summary,
     sections: [{
       name: 'Petits clients', columns: [{ label: 'Client' }, { label: 'Contact' }, { label: 'Montants' }, { label: 'Solde (F CFA)', align: 'r' }],
-      rows: items.map(({ c, entries }) => [c.name, [c.phone, c.email, c.ncc && `N°CC ${c.ncc}`].filter(Boolean).join(' · '),
+      rows: items.map(({ c, entries }) => [c.name, [fphone(c.phone), c.email, c.ncc && `N°CC ${c.ncc}`].filter(Boolean).join(' · '),
         entries.map((t) => `${fdate(t.date)} ${generic.includes(t.designation) ? opLabel(t) : t.designation} ${t.sign < 0 ? '−' : '+'}${fmt(t.amount)}`).join('\n'),
         { text: balanceText(c.balance), cls: balanceCls(c.balance) }]),
       foot: items.length ? [['Total', '', '', { text: balanceText(total), cls: balanceCls(total) }]] : [],

@@ -1,4 +1,5 @@
 // Utilitaires partagés : DOM, API, formats, fenêtres, bulles, notifications
+import { dateField } from './datefield.js';
 export const state = { me: null, settings: {}, today: '' };
 
 // ---------- DOM ----------
@@ -188,7 +189,7 @@ export const parseAmount = (s) => {
 };
 const MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
-export const fdate = (iso) => { if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
+export const fdate = (iso) => { if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${d}/${m}/${y.slice(2)}`; }; // 01/01/27
 export const fdateLong = (iso) => {
   const d = new Date(iso + 'T12:00:00');
   return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
@@ -201,6 +202,26 @@ export const localToday = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+
+// Numéro de téléphone : chiffres séparés deux par deux (07 00 00 00 00), indicatif à part (+225 07 …), plusieurs numéros avec « / »
+export const fphone = (s) => String(s || '').replace(/[^\d+/]/g, '').replace(/(?!^)(?<!\/)\+/g, '').split('/').map((n) => {
+  const code = n.match(/^(\+225|00225|\+(1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]|\d{3})(?=\d))/)?.[0] || (n[0] === '+' ? n : '');
+  return [code, ...(n.slice(code.length).match(/\d{1,2}/g) || [])].filter(Boolean).join(' ');
+}).join(' / ');
+export function phoneInput(attrs = {}) {
+  const el = h('input', { class: 'input', inputmode: 'tel', placeholder: 'Ex. 07 00 00 00 00', ...attrs, value: fphone(attrs.value) });
+  el.addEventListener('input', () => {
+    const v = fphone(el.value);
+    if (v === el.value) return;
+    // Le curseur reste après le même chiffre
+    const count = el.value.slice(0, el.selectionStart).replace(/[^\d+/]/g, '').length;
+    el.value = v;
+    let c = 0;
+    for (let n = 0; c < v.length && n < count; c++) if (/[\d+/]/.test(v[c])) n++;
+    el.setSelectionRange(c, c);
+  });
+  return el;
+}
 
 // Champ montant : espaces de milliers à la volée
 export function amountInput(attrs = {}) {
@@ -227,7 +248,7 @@ export function amountInput(attrs = {}) {
 // Champ date : aujourd'hui par défaut, modifiable, avec ‹ › pour passer au jour précédent / suivant en un clic.
 // Renvoie un bloc qui se lit et s'écrit comme le champ lui-même (.value).
 export function dateInput(value, attrs = {}) {
-  const input = h('input', { type: 'date', class: 'input', value: value || localToday(), required: true, 'aria-label': 'Date', ...attrs });
+  const input = dateField(h('input', { type: 'date', class: 'input', value: value || localToday(), required: true, 'aria-label': 'Date', ...attrs }));
   const step = (n) => (e) => {
     e.preventDefault(); // pas d'effet « clic sur le libellé »
     input.value = addDays(input.value || localToday(), n);
@@ -240,7 +261,7 @@ export function dateInput(value, attrs = {}) {
     b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') step(n)(e); });
     return b;
   };
-  const wrap = h('div', { class: 'date-step' }, arrow(-1, 'prev', 'Jour précédent'), input, arrow(1, 'next', 'Jour suivant'));
+  const wrap = h('div', { class: 'date-step' }, arrow(-1, 'prev', 'Jour précédent'), input.box, arrow(1, 'next', 'Jour suivant'));
   Object.defineProperty(wrap, 'value', { get: () => input.value, set: (v) => { input.value = v; } });
   wrap.input = input;
   wrap.focus = () => input.focus();

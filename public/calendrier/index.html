@@ -5941,7 +5941,7 @@
       <div><h1>Calendrier</h1></div>
     </div>
     <div class="scope">${scopeLabel} — ${titre}</div>
-    <div class="meta">${list.length} note(s) · Imprimé le ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</div>
+    <div class="meta">${list.length} note(s) · Imprimé le ${new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' })} à ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</div>
     <table>
       <thead><tr><th>Heure</th><th>Note</th><th>Catégorie</th><th>Montant</th><th>Statut</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -6163,6 +6163,12 @@
     });
   </script>
   <link rel="stylesheet" href="gestion-theme.css">
+  <!-- Dates au format jj/mm/aa, comme dans le reste de Gestion -->
+  <link rel="stylesheet" href="/css/date.css">
+  <script type="module">
+    import { dateField } from '/js/datefield.js';
+    document.querySelectorAll('input[type=date]').forEach(dateField);
+  </script>
 </body>
 
 </html>

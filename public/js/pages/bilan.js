@@ -4,7 +4,7 @@
 import { mount, h, GET, fcfa, eyeAmount, fmt, fdate, icon, iconBtn, segmented, localToday, canWrite } from '../core.js';
 import { reportButtons } from '../filters.js';
 import { fileName } from '../print.js';
-import { monthLabel, shiftMonth, dayBefore, ddmm, partOf, siegeHead, hasInventory } from './siege.js';
+import { monthLabel, shiftMonth, dayBefore, ddmm, partOf, siegeHead, hasInventory, beforeDepart } from './siege.js';
 
 const sum = (list, key) => list.reduce((a, r) => a + r[key], 0);
 const tone = (v) => (v < 0 ? 'debt' : 'credit');
@@ -62,7 +62,9 @@ function departRow(d) {
 const rowName = (r) => (r.depart ? 'Avant l’utilisation' : monthLabel(r.ym));
 
 export async function renderBilan(main, key = '') {
-  const { entries, inventories, depart } = await GET('/siege');
+  const { entries: rows0, inventories, depart } = await GET('/siege');
+  // Versements datés d'avant le solde initial : déjà compris dans les montants de départ, ils ne comptent pas une deuxième fois
+  const entries = rows0.filter((e) => !beforeDepart(e, depart));
   const today = localToday();
   const byInv = key.startsWith('inventaire');
 

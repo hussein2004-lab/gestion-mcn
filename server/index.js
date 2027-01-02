@@ -562,8 +562,8 @@ api.get('/transactions', A.can('clients', 'read'), (req, res) => {
   const q = str(req.query.q, 80);
   if (q) {
     const digits = q.replace(/[\s  ]/g, '');
-    where.push("(c.name LIKE ? OR c.phone LIKE ? OR c.ncc LIKE ? OR t.designation LIKE ? OR m.name LIKE ? OR REPLACE(t.designation, ' ', '') LIKE ? OR CAST(t.amount AS TEXT) = ?)");
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${digits}%`, digits);
+    where.push("(c.name LIKE ? OR REPLACE(c.phone, ' ', '') LIKE ? OR c.ncc LIKE ? OR t.designation LIKE ? OR m.name LIKE ? OR REPLACE(t.designation, ' ', '') LIKE ? OR CAST(t.amount AS TEXT) = ?)");
+    args.push(`%${q}%`, `%${digits}%`, `%${q}%`, `%${q}%`, `%${q}%`, `%${digits}%`, digits);
   }
   const LIMIT = 2000;
   const rows = db.prepare(`SELECT t.id, t.client_id, t.date, t.type, t.designation, t.amount, t.sign, t.kind,
@@ -724,14 +724,18 @@ api.get('/siege', A.can('siege', 'read'), (req, res) => {
 // Départ : solde au début du premier mois d'utilisation et montants déjà faits depuis le dernier inventaire.
 // Aucune ligne ne peut être datée d'avant ce mois : elle serait déjà comprise dans le solde initial.
 const getDepart = () => db.prepare('SELECT month, solde, inv_start, versement, conso, depense, marge FROM siege_depart WHERE id=1').get() || null;
-const frDate = (iso) => iso.split('-').reverse().join('/');
+const frDate = (iso) => iso.split('-').map((x) => x.slice(-2)).reverse().join('/'); // 01/01/27
+// Versement oublié, daté d'avant le premier mois : accepté après coup. Il est déjà compris dans le solde initial, donc il ne
+// change pas le solde du siège ; dans le cahier de jour il compte le jour où il est saisi (cahier_date), jamais avant ce mois.
+const beforeDepart = (e, dep = getDepart()) => Boolean(dep && e.nature === 'versement' && !e.unpaid && e.date < `${dep.month}-01`);
 const signedAmount = (v) => { const raw = String(v ?? '').trim(); return /^[-−]/.test(raw) ? -toAmount(raw.slice(1)) : toAmount(raw); };
 api.put('/siege/depart', A.can('siege', 'write'), wrap((req, res) => {
   const b = req.body;
   const month = String(b.month || '');
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw httpError(400, 'Choisissez le premier mois d’utilisation');
   const first = `${month}-01`;
-  const oldest = db.prepare('SELECT MIN(date) d FROM siege_entries').get().d;
+  // Les versements oubliés (voir beforeDepart), comptés dans le cahier à partir de ce mois, n'empêchent rien
+  const oldest = db.prepare("SELECT MIN(date) d FROM siege_entries WHERE NOT (nature='versement' AND unpaid=0 AND date<?1 AND COALESCE(cahier_date,date)>=?1)").get(first).d;
   if (oldest && oldest < first) throw httpError(400, `Une ligne est déjà saisie le ${frDate(oldest)} : le premier mois d’utilisation ne peut pas être après`);
   const d = { solde: signedAmount(b.solde), versement: toAmount(b.versement), conso: toAmount(b.conso), depense: toAmount(b.depense), marge: signedAmount(b.marge) };
   const inv = b.inv_start ? String(b.inv_start) : null;
@@ -787,7 +791,8 @@ function siegeFromBody(b, id = 0, oldMember = null) {
   const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'conso', 'depense', 'marge', 'autre'].includes(b.nature) ? b.nature : null;
   if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement, consommation interne, dépense, marge ou autre');
   const dep = getDepart();
-  if (dep && dateOr(b.date) < `${dep.month}-01`) throw httpError(400, `Date avant le premier mois d’utilisation (${dep.month.split('-').reverse().join('/')}) : ce montant est déjà compris dans le solde initial`);
+  const unpaidAsked = b.unpaid === true || b.unpaid === 1 || b.unpaid === '1';
+  if (dep && dateOr(b.date) < `${dep.month}-01` && (nature !== 'versement' || unpaidAsked)) throw httpError(400, `Date avant le premier mois d’utilisation (${dep.month.split('-').reverse().join('/')}) : ce montant est déjà compris dans le solde initial. Seul un versement normal peut être saisi à cette date`);
   if (nature === 'marge') return margeFromBody(b, id);
   // Autre : désignation libre ; positif il s'ajoute au solde du siège, négatif il s'en déduit
   if (nature === 'autre') {
@@ -818,7 +823,7 @@ function siegeFromBody(b, id = 0, oldMember = null) {
   const canonical = db.prepare('SELECT name FROM payment_types WHERE name=?').get(payment_type).name;
   const bankName = bank ? db.prepare('SELECT name FROM banks WHERE name=?').get(bank).name : null;
   // Versement impayé : le client est facultatif (seulement s'il a une page client)
-  const unpaid = (b.unpaid === true || b.unpaid === 1 || b.unpaid === '1') ? 1 : 0;
+  const unpaid = unpaidAsked ? 1 : 0;
   const client_id = unpaid ? Number(b.client_id) || null : null;
   if (client_id && !db.prepare('SELECT 1 FROM clients WHERE id=?').get(client_id)) throw httpError(400, 'Client introuvable');
   const member_id = client_id ? memberFor(client_id, b.member_id === undefined ? oldMember : b.member_id, oldMember) : null;
@@ -856,17 +861,21 @@ function syncUnpaid(id, e, userId) {
   sync('fee_tx_id', 'frais_impaye', onPage && e.fee > 0, onPage ? `Frais d’impayé ${unpaidLabel(e)}`.slice(0, 120) : '', e?.fee);
 }
 
+// Jour du cahier pour un versement d'avant le solde initial : aujourd'hui (ou le premier jour du compte s'il n'a pas commencé)
+const cahierDayOf = () => [today(), `${getDepart().month}-01`].sort()[1];
 api.post('/siege', A.can('siege', 'write'), wrap((req, res) => {
+  let cahier_date = null;
   const id = tx(() => {
     const e = siegeFromBody(req.body);
+    if (beforeDepart(e)) cahier_date = cahierDayOf();
     clientsGuard(req, e.client_id);
-    const r = db.prepare('INSERT INTO siege_entries(date,payment_type,bank,nature,designation,amount,unpaid,client_id,orig_id,fee,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
-      .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, e.unpaid, e.client_id, e.orig_id, e.fee, req.user.id);
+    const r = db.prepare('INSERT INTO siege_entries(date,payment_type,bank,nature,designation,amount,unpaid,client_id,orig_id,fee,cahier_date,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, e.unpaid, e.client_id, e.orig_id, e.fee, cahier_date, req.user.id);
     const newId = Number(r.lastInsertRowid);
     syncUnpaid(newId, e, req.user.id);
     return newId;
   });
-  res.json({ id });
+  res.json({ id, cahier_date });
 }));
 api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
   const sid = Number(req.params.id);
@@ -884,7 +893,10 @@ api.patch('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
       clientsGuard(req, e.client_id, old.client_id, old.tx_id, old.fee_tx_id);
       db.prepare('UPDATE siege_entries SET date=?,payment_type=?,bank=?,nature=?,designation=?,amount=?,unpaid=?,client_id=?,orig_id=?,fee=? WHERE id=?')
         .run(e.date, e.payment_type, e.bank, e.nature, e.designation, e.amount, e.unpaid, e.client_id, e.orig_id, e.fee, old.id);
-      if (e.date !== old.date || e.nature !== 'versement' || e.unpaid) db.prepare('UPDATE siege_entries SET cahier_date=NULL WHERE id=?').run(old.id);
+      if (beforeDepart(e)) {
+        // Corriger la ligne ne change pas son jour dans le cahier
+        if (!(beforeDepart(old) && old.cahier_date)) db.prepare('UPDATE siege_entries SET cahier_date=? WHERE id=?').run(cahierDayOf(), old.id);
+      } else if (e.date !== old.date || e.nature !== 'versement' || e.unpaid) db.prepare('UPDATE siege_entries SET cahier_date=NULL WHERE id=?').run(old.id);
       syncUnpaid(old.id, e, req.user.id);
     });
   }
@@ -962,6 +974,8 @@ function cahier(date) {
   const bank = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date)=? ORDER BY id`).all(date);
   // Versements de ce jour au compte siège, reportés dans le cahier à un autre jour (affichés pour info, non comptés)
   const bankMoved = db.prepare(`SELECT * FROM siege_entries WHERE nature='versement' AND unpaid=0 AND date=? AND cahier_date IS NOT NULL AND cahier_date<>date ORDER BY id`).all(date);
+  const dep = getDepart();
+  for (const r of [...bank, ...bankMoved]) r.avant_solde = beforeDepart(r, dep);
   const sum = (a) => a.reduce((x, r) => x + r.amount, 0);
   const totals = {
     factures: book.total_factures, versements: sum(versements), depenses: sum(expenses),
@@ -1111,11 +1125,15 @@ api.post('/cahier/banque/:id/report', A.can('cahier', 'write'), wrap((req, res) 
   const e = db.prepare("SELECT * FROM siege_entries WHERE id=? AND nature='versement' AND unpaid=0").get(req.params.id);
   if (!e) throw httpError(404, 'Versement introuvable');
   let target = null;
+  const dep = getDepart();
+  const late = beforeDepart(e, dep);
+  if (late && req.body.cancel) throw httpError(400, 'Ce versement date d’avant le solde initial : il reste compté dans le cahier au jour de sa saisie');
   if (!req.body.cancel) {
     const step = Number(req.body.days) === -1 ? -1 : 1;
     const d = new Date((e.cahier_date || e.date) + 'T12:00:00Z');
     d.setUTCDate(d.getUTCDate() + step);
     target = d.toISOString().slice(0, 10);
+    if (late && target < `${dep.month}-01`) throw httpError(400, `Ce versement date d’avant le solde initial : il ne peut pas être compté avant le ${frDate(`${dep.month}-01`)}`);
     if (target === e.date) target = null; // revenu à sa date du compte siège
   }
   db.prepare('UPDATE siege_entries SET cahier_date=? WHERE id=?').run(target, e.id);

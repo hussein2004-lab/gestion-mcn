@@ -2,6 +2,7 @@ import { mount,
   h, GET, POST, PUT, PATCH, DEL, fcfa, fmt, fdate, fdateLong, addDays, icon, iconBtn, attempt, canWrite, canRead,
   confirmDialog, bubble, amountInput, parseAmount, toast, localToday, modal, segmented,
   rowNotes, noteHead, noteCell, money, foldBtn, eyeAmount, suggest } from '../core.js';
+import { dateField } from '../datefield.js';
 import { filterBar, filterHead, periodLabel, norm } from '../filters.js';
 import { filtersText, fileName } from '../print.js';
 
@@ -26,14 +27,14 @@ export async function renderCahier(main, date) {
   const go = (iso) => { location.hash = `#/cahier/${iso}`; };
   const t = d.totals;
 
-  const dayInput = h('input', { type: 'date', class: 'input', value: date, 'aria-label': 'Jour affiché' });
+  const dayInput = dateField(h('input', { type: 'date', class: 'input', value: date, 'aria-label': 'Jour affiché' }));
   dayInput.addEventListener('change', () => dayInput.value && go(dayInput.value));
 
   const head = h('div', { class: 'page-head' },
     h('div', {}, h('h1', {}, 'Cahier de jour'), h('div', { class: 'sub', style: { textTransform: 'capitalize' } }, fdateLong(date))),
     h('div', { class: 'day-nav' },
       iconBtn('chevL', 'Jour précédent', () => go(addDays(date, -1))),
-      dayInput,
+      dayInput.box,
       iconBtn('chevR', 'Jour suivant', () => go(addDays(date, 1))),
       date !== localToday() ? h('button', { class: 'btn btn-sm', onclick: () => go(localToday()) }, 'Aujourd’hui') : null,
       h('a', { class: 'btn btn-sm', href: '#/cahier/recherche' }, icon('search'), 'Rechercher / filtrer')));
@@ -150,7 +151,7 @@ export async function renderCahier(main, date) {
       h('span', { class: 'tag banque' }, b.payment_type),
       lineText(b.designation || 'Versement siège', null, [b.bank, moved ? h('span', { class: 'tag moved-tag' }, `${verb(b)} du ${fdate(b.date)}`) : null]),
       write ? h('span', { class: 'row-actions' },
-        moved ? iconBtn('undo', `Remettre au ${fdate(b.date)} (date du compte siège)`, () => report(b, true)) : null,
+        moved && !b.avant_solde ? iconBtn('undo', `Remettre au ${fdate(b.date)} (date du compte siège)`, () => report(b, true)) : null,
         iconBtn('prev', 'Mettre au jour précédent', () => report(b, false, -1)),
         iconBtn('next', 'Reporter au jour suivant', () => report(b, false, 1))) : h('span'),
       h('span', { class: 'amount' }, fcfa(b.amount)));
@@ -158,7 +159,7 @@ export async function renderCahier(main, date) {
   d.bank_moved.forEach((b) => bankLines.push(h('div', { class: 'slip-line moved-out' },
     h('span', { class: 'tag banque' }, b.payment_type),
     lineText(b.designation || 'Versement siège', null, [b.bank, h('a', { class: 'tag moved-tag', href: `#/cahier/${b.cahier_date}` }, `${verb(b)} au ${fdate(b.cahier_date)}`)]),
-    write ? h('span', { class: 'row-actions' }, iconBtn('undo', 'Annuler le report', () => report(b, true))) : h('span'),
+    write && !b.avant_solde ? h('span', { class: 'row-actions' }, iconBtn('undo', 'Annuler le report', () => report(b, true))) : h('span'),
     h('span', { class: 'amount' }, fcfa(b.amount)))));
 
   const note = h('textarea', { class: 'input', rows: 3, placeholder: 'Remarques sur la journée…', disabled: !write }, d.book.note || '');

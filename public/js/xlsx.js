@@ -17,8 +17,8 @@ const colName = (i) => (i >= 26 ? colName(Math.floor(i / 26) - 1) : '') + String
 // Texte affiché → valeur Excel : { v: nombre, kind } ou { t: texte }
 function value(text, numeric) {
   const s = String(text ?? '').replace(/[\u00a0\u202f]/g, ' ').trim();
-  const d = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s);
-  if (d) return { v: Math.round(Date.UTC(+d[3], d[2] - 1, +d[1]) / 86400000) + 25569, kind: 'date' };
+  const d = /^(\d{2})\/(\d{2})\/(\d{2})$/.exec(s);
+  if (d) return { v: Math.round(Date.UTC(2000 + +d[3], d[2] - 1, +d[1]) / 86400000) + 25569, kind: 'date' };
   if (numeric) {
     const n = /^(Avoir )?([+−-]?)\s?(\d[\d ]*)( F)?$/.exec(s);
     if (n) return { v: Number(n[3].replace(/ /g, '')) * (n[1] || (n[2] && n[2] !== '+') ? -1 : 1), kind: 'num' };
@@ -43,7 +43,7 @@ export function buildXlsx(report) {
   const style = ({ size = 12, bold = false, color = '', fill = '', kind = '', right = false, border = false, wrap = false } = {}) => {
     const font = idx(fonts, `<font>${bold ? '<b/>' : ''}<sz val="${size}"/>${color ? `<color rgb="${argb(color)}"/>` : ''}<name val="Calibri"/><family val="2"/></font>`);
     const fl = argb(fill) ? idx(fills, `<fill><patternFill patternType="solid"><fgColor rgb="${argb(fill)}"/><bgColor indexed="64"/></patternFill></fill>`) : 0;
-    const fmtId = kind === 'date' ? 14 : kind === 'num' ? 3 : 0;
+    const fmtId = kind === 'date' ? 164 : kind === 'num' ? 3 : 0;
     const align = `<alignment vertical="center"${right ? ' horizontal="right" indent="1"' : ' horizontal="left" indent="1"'}${wrap ? ' wrapText="1"' : ''}/>`;
     return idx(xfs, `<xf numFmtId="${fmtId}" fontId="${font}" fillId="${fl}" borderId="${border ? 1 : 0}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">${align}</xf>`);
   };
@@ -124,7 +124,7 @@ export function buildXlsx(report) {
     'xl/workbook.xml': `<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="${sheetName}" sheetId="1" r:id="rId1"/></sheets>${freeze ? `<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'${sheetName.replace(/'/g, "''")}'!$${freeze}:$${freeze}</definedName></definedNames>` : ''}</workbook>`,
     'xl/_rels/workbook.xml.rels': `<Relationships xmlns="${pkg}/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
     'xl/worksheets/sheet1.xml': `<worksheet xmlns="${main}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="1" workbookViewId="0">${pane}</sheetView></sheetViews>${cols}<sheetData>${body}</sheetData>${merges.length ? `<mergeCells count="${merges.length}">${merges.join('')}</mergeCells>` : ''}<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${landscape ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/></worksheet>`,
-    'xl/styles.xml': `<styleSheet xmlns="${main}"><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map(side).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
+    'xl/styles.xml': `<styleSheet xmlns="${main}"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yy"/></numFmts><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map(side).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
   };
   return zip(Object.entries(files).map(([name, s]) => [name, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${s}`]));
 }
