@@ -84,7 +84,7 @@ Une action est refusée si ses données ont été modifiées entre-temps par que
 
 - **Solde client** = factures − retours − versements + retraits espèces (± « autre »). Un solde négatif signifie que le client est en avoir.
 - **Retrait espèce** : un client en avoir reprend son argent, jamais plus que son avoir. Le retrait diminue l'avoir et apparaît tout seul
-  dans le cahier de jour, à sa date, dans « Retraits espèces clients ». Il se corrige dans la fiche client.
+  dans le cahier de jour, à sa date, dans « Retraits espèces clients ». Il se corrige dans la fiche client ou dans le cahier.
 - **Compte commun** : plusieurs clients sur une seule page (bouton + d'une ville, ou menu d'un client existant), au moins 2 membres.
   Chaque opération appartient à un membre, versements impayés du compte siège compris. **Solde d'un membre** = ses opérations ;
   **solde du compte** = somme des soldes des membres. Un retrait espèce ne dépasse jamais l'avoir du membre.
@@ -93,6 +93,8 @@ Une action est refusée si ses données ont été modifiées entre-temps par que
 - **Cacher les montants** (œil du header, ou Alt+M) : tous les montants du site deviennent des points, calendrier compris, et le restent sur ce poste.
   Un clic sur un montant le montre seul, et chaque gros total a son propre œil. Excel, PDF et impression gardent les vrais montants.
 - **Versements clients du cahier** : tous les versements saisis dans les fiches clients à cette date.
+- **Corriger depuis le cahier** : chaque ligne venue d'une autre page (client, tournée, salarié, compte siège) se modifie ou se supprime ici, avec la même fenêtre
+  que sur sa page et les mêmes droits ; son nom ouvre cette page. Un client supprimé garde ses lignes telles quelles.
 - **Compte siège** : un versement est normal, « consommation interne », « dépenses » ou « gazoil ». Les quatre se déduisent du solde,
   mais seul le versement normal a un type de paiement et sort de la caisse du cahier de jour ; la banque se choisit pour un chèque ou un virement.
   La **marge**, saisie une fois par mois, compte comme une facture : positive elle s'ajoute au solde, négative elle s'en déduit.
@@ -110,7 +112,7 @@ Une action est refusée si ses données ont été modifiées entre-temps par que
   Un arrêt le 1er du mois ou le dernier jour du mois ne partage pas le mois : il est seulement marqué « inventaire » (après un arrêt
   le dernier jour, la nouvelle période commence le 1er du mois suivant).
 - **Solde initial** (sous-onglet du compte siège) : solde au début du premier mois d'utilisation, repris en tête de ce mois. Aucune ligne
-  ne peut être datée d'avant. On y saisit aussi la marge, la consommation interne, les dépenses et les versements (ou le chiffre d'affaires)
+  ne peut être datée d'avant. On y saisit aussi la marge, la consommation interne, les dépenses, le gazoil et les versements (ou le chiffre d'affaires)
   faits depuis le dernier inventaire : ils comptent dans le bilan par inventaire, jamais dans le bilan par année ni dans le solde.
 - **Salariés**, mois par mois : une **avance** se déduit du salaire du mois ; un **bon** s'ajoute au crédit du salarié, sans toucher au salaire ;
   une **retenue** se déduit du salaire du mois et du crédit. À payer = salaire − avances − retenues.

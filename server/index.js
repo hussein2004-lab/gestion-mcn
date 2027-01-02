@@ -831,7 +831,7 @@ api.get('/siege', A.can('siege', 'read'), (req, res) => {
 
 // Départ : solde au début du premier mois d'utilisation et montants déjà faits depuis le dernier inventaire.
 // Aucune ligne ne peut être datée d'avant ce mois : elle serait déjà comprise dans le solde initial.
-const getDepart = () => db.prepare('SELECT month, solde, inv_start, versement, conso, depense, marge FROM siege_depart WHERE id=1').get() || null;
+const getDepart = () => db.prepare('SELECT month, solde, inv_start, versement, conso, depense, gazoil, marge FROM siege_depart WHERE id=1').get() || null;
 const frDate = (iso) => iso.split('-').map((x) => x.slice(-2)).reverse().join('/'); // 01/01/27
 // Versement oublié, daté d'avant le premier mois : accepté après coup. Il est déjà compris dans le solde initial, donc il ne
 // change pas le solde du siège ; dans le cahier de jour il compte le jour où il est saisi (cahier_date), jamais avant ce mois.
@@ -845,15 +845,15 @@ api.put('/siege/depart', A.can('siege', 'write'), wrap((req, res) => {
   // Les versements oubliés (voir beforeDepart), comptés dans le cahier à partir de ce mois, n'empêchent rien
   const oldest = db.prepare("SELECT MIN(date) d FROM siege_entries WHERE NOT (nature='versement' AND unpaid=0 AND date<?1 AND COALESCE(cahier_date,date)>=?1)").get(first).d;
   if (oldest && oldest < first) throw httpError(400, `Une ligne est déjà saisie le ${frDate(oldest)} : le premier mois d’utilisation ne peut pas être après`);
-  const d = { solde: signedAmount(b.solde), versement: toAmount(b.versement), conso: toAmount(b.conso), depense: toAmount(b.depense), marge: signedAmount(b.marge) };
+  const d = { solde: signedAmount(b.solde), versement: toAmount(b.versement), conso: toAmount(b.conso), depense: toAmount(b.depense), gazoil: toAmount(b.gazoil || 0), marge: signedAmount(b.marge) };
   const inv = b.inv_start ? String(b.inv_start) : null;
   if (inv && !isDate(inv)) throw httpError(400, 'Date du dernier inventaire invalide');
-  if (!inv && (d.versement || d.conso || d.depense || d.marge)) throw httpError(400, 'Indiquez la date du dernier inventaire');
+  if (!inv && (d.versement || d.conso || d.depense || d.gazoil || d.marge)) throw httpError(400, 'Indiquez la date du dernier inventaire');
   if (inv && inv >= first) throw httpError(400, 'Le dernier inventaire doit être avant le premier mois d’utilisation');
   const between = inv && db.prepare('SELECT start FROM siege_inventories WHERE start>? AND start<?').get(inv, first);
   if (between) throw httpError(400, `Un inventaire plus récent est enregistré le ${frDate(between.start)} : utilisez cette date`);
-  db.prepare('INSERT OR REPLACE INTO siege_depart(id,month,solde,inv_start,versement,conso,depense,marge) VALUES (1,?,?,?,?,?,?,?)')
-    .run(month, d.solde, inv, d.versement, d.conso, d.depense, d.marge);
+  db.prepare('INSERT OR REPLACE INTO siege_depart(id,month,solde,inv_start,versement,conso,depense,gazoil,marge) VALUES (1,?,?,?,?,?,?,?,?)')
+    .run(month, d.solde, inv, d.versement, d.conso, d.depense, d.gazoil, d.marge);
   res.json({ ok: true });
 }));
 api.delete('/siege/depart', A.can('siege', 'write'), wrap((req, res) => {
@@ -1097,7 +1097,7 @@ function cahier(date) {
       UNION SELECT COALESCE(cahier_date, date) FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) < ?1)`).get(date).d;
 
   const book = db.prepare('SELECT * FROM daybook WHERE date=?').get(date) || { date, total_factures: 0, note: '' };
-  const clientLines = (type) => db.prepare(`SELECT t.id, t.amount, t.designation, t.created_at, c.id AS client_id, c.name AS client, c.is_small, ci.name AS city, m.name AS member
+  const clientLines = (type) => db.prepare(`SELECT t.id, t.amount, t.designation, t.created_at, c.id AS client_id, c.name AS client, c.is_small, c.deleted_at IS NOT NULL AS deleted, ci.name AS city, m.name AS member
       FROM transactions t JOIN clients c ON c.id=t.client_id JOIN cities ci ON ci.id=c.city_id LEFT JOIN client_members m ON m.id=t.member_id
       WHERE t.type=? AND t.date=? ORDER BY t.id`).all(type, date);
   const versements = clientLines('versement');
@@ -1253,8 +1253,8 @@ api.get('/cahier-lignes', A.can('cahier', 'read'), wrap((req, res) => {
   db.prepare(`SELECT o.id, o.date, o.type, o.amount, o.designation, e.id AS employee_id, e.name AS employee FROM employee_ops o
               JOIN employees e ON e.id=o.employee_id WHERE o.type IN ('avance','bon') AND o.date BETWEEN ? AND ?`).all(from, to)
     .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'salaire', op: r.type, designation: [r.employee, r.designation].filter(Boolean).join(' · '), employee_id: r.employee_id, amount: r.amount }));
-  db.prepare(`SELECT id, COALESCE(cahier_date, date) AS date, payment_type, bank, designation, amount FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) BETWEEN ? AND ?`).all(from, to)
-    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'banque', designation: [r.payment_type, r.bank, r.designation].filter(Boolean).join(' · '), amount: r.amount }));
+  db.prepare(`SELECT id, COALESCE(cahier_date, date) AS date, date AS siege_date, payment_type, bank, designation, amount FROM siege_entries WHERE nature='versement' AND unpaid=0 AND COALESCE(cahier_date, date) BETWEEN ? AND ?`).all(from, to)
+    .forEach((r) => lines.push({ id: r.id, date: r.date, kind: 'banque', siege_date: r.siege_date, designation: [r.payment_type, r.bank, r.designation].filter(Boolean).join(' · '), amount: r.amount }));
   lines.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   // Fond de caisse avant et après la période
   const s = getSettings();

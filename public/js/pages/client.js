@@ -454,7 +454,7 @@ function entryBar(clientId, reload, members = []) {
   return form;
 }
 
-function editTx(t, reload, remove, members = []) {
+export function editTx(t, reload, remove, members = []) {
   const f = txFields(t);
   const by = members.length ? memberSelect(members, t) : null;
   modal({

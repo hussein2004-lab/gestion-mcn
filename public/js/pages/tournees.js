@@ -47,7 +47,7 @@ function entryForm(tournees, afterAdd) {
   });
   return form;
 }
-function editOp(o, tournees, reload) {
+export function editOp(o, tournees, reload) {
   const f = opFields(tournees, o);
   modal({
     title: 'Modifier le versement', wide: true,

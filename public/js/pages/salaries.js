@@ -265,7 +265,7 @@ function addOp(e, type, ops, date, afterAdd) {
   });
 }
 
-function editOp(o, employees, ops, reload) {
+export function editOp(o, employees, ops, reload) {
   const f = opFields(employees, ops, o);
   modal({
     title: 'Modifier l’opération', wide: true,

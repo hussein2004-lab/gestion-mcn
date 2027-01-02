@@ -142,8 +142,9 @@ export async function renderSiege(main, ym, part) {
   const all = rows.map((e) => (e.nature === 'versement' ? e : { ...e, payment_type: '', bank: '' }));
   const write = canWrite('siege');
   const parts = monthParts(ym, inventories);
-  // Partie affichée : celle demandée, sinon celle d'aujourd'hui pour le mois en cours, sinon la première
+  // Partie affichée : celle demandée (numéro, « fin », ou « j15 » : celle qui contient le 15), sinon celle d'aujourd'hui pour le mois en cours, sinon la première
   const page = part === 'fin' ? parts[parts.length - 1]
+    : part?.startsWith('j') ? partOf(`${ym}-${part.slice(1)}`, inventories) || parts[0]
     : parts[Number(part) - 1] || (ym === thisMonth ? partOf(today, inventories) : parts[0]);
   const reload = () => renderSiege(main, ym, String(page.idx));
   lastPage = page.href;
@@ -342,7 +343,7 @@ function inventoryPage(inventories, reload) {
 // Départ : solde au début du premier mois d'utilisation, et ce qui a été fait depuis le dernier inventaire.
 // Ces montants n'entrent que dans le bilan par inventaire, jamais dans le bilan par année.
 function departPage(depart, defaultMonth, reload) {
-  const d = depart || { month: defaultMonth, solde: 0, inv_start: '', versement: 0, conso: 0, depense: 0, marge: 0 };
+  const d = depart || { month: defaultMonth, solde: 0, inv_start: '', versement: 0, conso: 0, depense: 0, gazoil: 0, marge: 0 };
   const amountOf = (v, label) => amountInput({ value: v ? fmt(Math.abs(v)) : '', 'aria-label': label });
   const num = (el) => parseAmount(el.value) || 0;
   const month = h('input', { type: 'month', class: 'input', value: d.month, required: true });
@@ -353,18 +354,19 @@ function departPage(depart, defaultMonth, reload) {
   const versement = amountOf(d.versement, 'Versements');
   const conso = amountOf(d.conso, 'Consommation interne');
   const depense = amountOf(d.depense, 'Dépenses');
+  const gazoil = amountOf(d.gazoil, 'Gazoil');
   const marge = amountOf(d.marge, 'Marge');
   const margeSign = segmented([['1', 'Positive (+)'], ['-1', 'Négative (−)']], d.marge < 0 ? '-1' : '1', () => sync(), 'sm');
   const ca = amountInput({ 'aria-label': 'Chiffre d’affaires' });
-  // Chiffre d'affaires = versements + consommation interne + dépenses − marge.
+  // Chiffre d'affaires = versements + consommation interne + dépenses + gazoil − marge.
   // On saisit l'un ou l'autre (versements ou chiffre d'affaires) : le second se calcule.
   let caTyped = false;
-  const others = () => num(conso) + num(depense) - Number(margeSign.get()) * num(marge);
+  const others = () => num(conso) + num(depense) + num(gazoil) - Number(margeSign.get()) * num(marge);
   const show = (el, v) => { el.value = v ? fmt(v) : ''; };
   function sync() { if (caTyped) show(versement, num(ca) - others()); else show(ca, num(versement) + others()); }
   ca.addEventListener('input', () => { caTyped = ca.value.trim() !== ''; sync(); });
   versement.addEventListener('input', () => { caTyped = false; sync(); });
-  [conso, depense, marge].forEach((el) => el.addEventListener('input', sync));
+  [conso, depense, gazoil, marge].forEach((el) => el.addEventListener('input', sync));
   sync();
   const field = (label, ...kids) => h('div', { class: 'field' }, h('span', {}, label), ...kids);
   const two = (...kids) => h('div', { class: 'depart-grid' }, kids);
@@ -375,8 +377,9 @@ function departPage(depart, defaultMonth, reload) {
       h('h3', { class: 'depart-title' }, 'Depuis le dernier inventaire'),
       h('p', { class: 'small muted', style: { margin: 0 } }, 'Ce qui a été fait du dernier inventaire à la veille du premier mois. Compte dans le bilan par inventaire, pas dans le bilan par année, et ne change pas le solde.'),
       two(field('Date du dernier inventaire', inv), field('Marge (F CFA)', marge, margeSign),
-        field('Consommation interne (F CFA)', conso), field('Dépenses, gazoil compris (F CFA)', depense),
-        field('Versements (F CFA)', versement), field('Chiffre d’affaires (F CFA)', ca)),
+        field('Dépenses (F CFA)', depense), field('Gazoil (F CFA)', gazoil),
+        field('Consommation interne (F CFA)', conso), field('Versements (F CFA)', versement),
+        field('Chiffre d’affaires (F CFA)', ca)),
       h('p', { class: 'xs muted', style: { margin: 0 } }, 'Saisissez les versements ou le chiffre d’affaires : l’autre se calcule.'),
     ],
     actions: [
@@ -385,10 +388,10 @@ function departPage(depart, defaultMonth, reload) {
           && await attempt(() => DEL('/siege/depart'), 'Solde initial effacé')) reload();
       } } : null,
       { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async () => {
-        if ([solde, versement, conso, depense, marge, ca].some((el) => el.value.trim() && Number.isNaN(parseAmount(el.value)))) return toast('Montant invalide', 'error');
-        if (num(versement) < 0) return toast('Le chiffre d’affaires est trop petit par rapport aux dépenses, à la consommation interne et à la marge', 'error');
+        if ([solde, versement, conso, depense, gazoil, marge, ca].some((el) => el.value.trim() && Number.isNaN(parseAmount(el.value)))) return toast('Montant invalide', 'error');
+        if (num(versement) < 0) return toast('Le chiffre d’affaires est trop petit par rapport aux dépenses, au gazoil, à la consommation interne et à la marge', 'error');
         const body = { month: month.value, solde: Number(soldeSign.get()) * num(solde), inv_start: inv.value, versement: num(versement),
-          conso: num(conso), depense: num(depense), marge: Number(margeSign.get()) * num(marge) };
+          conso: num(conso), depense: num(depense), gazoil: num(gazoil), marge: Number(margeSign.get()) * num(marge) };
         if (await attempt(() => PUT('/siege/depart', body), 'Solde initial enregistré')) reload();
       } }].filter(Boolean),
   });
@@ -951,7 +954,7 @@ function buildSheet(entries, write, reload, { page, prev, report, noSolde, rnote
   return { table, bar };
 }
 
-async function editEntry(r, reload) {
+export async function editEntry(r, reload) {
   const opts = await GET('/siege/options');
   const f = siegeFields(opts, r);
   modal({

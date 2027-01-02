@@ -1593,7 +1593,7 @@ table.grid:not(.stack-sm, .client-ops):not(:has(tfoot)) tbody tr:last-child td, 
 .cj .slip-lines { margin-top: 0; background: #fff; border: 1px solid var(--bd); border-radius: 10px; overflow: hidden; }
 .line-text { display: grid; gap: 1px; }
 .line-name { font-size: 1.0625rem; font-weight: 650; line-height: 1.35; color: var(--ink); }
-a.line-name { justify-self: start; }
+a.line-name { justify-self: start; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 a.line-name:hover { color: var(--link); }
 .line-name.none { font-size: 1rem; font-weight: 400; color: var(--muted); }
 .line-more { font-size: var(--fs-sm); color: var(--ink-2); }
@@ -1646,7 +1646,8 @@ a.line-name:hover { color: var(--link); }
   .cj :is(.slip-line, .slip-line.no-tag) { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding: 9px 12px; }
   /* Étiquette et boutons en haut, nom et montant dessous */
   .cj .slip-line:not(.no-tag) > :nth-child(3) { grid-area: 1 / 2; }
-  .cj .slip-line.no-tag > :nth-child(2) { display: none; }
+  .cj .slip-line.no-tag > :nth-child(2) { grid-area: 2 / 1 / auto / -1; }
+  .cj .slip-line.no-tag > :nth-child(2):empty { display: none; }
   .cj .slip-line .amount { min-width: 0; }
 }
 

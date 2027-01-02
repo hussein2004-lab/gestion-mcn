@@ -63,12 +63,11 @@ function inventoryPeriods(inventories, entries, today, depart) {
   return list;
 }
 
-// Le gazoil y est compris dans les dépenses.
 // Ce qui a été fait du dernier inventaire à la veille du premier mois d'utilisation (saisi dans « Solde initial »)
 function departRow(d) {
-  const r = { depart: true, from: d.inv_start, versement: d.versement, conso: d.conso, depense: d.depense, gazoil: 0, marge: d.marge, hasMarge: d.marge !== 0,
-    ca: d.versement + d.conso + d.depense - d.marge, cut: `du ${fdate(d.inv_start)} au ${fdate(dayBefore(`${d.month}-01`))}` };
-  return { ...r, active: Boolean(r.versement || r.conso || r.depense || r.marge) };
+  const r = { depart: true, from: d.inv_start, versement: d.versement, conso: d.conso, depense: d.depense, gazoil: d.gazoil, marge: d.marge, hasMarge: d.marge !== 0,
+    ca: d.versement + d.conso + d.depense + d.gazoil - d.marge, cut: `du ${fdate(d.inv_start)} au ${fdate(dayBefore(`${d.month}-01`))}` };
+  return { ...r, active: Boolean(r.versement || r.conso || r.depense || r.gazoil || r.marge) };
 }
 const rowName = (r) => (r.depart ? 'Avant l’utilisation' : monthLabel(r.ym));
 

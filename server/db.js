@@ -335,6 +335,8 @@ if (!siegeCols.includes('orig_id')) db.exec('ALTER TABLE siege_entries ADD COLUM
 // Frais d'un versement impayé : s'ajoutent au solde du siège (et à la dette du client s'il a une page, ligne fee_tx_id)
 if (!siegeCols.includes('fee')) db.exec('ALTER TABLE siege_entries ADD COLUMN fee INTEGER NOT NULL DEFAULT 0');
 if (!siegeCols.includes('fee_tx_id')) db.exec('ALTER TABLE siege_entries ADD COLUMN fee_tx_id INTEGER');
+// Solde initial : gazoil séparé des dépenses (avant, il y était compris)
+if (!db.prepare('PRAGMA table_info(siege_depart)').all().some((c) => c.name === 'gazoil')) db.exec('ALTER TABLE siege_depart ADD COLUMN gazoil INTEGER NOT NULL DEFAULT 0');
 // Compte siège : factures de ciment, avoirs, retours, consommation interne, dépenses, gazoil, marge et autre (les deux seuls montants qui peuvent être négatifs) en plus des factures et versements.
 // SQLite ne sait pas modifier une contrainte CHECK : on reconstruit la table en gardant toutes les lignes.
 {

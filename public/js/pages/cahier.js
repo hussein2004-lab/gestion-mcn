@@ -3,7 +3,11 @@ import { mount,
   confirmDialog, bubble, amountInput, parseAmount, toast, localToday, modal, segmented,
   rowNotes, noteHead, noteCell, money, foldBtn, eyeAmount, suggest } from '../core.js';
 import { dateField } from '../datefield.js';
-import { filterBar, filterHead, periodLabel, norm } from '../filters.js';
+import { filterBar, filterHead, periodLabel, norm, seedFilter } from '../filters.js';
+import { editTx } from './client.js';
+import { editOp as editTour } from './tournees.js';
+import { editOp as editSalOp } from './salaries.js';
+import { editEntry } from './siege.js';
 import { filtersText, fileName } from '../print.js';
 
 const CATS = [['generale', 'Dépenses générales'], ['journalier', 'Journalier'], ['dechargement', 'Déchargement'], ['gazoil', 'Gazoil']];
@@ -17,6 +21,9 @@ const shiftMonth = (ym, n) => {
   const d = new Date(y, m - 1 + n, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
+
+// Page du compte siège ouverte sur le jour d'un versement, sans la période d'un ancien filtre
+const siegeLink = (date) => ({ href: `#/siege/${date.slice(0, 7)}/j${date.slice(8)}`, onclick: () => seedFilter('siegeMois', { from: '', to: '' }) });
 
 export async function renderCahier(main, date) {
   date = date || localToday();
@@ -66,11 +73,31 @@ export async function renderCahier(main, date) {
   const lineText = (name, href, details = []) => {
     const list = details.filter(Boolean);
     return h('span', { class: 'line-text' },
-      href ? h('a', { class: 'line-name', href }, name) : h('span', { class: `line-name ${name ? '' : 'none'}` }, name || 'Sans désignation'),
+      href ? h('a', { class: 'line-name', title: 'Ouvrir la page', ...(typeof href === 'string' ? { href } : href) }, name) : h('span', { class: `line-name ${name ? '' : 'none'}` }, name || 'Sans désignation'),
       list.length ? h('span', { class: 'line-more' }, list.flatMap((x, i) => (i ? [' · ', x] : [x]))) : null);
   };
-  const clientText = (v, usual) => lineText(v.client, `#/clients/${v.client_id}`,
-    [v.member, v.city, v.is_small ? 'Petit client' : '', usual(norm(v.designation)) ? '' : v.designation, `saisi à ${v.created_at.slice(11, 16)}`]);
+  const clientText = (v, usual) => lineText(v.client, canRead('clients') ? `#/clients/${v.client_id}` : null,
+    [v.member, v.city, v.is_small ? 'Petit client' : '', v.deleted ? 'Client supprimé' : '', usual(norm(v.designation)) ? '' : v.designation, `saisi à ${v.created_at.slice(11, 16)}`]);
+
+  // Une ligne venue d'une autre page se corrige ici avec la même fenêtre que là-bas, si on a le droit de modifier cette page.
+  // what : « le versement »… ; url : où la supprimer ; edit : ouvre la fenêtre ; before : boutons en plus
+  const actions = (module, what, x, url, edit, before = []) => {
+    const can = canWrite(module);
+    if (!can && !before.length) return h('span');
+    return h('span', { class: 'row-actions' }, before, can ? [
+      iconBtn('edit', `Modifier ${what}`, edit),
+      iconBtn('trash', `Supprimer ${what}`, async () => {
+        if (await confirmDialog(`Supprimer ${what}`, `Supprimer ${what} de ${fcfa(x.amount)}${x.who ? ` (${x.who})` : ''} ? La ligne disparaît aussi de sa page d’origine.`)
+          && await attempt(() => DEL(url), 'Ligne supprimée')) reload();
+      })] : null);
+  };
+  const editClientOp = async (v) => {
+    const r = await attempt(() => GET(`/clients/${v.client_id}`));
+    const op = r?.transactions.find((x) => x.id === v.id);
+    if (op) editTx(op, reload, null, r.client.members); else if (r) reload();
+  };
+  // Un client supprimé garde ses opérations telles quelles
+  const clientActions = (v, what) => (v.deleted ? h('span') : actions('clients', what, { amount: v.amount, who: v.client }, `/transactions/${v.id}`, () => editClientOp(v)));
 
   // ---------- Fond de caisse de départ (premier jour seulement : ensuite il se reporte tout seul) ----------
   let fondSec = null;
@@ -101,10 +128,13 @@ export async function renderCahier(main, date) {
   factInput.addEventListener('focus', () => factInput.select());
 
   const versLines = d.versements.map((v) => h('div', { class: 'slip-line no-tag', 'data-v': v.amount },
-    clientText(v, (x) => x === 'versement'), h('span'), h('span', { class: 'amount' }, fcfa(v.amount))));
+    clientText(v, (x) => x === 'versement'), clientActions(v, 'le versement'), h('span', { class: 'amount' }, fcfa(v.amount))));
   (d.tournees || []).forEach((v) => versLines.push(h('div', { class: 'slip-line', 'data-v': v.amount }, h('span', { class: 'tag tournee' }, 'Tournée'),
     lineText(v.tournee, canRead('clients') ? `#/clients/tournees/${v.tournee_id}` : null, [v.designation, `saisi à ${v.created_at.slice(11, 16)}`]),
-    h('span'), h('span', { class: 'amount' }, fcfa(v.amount)))));
+    actions('clients', 'le versement', { amount: v.amount, who: v.tournee }, `/tournees-operations/${v.id}`, async () => {
+      const r = await attempt(() => GET('/tournees'));
+      if (r) editTour({ ...v, date }, r.tournees, reload);
+    }), h('span', { class: 'amount' }, fcfa(v.amount)))));
 
   // ---------- Sorties ----------
   // Dépenses rangées par catégorie
@@ -125,6 +155,7 @@ export async function renderCahier(main, date) {
     h('span', { class: `tag ${s.red ? 'salaire-rouge' : 'salaire'}` }, s.red ? 'Salaire (rouge)' : 'Salaire'),
     lineText(s.designation),
     write ? h('span', { class: 'row-actions' },
+      iconBtn('edit', 'Modifier le retrait', () => editOldSalary(s, reload)),
       iconBtn('flag', s.red ? 'Retirer le rouge' : 'Mettre en rouge', () => attempt(() => PATCH(`/salaries/${s.id}`, { red: !s.red })).then(reload)),
       iconBtn('trash', 'Supprimer le retrait', async () => {
         if (await confirmDialog('Supprimer le retrait', `Supprimer le retrait de ${s.designation} (${fcfa(s.amount)}) ?`))
@@ -132,14 +163,17 @@ export async function renderCahier(main, date) {
       })) : h('span'),
     h('span', { class: 'amount' }, fcfa(s.amount))));
 
-  // Retraits espèces des clients : saisis dans les fiches clients, ils se corrigent là-bas
+  // Retraits espèces des clients : saisis dans les fiches clients
   const retLines = d.retraits.map((r) => h('div', { class: 'slip-line no-tag', 'data-v': r.amount },
-    clientText(r, (x) => x.startsWith('retrait')), h('span'), h('span', { class: 'amount' }, fcfa(r.amount))));
+    clientText(r, (x) => x.startsWith('retrait')), clientActions(r, 'le retrait'), h('span', { class: 'amount' }, fcfa(r.amount))));
 
-  // Avances et bons : saisis dans la page Salariés, ils se corrigent là-bas
+  // Avances et bons : saisis dans la page Salariés
   (d.avances || []).forEach((o) => salLines.push(h('div', { class: 'slip-line', 'data-v': o.amount }, h('span', { class: `tag ${o.type}` }, SAL_OPS[o.type]),
     lineText(o.employee, canRead('salaries') ? `#/salaries/employe/${o.employee_id}` : null, [o.designation]),
-    h('span'), h('span', { class: 'amount' }, fcfa(o.amount)))));
+    actions('salaries', o.type === 'bon' ? 'le bon' : 'l’avance', { amount: o.amount, who: o.employee }, `/employes-operations/${o.id}`, async () => {
+      const r = await attempt(() => GET('/employes'));
+      if (r) editSalOp({ ...o, date }, r.employees, r.ops, reload);
+    }), h('span', { class: 'amount' }, fcfa(o.amount)))));
 
   const report = async (b, cancel, days = 1) => {
     const r = await attempt(() => POST(`/cahier/banque/${b.id}/report`, { cancel, days }));
@@ -148,21 +182,23 @@ export async function renderCahier(main, date) {
     reload();
   };
   const verb = (b) => (b.cahier_date > b.date ? 'Reporté' : 'Avancé');
+  const bankPage = (b) => (canRead('siege') ? siegeLink(b.date) : null);
+  const bankActions = (b, moves) => actions('siege', 'le versement', { amount: b.amount, who: b.designation }, `/siege/${b.id}`, () => attempt(() => editEntry(b, reload)), moves.filter(Boolean));
   const bankLines = d.bank.map((b) => {
     const moved = b.cahier_date && b.cahier_date !== b.date;
     return h('div', { class: 'slip-line', 'data-v': b.amount },
       h('span', { class: 'tag banque' }, b.payment_type),
-      lineText(b.designation || 'Versement siège', null, [b.bank, moved ? h('span', { class: 'tag moved-tag' }, `${verb(b)} du ${fdate(b.date)}`) : null]),
-      write ? h('span', { class: 'row-actions' },
+      lineText(b.designation || 'Versement siège', bankPage(b), [b.bank, moved ? h('span', { class: 'tag moved-tag' }, `${verb(b)} du ${fdate(b.date)}`) : null]),
+      bankActions(b, write ? [
         moved && !b.avant_solde ? iconBtn('undo', `Remettre au ${fdate(b.date)} (date du compte siège)`, () => report(b, true)) : null,
         iconBtn('prev', 'Mettre au jour précédent', () => report(b, false, -1)),
-        iconBtn('next', 'Reporter au jour suivant', () => report(b, false, 1))) : h('span'),
+        iconBtn('next', 'Reporter au jour suivant', () => report(b, false, 1))] : []),
       h('span', { class: 'amount' }, fcfa(b.amount)));
   });
   d.bank_moved.forEach((b) => bankLines.push(h('div', { class: 'slip-line moved-out' },
     h('span', { class: 'tag banque' }, b.payment_type),
-    lineText(b.designation || 'Versement siège', null, [b.bank, h('a', { class: 'tag moved-tag', href: `#/cahier/${b.cahier_date}` }, `${verb(b)} au ${fdate(b.cahier_date)}`)]),
-    write && !b.avant_solde ? h('span', { class: 'row-actions' }, iconBtn('undo', 'Annuler le report', () => report(b, true))) : h('span'),
+    lineText(b.designation || 'Versement siège', bankPage(b), [b.bank, h('a', { class: 'tag moved-tag', href: `#/cahier/${b.cahier_date}` }, `${verb(b)} au ${fdate(b.cahier_date)}`)]),
+    bankActions(b, [write && !b.avant_solde ? iconBtn('undo', 'Annuler le report', () => report(b, true)) : null]),
     h('span', { class: 'amount' }, fcfa(b.amount)))));
 
   const note = h('textarea', { class: 'input', rows: 3, placeholder: 'Remarques sur la journée…', disabled: !write }, d.book.note || '');
@@ -278,6 +314,21 @@ function editExpense(x, reload) {
   });
 }
 
+// Ancien retrait de salaire, saisi avant la page Salariés
+function editOldSalary(s, reload) {
+  const des = h('input', { class: 'input maj', value: s.designation, required: true });
+  const amt = amountInput({ value: fmt(s.amount) });
+  modal({
+    title: 'Modifier le retrait',
+    body: [h('label', { class: 'field' }, h('span', {}, 'Désignation'), des), h('label', { class: 'field' }, h('span', {}, 'Montant (F CFA)'), amt)],
+    actions: [{ label: 'Annuler' }, { label: 'Enregistrer', class: 'btn-primary', submit: true, onClick: async (close) => {
+      const n = parseAmount(amt.value);
+      if (!n || n < 0) return toast('Saisissez un montant', 'error');
+      if (await attempt(() => PATCH(`/salaries/${s.id}`, { designation: des.value, amount: n }), 'Retrait modifié')) { close(); reload(); }
+    } }],
+  });
+}
+
 // ---------- Recherche et filtres sur une période ----------
 const RUBRIQUES = [
   ['', 'Toutes les lignes'],
@@ -375,7 +426,7 @@ export async function renderCahierSearch(main) {
     tbody.replaceChildren(...(list.length ? list.map((l) => h('tr', { class: l.red ? 'sal-red' : '', 'data-v': signed(l) },
       h('td', { class: 'amount' }, h('a', { href: `#/cahier/${l.date}` }, fdate(l.date))),
       h('td', {}, h('span', { class: `tag ${lineTag(l)}` }, lineLabel(l))),
-      h('td', {}, l.client_id ? h('a', { href: `#/clients/${l.client_id}` }, l.designation) : l.tournee_id && canRead('clients') ? h('a', { href: `#/clients/tournees/${l.tournee_id}` }, l.designation) : l.employee_id && canRead('salaries') ? h('a', { href: `#/salaries/employe/${l.employee_id}` }, l.designation) : (l.designation || h('span', { class: 'muted' }, 'Sans désignation'))),
+      h('td', {}, l.client_id ? h('a', { href: `#/clients/${l.client_id}` }, l.designation) : l.tournee_id && canRead('clients') ? h('a', { href: `#/clients/tournees/${l.tournee_id}` }, l.designation) : l.employee_id && canRead('salaries') ? h('a', { href: `#/salaries/employe/${l.employee_id}` }, l.designation) : l.kind === 'banque' && canRead('siege') ? h('a', siegeLink(l.siege_date), l.designation) : (l.designation || h('span', { class: 'muted' }, 'Sans désignation'))),
       h('td', { class: `r amount strong ${isIn(l) ? 'credit' : 'debt'}` }, `${isIn(l) ? '+' : '−'}${fmt(l.amount)}`),
       lineNote(l)))
       : [h('tr', {}, h('td', { colspan: 5 }, h('div', { class: 'empty' }, h('strong', {}, 'Aucune ligne'), 'Essayez une autre période ou une autre rubrique.')))]));
