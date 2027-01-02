@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS siege_entries (
   date TEXT NOT NULL,
   payment_type TEXT NOT NULL,
   bank TEXT,
-  nature TEXT NOT NULL CHECK (nature IN ('facture','ciment','avoir','retour','versement','conso','depense','marge','autre')),
+  nature TEXT NOT NULL CHECK (nature IN ('facture','ciment','avoir','retour','versement','conso','depense','gazoil','marge','autre')),
   designation TEXT NOT NULL DEFAULT '',
   amount INTEGER NOT NULL CHECK (amount >= 0 OR nature IN ('marge','autre')),
   highlights TEXT NOT NULL DEFAULT '{}',
@@ -335,19 +335,19 @@ if (!siegeCols.includes('orig_id')) db.exec('ALTER TABLE siege_entries ADD COLUM
 // Frais d'un versement impayé : s'ajoutent au solde du siège (et à la dette du client s'il a une page, ligne fee_tx_id)
 if (!siegeCols.includes('fee')) db.exec('ALTER TABLE siege_entries ADD COLUMN fee INTEGER NOT NULL DEFAULT 0');
 if (!siegeCols.includes('fee_tx_id')) db.exec('ALTER TABLE siege_entries ADD COLUMN fee_tx_id INTEGER');
-// Compte siège : factures de ciment, avoirs, retours, consommation interne, dépenses, marge et autre (les deux seuls montants qui peuvent être négatifs) en plus des factures et versements.
+// Compte siège : factures de ciment, avoirs, retours, consommation interne, dépenses, gazoil, marge et autre (les deux seuls montants qui peuvent être négatifs) en plus des factures et versements.
 // SQLite ne sait pas modifier une contrainte CHECK : on reconstruit la table en gardant toutes les lignes.
 {
   const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='siege_entries'").get().sql;
-  if (!sql.includes("'marge','autre')),")) {
+  if (!sql.includes("'depense','gazoil','marge','autre')),")) {
     const cols = db.prepare('PRAGMA table_info(siege_entries)').all().map((c) => c.name).join(',');
     const before = db.prepare('SELECT COUNT(*) n FROM siege_entries').get().n;
     // Le compteur d'identifiants est gardé : une nouvelle ligne ne reprend jamais la note d'une ligne supprimée
     const seq = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='siege_entries'").get()?.seq;
     const newSql = sql
-      .replace(/CHECK \(nature IN \([^)]*\)\)/, "CHECK (nature IN ('facture','ciment','avoir','retour','versement','conso','depense','marge','autre'))")
+      .replace(/CHECK \(nature IN \([^)]*\)\)/, "CHECK (nature IN ('facture','ciment','avoir','retour','versement','conso','depense','gazoil','marge','autre'))")
       .replace(/CHECK \(amount >= 0(?: OR nature = 'marge')?\)/, "CHECK (amount >= 0 OR nature IN ('marge','autre'))");
-    if (!newSql.includes("'depense','marge','autre')),") || !newSql.includes("OR nature IN ('marge','autre'))")) throw new Error('Migration du compte siège : table inattendue');
+    if (!newSql.includes("'depense','gazoil','marge','autre')),") || !newSql.includes("OR nature IN ('marge','autre'))")) throw new Error('Migration du compte siège : table inattendue');
     db.exec('BEGIN');
     try {
       db.exec('ALTER TABLE siege_entries RENAME TO siege_entries_old');

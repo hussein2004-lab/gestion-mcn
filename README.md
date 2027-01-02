@@ -93,7 +93,7 @@ Une action est refusée si ses données ont été modifiées entre-temps par que
 - **Cacher les montants** (œil du header, ou Alt+M) : tous les montants du site deviennent des points, calendrier compris, et le restent sur ce poste.
   Un clic sur un montant le montre seul, et chaque gros total a son propre œil. Excel, PDF et impression gardent les vrais montants.
 - **Versements clients du cahier** : tous les versements saisis dans les fiches clients à cette date.
-- **Compte siège** : un versement est normal, « consommation interne » ou « dépenses ». Les trois se déduisent du solde,
+- **Compte siège** : un versement est normal, « consommation interne », « dépenses » ou « gazoil ». Les quatre se déduisent du solde,
   mais seul le versement normal a un type de paiement et sort de la caisse du cahier de jour ; la banque se choisit pour un chèque ou un virement.
   La **marge**, saisie une fois par mois, compte comme une facture : positive elle s'ajoute au solde, négative elle s'en déduit.
 - **Excel, PDF et impression** : trois sorties du même document (mêmes colonnes, lignes et totaux). Une fenêtre demande quoi garder : totaux du haut,
@@ -103,7 +103,9 @@ Une action est refusée si ses données ont été modifiées entre-temps par que
   **Fin de mois** : date, désignation, facture (« Autre » y est avec son signe), versement. La marge est dans la colonne facture mais hors de son total ;
   avoirs et retours y sont en négatif, les versements impayés sont en négatif dans la colonne versement.
 - **Bilan du compte siège** (sous-onglet « Bilan »), par année ou d'un inventaire au suivant : marge = somme des marges des mois, avec leur moyenne par mois ;
-  chiffre d'affaires = versements (impayés retirés) + consommation interne + dépenses − marge (une marge négative s'ajoute donc).
+  chiffre d'affaires = versements (impayés retirés) + consommation interne + dépenses + gazoil − marge (une marge négative s'ajoute donc).
+  Dépenses (générales + journalier + déchargement) et gazoil sont les totaux du cahier de jour ; un mois sans montant au cahier garde les lignes du compte siège.
+  Un clic sur le total d'un mois l'ajoute au compte siège, daté du dernier jour du mois ; si le total change ensuite, un nouveau clic met la ligne à jour.
   Une période d'inventaire va du jour d'arrêt d'un inventaire à la veille du suivant ; une marge y compte à sa date.
   Un arrêt le 1er du mois ou le dernier jour du mois ne partage pas le mois : il est seulement marqué « inventaire » (après un arrêt
   le dernier jour, la nouvelle période commence le 1er du mois suivant).

@@ -1,7 +1,7 @@
 // Bilan du compte siège : marge et chiffre d'affaires, par année ou d'un inventaire au suivant.
 // Adresses : #/siege/bilan (année en cours), #/siege/bilan/2026, #/siege/bilan/inventaire (période en cours),
 // #/siege/bilan/inventaire-3 (à partir de l'inventaire n° 3), #/siege/bilan/inventaire-0 (avant le premier).
-import { mount, h, GET, fcfa, eyeAmount, fmt, fdate, icon, iconBtn, segmented, localToday, canWrite } from '../core.js';
+import { mount, h, GET, POST, attempt, confirmDialog, toast, fcfa, eyeAmount, fmt, fdate, icon, iconBtn, segmented, localToday, canWrite } from '../core.js';
 import { reportButtons } from '../filters.js';
 import { fileName } from '../print.js';
 import { monthLabel, shiftMonth, dayBefore, ddmm, partOf, siegeHead, hasInventory, beforeDepart } from './siege.js';
@@ -10,8 +10,18 @@ const sum = (list, key) => list.reduce((a, r) => a + r[key], 0);
 const tone = (v) => (v < 0 ? 'debt' : 'credit');
 const listOf = (yms) => yms.map((m) => monthLabel(m).toLowerCase()).join(', ');
 
+// Dépenses et gazoil du bilan : totaux du cahier de jour (dépenses = générales + journalier + déchargement).
+// Un mois sans montant au cahier garde les lignes saisies au compte siège.
+const FROM_CAHIER = { depense: 'Dépenses', gazoil: 'Gazoil' };
+const isCahier = (nature) => nature in FROM_CAHIER;
+function withCahier(siege, days) {
+  const lines = days.flatMap((d) => Object.keys(FROM_CAHIER).filter((k) => d[k]).map((nature) => ({ date: d.date, nature, amount: d[nature] })));
+  const has = new Set(lines.map((e) => e.date.slice(0, 7) + e.nature));
+  return [...siege.filter((e) => !has.has(e.date.slice(0, 7) + e.nature)), ...lines].sort((a, b) => a.date.localeCompare(b.date));
+}
+
 // Une ligne par mois entre deux dates (le premier et le dernier mois peuvent être coupés par un inventaire).
-// Chiffre d'affaires = versements + consommation interne + dépenses − marge (une marge négative s'ajoute donc).
+// Chiffre d'affaires = versements + consommation interne + dépenses + gazoil − marge (une marge négative s'ajoute donc).
 // Un versement impayé annule un versement : il est retiré des versements. Ses frais ne comptent pas.
 function monthRows(entries, from, to) {
   const rows = [];
@@ -22,12 +32,12 @@ function monthRows(entries, from, to) {
     const b = last > to ? to : last;
     const inside = entries.filter((e) => e.date >= a && e.date <= b);
     const of = (nature) => inside.filter((e) => e.nature === nature).reduce((t, e) => t + (e.unpaid ? -e.amount : e.amount), 0);
-    const r = { ym, versement: of('versement'), conso: of('conso'), depense: of('depense'), marge: of('marge'),
+    const r = { ym, versement: of('versement'), conso: of('conso'), depense: of('depense'), gazoil: of('gazoil'), marge: of('marge'),
       hasMarge: inside.some((e) => e.nature === 'marge'),
-      active: inside.some((e) => ['versement', 'conso', 'depense', 'marge'].includes(e.nature)),
+      active: inside.some((e) => ['versement', 'conso', 'depense', 'gazoil', 'marge'].includes(e.nature)),
       from: a,
       cut: a !== first && b !== last ? `du ${ddmm(a)} au ${ddmm(b)}` : a !== first ? `dès le ${ddmm(a)}` : b !== last ? `jusqu’au ${ddmm(b)}` : '' };
-    r.ca = r.versement + r.conso + r.depense - r.marge;
+    r.ca = r.versement + r.conso + r.depense + r.gazoil - r.marge;
     rows.push(r);
   }
   return rows;
@@ -53,18 +63,20 @@ function inventoryPeriods(inventories, entries, today, depart) {
   return list;
 }
 
+// Le gazoil y est compris dans les dépenses.
 // Ce qui a été fait du dernier inventaire à la veille du premier mois d'utilisation (saisi dans « Solde initial »)
 function departRow(d) {
-  const r = { depart: true, from: d.inv_start, versement: d.versement, conso: d.conso, depense: d.depense, marge: d.marge, hasMarge: d.marge !== 0,
+  const r = { depart: true, from: d.inv_start, versement: d.versement, conso: d.conso, depense: d.depense, gazoil: 0, marge: d.marge, hasMarge: d.marge !== 0,
     ca: d.versement + d.conso + d.depense - d.marge, cut: `du ${fdate(d.inv_start)} au ${fdate(dayBefore(`${d.month}-01`))}` };
   return { ...r, active: Boolean(r.versement || r.conso || r.depense || r.marge) };
 }
 const rowName = (r) => (r.depart ? 'Avant l’utilisation' : monthLabel(r.ym));
 
 export async function renderBilan(main, key = '') {
-  const { entries: rows0, inventories, depart } = await GET('/siege');
+  const [{ entries: rows0, inventories, depart }, days] = await Promise.all([GET('/siege'), GET('/siege/depenses-cahier')]);
   // Versements datés d'avant le solde initial : déjà compris dans les montants de départ, ils ne comptent pas une deuxième fois
-  const entries = rows0.filter((e) => !beforeDepart(e, depart));
+  const siege = rows0.filter((e) => !beforeDepart(e, depart));
+  const entries = withCahier(siege, days.filter((e) => !beforeDepart(e, depart)));
   const today = localToday();
   const byInv = key.startsWith('inventaire');
 
@@ -105,7 +117,7 @@ export async function renderBilan(main, key = '') {
   const first = byInv && depart && period.from === depart.inv_start;
   const months = monthRows(entries, first ? `${depart.month}-01` : period.from, period.to);
   const rows = first ? [departRow(depart), ...months] : months;
-  const tot = Object.fromEntries(['versement', 'conso', 'depense', 'marge', 'ca'].map((k) => [k, sum(rows, k)]));
+  const tot = Object.fromEntries(['versement', 'conso', 'depense', 'gazoil', 'marge', 'ca'].map((k) => [k, sum(rows, k)]));
   const margeName = byInv ? 'Marge inventaire' : 'Marge annuelle';
   const caName = byInv ? 'Chiffre d’affaires inventaire' : 'Chiffre d’affaires annuel';
 
@@ -130,16 +142,41 @@ export async function renderBilan(main, key = '') {
   // Moyenne des mois où la marge est saisie ; les montants d'avant l'utilisation couvrent plusieurs mois et n'y comptent pas
   const moyenne = nMonths ? Math.round(sum(months, 'marge') / nMonths) : null;
 
-  const COLS = [['versement', 'Versements'], ['conso', 'Consommation interne'], ['depense', 'Dépenses'], ['marge', 'Marge'], ['ca', 'Chiffre d’affaires']];
+  const COLS = [['versement', 'Versements'], ['conso', 'Consommation interne'], ['depense', 'Dépenses'], ['gazoil', 'Gazoil'], ['marge', 'Marge'], ['ca', 'Chiffre d’affaires']];
   const stopped = (r) => !r.depart && hasInventory(r.ym, inventories);
   const shown = (r, k) => (k === 'marge' ? r.hasMarge : r.active && (k === 'ca' || r[k]));
+
+  // Dépenses et gazoil d'un mois : un clic ajoute le total au compte siège, ou met à jour la ligne déjà ajoutée.
+  // Un mois coupé par un inventaire se passe en une fois, depuis le bilan par année.
+  const cell = (r, k) => {
+    if (!shown(r, k)) return '–';
+    const text = fmt(r[k]);
+    if (!isCahier(k) || r.depart || r.cut || !days.some((d) => d[k] && d.date.slice(0, 7) === r.ym)) return text;
+    const lines = siege.filter((e) => e.nature === k && e.date.slice(0, 7) === r.ym);
+    const posted = sum(lines, 'amount');
+    if (lines.length && posted === r[k]) return h('span', { class: 'bilan-post done', 'data-hint': 'Au compte siège', title: 'Déjà ajouté au compte siège' }, text);
+    if (!canWrite('siege')) return text;
+    const hint = lines.length ? 'Mettre à jour' : 'Ajouter au siège';
+    const name = `${FROM_CAHIER[k]} de ${monthLabel(r.ym).toLowerCase()}`;
+    return h('button', { type: 'button', class: `bilan-post ${lines.length ? 'late' : ''}`, 'data-hint': hint, 'aria-label': `${name}, ${text} F. ${hint}`,
+      title: lines.length ? `Au compte siège : ${fcfa(posted)}` : 'Ajouter ce total au compte siège', onclick: () => post(r, k, name, lines) }, text);
+  };
+  async function post(r, k, name, lines) {
+    if (lines.length > 1) return toast(`Le compte siège a ${lines.length} lignes « ${FROM_CAHIER[k]} » pour ce mois : gardez-en une seule, puis recommencez`, 'error');
+    const last = dayBefore(`${shiftMonth(r.ym, 1)}-01`);
+    const text = (lines.length ? `La ligne du compte siège passera de ${fcfa(lines[0].amount)} à ${fcfa(r[k])}.`
+      : `${fcfa(r[k])} seront ajoutés au compte siège en versement « ${FROM_CAHIER[k]} », à la date du ${fdate(last)}, et déduits du solde.`)
+      + (today < last ? ' Le mois n’est pas fini : si d’autres montants s’ajoutent, cliquez de nouveau pour mettre la ligne à jour.' : '');
+    if (!await confirmDialog(name, text, lines.length ? 'Mettre à jour la ligne' : 'Ajouter au compte siège', false)) return;
+    if (await attempt(() => POST('/siege/depenses-cahier', { month: r.ym, nature: k }), lines.length ? 'Ligne du compte siège mise à jour' : `${FROM_CAHIER[k]} ajouté${k === 'depense' ? 'es' : ''} au compte siège`)) renderBilan(main, key);
+  }
 
   mount(main, head,
     h('div', { class: 'bilan-bar' }, mode,
       h('div', { class: 'day-nav' }, step('chevL', 'Période précédente', periods[at - 1]), select, step('chevR', 'Période suivante', periods[at + 1])), enter, h('div', { class: 'bilan-out' }, reportButtons(() => report()))),
     h('div', { class: 'bilan-figures' },
       figure(margeName, tot.marge, [margeDetail, moyenne === null ? null : h('div', { class: 'bilan-avg' }, 'Moyenne par mois : ', eyeAmount('bilan-moyenne', 'Moyenne des marges', fcfa(moyenne)))], nMarges ? tone(tot.marge) : ''),
-      figure(caName, tot.ca, tot.marge < 0 ? 'Versements + consommation interne + dépenses + marge négative' : 'Versements + consommation interne + dépenses − marge')),
+      figure(caName, tot.ca, tot.marge < 0 ? 'Versements + consommation interne + dépenses + gazoil + marge négative' : 'Versements + consommation interne + dépenses + gazoil − marge')),
     warnings.length ? h('div', { class: 'bilan-warn' }, icon('flag'), h('div', {}, warnings.map((w) => h('div', {}, w)))) : null,
     h('div', { class: 'panel' },
       h('div', { class: 'panel-head' }, h('h2', {}, 'Mois par mois')),
@@ -147,9 +184,11 @@ export async function renderBilan(main, key = '') {
         h('thead', {}, h('tr', {}, h('th', { class: 'bilan-name' }, 'Mois'), COLS.map(([, l]) => h('th', { class: 'r' }, l)))),
         h('tbody', {}, rows.map((r) => h('tr', { class: r.active ? '' : 'idle', 'data-v': r.active ? r.ca : '' },
           h('td', { class: 'bilan-name' }, r.depart ? rowName(r) : h('a', { href: r.cut ? partOf(r.from, inventories).href : `#/siege/${r.ym}`, title: 'Ouvrir ce mois' }, rowName(r)), r.cut ? h('span', { class: 'muted xs' }, ` ${r.cut}`) : null, stopped(r) ? h('span', { class: 'inv-tag' }, 'Inventaire') : null),
-          COLS.map(([k]) => h('td', { class: `r amount ${k === 'ca' ? 'strong' : ''} ${k === 'marge' && r.hasMarge ? tone(r.marge) : ''}`, 'data-v': shown(r, k) ? r[k] : '' }, shown(r, k) ? fmt(r[k]) : '–'))))),
+          COLS.map(([k]) => h('td', { class: `r amount ${k === 'ca' ? 'strong' : ''} ${k === 'marge' && r.hasMarge ? tone(r.marge) : ''}`, 'data-v': shown(r, k) ? r[k] : '' }, cell(r, k)))))),
         h('tfoot', {}, h('tr', {}, h('td', { class: 'bilan-name' }, 'Total'), COLS.map(([k]) => h('td', { class: `r amount ${k === 'marge' && nMarges ? tone(tot.marge) : ''}` }, fmt(tot[k])))))))),
-    h('p', { class: 'xs muted' }, 'Chiffre d’affaires d’un mois = versements + consommation interne + dépenses − marge. Une marge positive se déduit, une marge négative s’ajoute. ', unpaidNote),
+    h('p', { class: 'xs muted' }, 'Les dépenses (générales, journalier et déchargement) et le gazoil viennent du cahier de jour.',
+      canWrite('siege') ? ` À la fin du mois, cliquez sur un montant pour l’ajouter au compte siège.${months.some((r) => r.cut) ? ' Pour un mois partagé par un inventaire, faites-le depuis le bilan par année.' : ''}` : ''),
+    h('p', { class: 'xs muted' }, 'Chiffre d’affaires d’un mois = versements + consommation interne + dépenses + gazoil − marge. Une marge positive se déduit, une marge négative s’ajoute. ', unpaidNote),
     h('p', { class: 'xs muted' }, 'Pour additionner : cliquez-glissez sur des montants, cliquez un en-tête pour toute la colonne, ou cochez des mois pour la somme de leur chiffre d’affaires. Le résultat s’affiche en bas de l’écran.'));
 
   function report() {
@@ -163,7 +202,7 @@ export async function renderBilan(main, key = '') {
         name: 'Mois par mois', columns: [{ label: 'Mois' }, ...COLS.map(([, label]) => ({ label, align: 'r' }))],
         rows: rows.map((r) => [rowName(r) + (r.cut ? ` (${r.cut})` : '') + (stopped(r) ? ' · inventaire' : ''), ...COLS.map(([k]) => ({ text: shown(r, k) ? fmt(r[k]) : '–', cls: k === 'marge' && r.hasMarge ? tone(r.marge) : k === 'ca' ? 'strong' : '' }))]),
         foot: [['Total', ...COLS.map(([k]) => fmt(tot[k]))]],
-        note: ['Chiffre d’affaires = versements + consommation interne + dépenses − marge.', ...warnings, unpaidNote].filter(Boolean).join(' '),
+        note: ['Chiffre d’affaires = versements + consommation interne + dépenses + gazoil − marge. Dépenses et gazoil : totaux du cahier de jour.', ...warnings, unpaidNote].filter(Boolean).join(' '),
       }],
     };
   }

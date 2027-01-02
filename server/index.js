@@ -896,8 +896,8 @@ function margeFromBody(b, id) {
 }
 // oldMember : membre déjà choisi pour ce versement impayé (compte commun)
 function siegeFromBody(b, id = 0, oldMember = null) {
-  const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'conso', 'depense', 'marge', 'autre'].includes(b.nature) ? b.nature : null;
-  if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement, consommation interne, dépense, marge ou autre');
+  const nature = ['facture', 'ciment', 'avoir', 'retour', 'versement', 'conso', 'depense', 'gazoil', 'marge', 'autre'].includes(b.nature) ? b.nature : null;
+  if (!nature) throw httpError(400, 'Indiquez la nature : facture, facture ciment, avoir, retour, versement, consommation interne, dépense, gazoil, marge ou autre');
   const dep = getDepart();
   const unpaidAsked = b.unpaid === true || b.unpaid === 1 || b.unpaid === '1';
   if (dep && dateOr(b.date) < `${dep.month}-01` && (nature !== 'versement' || unpaidAsked)) throw httpError(400, `Date avant le premier mois d’utilisation (${dep.month.split('-').reverse().join('/')}) : ce montant est déjà compris dans le solde initial. Seul un versement normal peut être saisi à cette date`);
@@ -910,12 +910,12 @@ function siegeFromBody(b, id = 0, oldMember = null) {
     if (!amount) throw httpError(400, 'Saisissez un montant');
     return { date: dateOr(b.date), payment_type: '', bank: null, nature, designation, amount, unpaid: 0, client_id: null, orig_id: null, fee: 0 };
   }
-  // Consommation interne et dépenses : sous-catégories de « Versement », déduites du solde du siège
+  // Consommation interne, dépenses et gazoil : sous-catégories de « Versement », déduites du solde du siège
   // mais absentes du cahier de jour (qui ne lit que nature='versement').
   // Seul un versement normal a un type de paiement ; la banque accompagne un chèque ou un virement
   if (nature !== 'versement') {
-    // Consommation interne et dépenses : la désignation est le nom de la sous-catégorie
-    const designation = { conso: 'Consommation interne', depense: 'Dépenses' }[nature] || maj(b.designation, 200);
+    // Consommation interne, dépenses et gazoil : la désignation est le nom de la sous-catégorie
+    const designation = { conso: 'Consommation interne', depense: 'Dépenses', gazoil: 'Gazoil' }[nature] || maj(b.designation, 200);
     return { date: dateOr(b.date), payment_type: '', bank: null, nature, designation, amount: toAmount(b.amount), unpaid: 0, client_id: null, orig_id: null, fee: 0 };
   }
   // Un type ou une banque déjà dans la liste garde son nom, même tapé autrement ; un nouveau est en majuscules
@@ -1022,6 +1022,33 @@ api.delete('/siege/:id', A.can('siege', 'write'), wrap((req, res) => {
     db.prepare('DELETE FROM siege_entries WHERE id=?').run(old.id);
   });
   res.json({ ok: true });
+}));
+// Dépenses du cahier de jour pour le bilan : « depense » = générales + journalier + déchargement, le gazoil est à part
+const CAHIER_EXP = { depense: "category IN ('generale','journalier','dechargement')", gazoil: "category='gazoil'" };
+api.get('/siege/depenses-cahier', A.can('siege', 'read'), (req, res) => {
+  const total = (k) => `SUM(CASE WHEN ${CAHIER_EXP[k]} THEN amount ELSE 0 END) AS ${k}`;
+  res.json(db.prepare(`SELECT date, ${total('depense')}, ${total('gazoil')} FROM expenses GROUP BY date ORDER BY date`).all());
+});
+// Depuis le bilan : le total du mois devient une ligne du compte siège datée du dernier jour du mois.
+// Une seule ligne par mois et par sorte : si elle existe déjà, son montant est mis à jour.
+api.post('/siege/depenses-cahier', A.can('siege', 'write'), wrap((req, res) => {
+  const { month, nature } = req.body;
+  if (!isMonth(month)) throw httpError(400, 'Mois invalide');
+  if (!Object.hasOwn(CAHIER_EXP, String(nature))) throw httpError(400, 'Choisissez les dépenses ou le gazoil');
+  const [y, m] = month.split('-').map(Number);
+  const date = `${month}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+  const amount = tx(() => {
+    const total = db.prepare(`SELECT SUM(amount) t FROM expenses WHERE ${CAHIER_EXP[nature]} AND date BETWEEN ? AND ?`).get(`${month}-01`, date).t || 0;
+    if (!total) throw httpError(400, `Rien à ajouter : aucun montant dans le cahier de jour en ${monthName(month)}`);
+    const lines = db.prepare('SELECT id FROM siege_entries WHERE nature=? AND date BETWEEN ? AND ?').all(nature, `${month}-01`, date);
+    if (lines.length > 1) throw httpError(400, `Le compte siège a déjà ${lines.length} lignes de ce type en ${monthName(month)} : gardez-en une seule, puis recommencez`);
+    const e = siegeFromBody({ date, nature, amount: total });
+    if (lines.length) db.prepare('UPDATE siege_entries SET amount=? WHERE id=?').run(e.amount, lines[0].id);
+    else db.prepare('INSERT INTO siege_entries(date,payment_type,nature,designation,amount,created_by) VALUES (?,?,?,?,?,?)')
+      .run(e.date, e.payment_type, e.nature, e.designation, e.amount, req.user.id);
+    return e.amount;
+  });
+  res.json({ ok: true, amount });
 }));
 // Surlignage de cellules : { cells: [{id, col}], color: '#hex' | null }
 api.post('/siege/highlight', A.can('siege', 'write'), wrap((req, res) => {

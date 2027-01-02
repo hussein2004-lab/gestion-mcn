@@ -21,8 +21,8 @@ const NATURES = [
 ];
 // Sous-catégories de « Versement ». Toutes se déduisent du solde ; seul le versement normal a un type de paiement
 // et sort de la caisse du cahier de jour.
-const SUBS = [['versement', 'Versement normal'], ['conso', 'Consommation interne'], ['depense', 'Dépenses']];
-const isSub = (n) => n === 'conso' || n === 'depense';
+const SUBS = [['versement', 'Versement normal'], ['conso', 'Consommation interne'], ['depense', 'Dépenses'], ['gazoil', 'Gazoil']];
+const isSub = (n) => n === 'conso' || n === 'depense' || n === 'gazoil';
 const natureLabel = { ...Object.fromEntries(SUBS), ...Object.fromEntries(NATURES.map(([k, l]) => [k, l])) };
 const natureCode = Object.fromEntries(NATURES.map(([k, , c]) => [k, c]));
 const sitePrefix = (nature, date) => (natureCode[nature] ? String(date || localToday()).slice(2, 4) + natureCode[nature] : '');
@@ -191,7 +191,7 @@ export async function renderSiege(main, ym, part) {
   const fb = filterBar('siegeMois', ['q', 'period'], () => draw(), {
     placeholder: 'Facture, chèque, montant…',
     selects: [
-      { key: 'nature', label: 'Nature', options: [['', 'Toutes les natures'], ['facture', 'Factures'], ['ciment', 'Factures ciment'], ['avoir', 'Avoirs'], ['retour', 'Retours'], ['versement', 'Versements (tous)'], ['paye', 'Versements normaux'], ['impaye', 'Versements impayés'], ['conso', 'Consommation interne'], ['depense', 'Dépenses'], ['marge', 'Marges'], ['autre', 'Autre']] },
+      { key: 'nature', label: 'Nature', options: [['', 'Toutes les natures'], ['facture', 'Factures'], ['ciment', 'Factures ciment'], ['avoir', 'Avoirs'], ['retour', 'Retours'], ['versement', 'Versements (tous)'], ['paye', 'Versements normaux'], ['impaye', 'Versements impayés'], ['conso', 'Consommation interne'], ['depense', 'Dépenses'], ['gazoil', 'Gazoil'], ['marge', 'Marges'], ['autre', 'Autre']] },
       { key: 'ptype', label: 'Type de paiement', options: [['', 'Tous les paiements'], ...ptypes.map((p) => [p, p])] },
       { key: 'bank', label: 'Banque', options: [['', 'Toutes les banques'], ...banks.map((b) => [b, b])] },
     ],
@@ -289,7 +289,7 @@ export async function renderSiege(main, ym, part) {
       tableSlot,
       tableSlot,
       totalsEl),
-    h('p', { class: 'xs muted' }, 'Calcul du solde : factures et factures ciment s’ajoutent ; avoirs, retours et versements (consommation interne et dépenses comprises) se déduisent. La marge du mois s’ajoute si elle est positive, se déduit si elle est négative ; « Autre » s’ajoute ou se déduit selon votre choix.'),
+    h('p', { class: 'xs muted' }, 'Calcul du solde : factures et factures ciment s’ajoutent ; avoirs, retours et versements (consommation interne, dépenses et gazoil compris) se déduisent. La marge du mois s’ajoute si elle est positive, se déduit si elle est négative ; « Autre » s’ajoute ou se déduit selon votre choix.'),
     h('p', { class: 'xs muted' }, `Pour additionner${write ? ' ou surligner' : ''} : cochez les cases au début des lignes (plusieurs à la fois, glissez sur les cases pour une suite, Maj+clic pour une plage, la case du haut pour tout). On peut aussi cliquer-glisser sur des cases du tableau ou cliquer un en-tête pour toute la colonne. La moyenne, le nombre et la somme s’affichent en bas de l’écran.`));
   draw();
 }
@@ -375,7 +375,7 @@ function departPage(depart, defaultMonth, reload) {
       h('h3', { class: 'depart-title' }, 'Depuis le dernier inventaire'),
       h('p', { class: 'small muted', style: { margin: 0 } }, 'Ce qui a été fait du dernier inventaire à la veille du premier mois. Compte dans le bilan par inventaire, pas dans le bilan par année, et ne change pas le solde.'),
       two(field('Date du dernier inventaire', inv), field('Marge (F CFA)', marge, margeSign),
-        field('Consommation interne (F CFA)', conso), field('Dépenses (F CFA)', depense),
+        field('Consommation interne (F CFA)', conso), field('Dépenses, gazoil compris (F CFA)', depense),
         field('Versements (F CFA)', versement), field('Chiffre d’affaires (F CFA)', ca)),
       h('p', { class: 'xs muted', style: { margin: 0 } }, 'Saisissez les versements ou le chiffre d’affaires : l’autre se calcule.'),
     ],
@@ -406,6 +406,7 @@ function calcTerms(tot, ctx) {
   t.push(['−', 'Versements reçus', tot.versement, 'credit']);
   if (tot.conso) t.push(['−', 'Consommation interne', tot.conso, 'credit']);
   if (tot.depense) t.push(['−', 'Dépenses', tot.depense, 'credit']);
+  if (tot.gazoil) t.push(['−', 'Gazoil', tot.gazoil, 'credit']);
   if (tot.impaye) t.push(['+', 'Versements impayés', tot.impaye, 'debt']);
   if (tot.frais) t.push(['+', 'Frais d’impayés', tot.frais, 'debt']);
   if (ctx) t.push(['=', `Solde fin ${ctx.label.toLowerCase()}`, ctx.solde]);
@@ -413,9 +414,9 @@ function calcTerms(tot, ctx) {
 }
 
 function totals(list) {
-  const tot = { facture: 0, ciment: 0, marge: 0, autre: 0, avoir: 0, retour: 0, versement: 0, conso: 0, depense: 0, impaye: 0, frais: 0, cheque: 0 };
+  const tot = { facture: 0, ciment: 0, marge: 0, autre: 0, avoir: 0, retour: 0, versement: 0, conso: 0, depense: 0, gazoil: 0, impaye: 0, frais: 0, cheque: 0 };
   list.forEach((e) => { tot[kindOfEntry(e)] += e.amount; tot.frais += feeOf(e); if (isCheque(e.payment_type)) tot.cheque += e.amount; });
-  tot.ecart = tot.facture + tot.ciment + tot.marge + tot.autre + tot.impaye + tot.frais - tot.avoir - tot.retour - tot.versement - tot.conso - tot.depense;
+  tot.ecart = tot.facture + tot.ciment + tot.marge + tot.autre + tot.impaye + tot.frais - tot.avoir - tot.retour - tot.versement - tot.conso - tot.depense - tot.gazoil;
   return tot;
 }
 
@@ -467,7 +468,7 @@ function fullReport(list, st, { page, prev, report, solde, noSolde }, rnotes) {
 
 // Format de fin de mois : lignes affichées, en 4 colonnes : date, désignation (avec nature, paiement et banque), facture, versement.
 // Colonne facture : factures, factures ciment, autre (avec son signe), frais d'impayé ; avoirs et retours en négatif ; marge (montrée mais hors du total).
-// Colonne versement : versements, consommation interne, dépenses ; versements impayés en négatif.
+// Colonne versement : versements, consommation interne, dépenses, gazoil ; versements impayés en négatif.
 // Ainsi : solde = solde précédent + total factures + marge − total versements. Le surlignage est conservé.
 function monthEndReport(list, st, { page, prev, report, solde, noSolde }) {
   const partial = noSolde || isOther(st);
@@ -651,7 +652,7 @@ function siegeFields(opts, init = {}) {
     if (isAutre()) autrePick.sync(); else designation.hidden = false;
     designation.placeholder = isAutre() ? 'De quoi s’agit-il ?' : 'Nom, n° de chèque…';
     unpaidBtn.hidden = !isVersement();
-    // Consommation interne et dépenses : la désignation est le nom de la sous-catégorie, rien à saisir
+    // Consommation interne, dépenses et gazoil : la désignation est le nom de la sous-catégorie, rien à saisir
     desigField.hidden = inVersement() && !isVersement();
     unpaidBtn.classList.toggle('on', isUnpaid());
     unpaidBtn.setAttribute('aria-pressed', String(isUnpaid()));

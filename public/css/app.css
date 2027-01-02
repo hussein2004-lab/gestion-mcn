@@ -234,6 +234,7 @@ tr:hover .row-actions, tr:focus-within .row-actions { opacity: 1; }
 .tag.avoir { background: #FFF1D6; color: #8A5A00; }
 .tag.conso { background: #E3F0F7; color: #1F5F80; }
 .tag.depense { background: #FBE9DD; color: #9A4312; }
+.tag.gazoil { background: #F0EBDD; color: #6A5312; }
 .tag.marge { background: #DDF3F0; color: #0F5F57; }
 .tag.report { background: var(--steel-2); color: var(--ink); font-weight: 600; }
 /* Compte siège : ligne du solde reporté du mois précédent, toujours en tête */
@@ -616,7 +617,7 @@ table.sheet td.r { max-width: none; }
 /* ---------- Ligne « Petits clients » dans une ville, et leur page ---------- */
 .small-link {
   display: flex; align-items: center; gap: 10px; padding: 11px 14px; color: var(--ink);
-  border-top: 1px solid var(--line); background: var(--head);
+  border-block: 1px solid var(--line); background: var(--head);
 }
 .small-link:hover { text-decoration: none; background: color-mix(in srgb, var(--tint-soft) 60%, #fff); }
 .small-link-ico { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; flex: none; background: var(--surface); color: var(--tint); border: 1px solid var(--line); }
@@ -627,7 +628,8 @@ table.sheet td.r { max-width: none; }
 .small-link .num { font-size: var(--fs-sm); white-space: nowrap; }
 .small-link-go { font-size: 1.3rem; line-height: 1; color: var(--muted); }
 .small-page td.small-name { font-weight: 700; width: 30%; }
-.small-page .quick-add { padding: 12px 14px; }
+.small-page .quick-add { padding: 12px 14px; border-top: 0; border-bottom: 1px solid var(--line); }
+.small-page .filter-summary { padding: 10px 14px; border-bottom: 1px solid #DDAE55; background: #FFF6E3; }
 .small-page .quick-add .input { max-width: 360px; }
 button.chip { border: 0; cursor: pointer; font: inherit; font-size: var(--fs-xs); font-weight: 700; }
 button.chip:hover { filter: brightness(.95); box-shadow: 0 0 0 1px currentColor; }
@@ -1403,6 +1405,14 @@ table.grid tr[data-v] > td.xsel { box-shadow: inset 0 0 0 2px var(--focus); back
 .bilan-scroll { overflow-x: auto; }
 .bilan-table tr.idle td, .bilan-table tr.idle a { color: var(--muted); }
 .bilan-table tbody tr:last-child td { border-bottom: 0; }
+/* Dépenses et gazoil : le montant est un bouton, ce qu'il fait est écrit dessous (hors du texte copié ou imprimé) */
+.bilan-post { display: inline-block; padding: 4px 8px; margin: -2px -8px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: right; }
+button.bilan-post { cursor: pointer; }
+button.bilan-post:hover { background: #E6F2F5; }
+.bilan-post::after { content: attr(data-hint); display: block; font-size: var(--fs-xs); font-weight: 600; line-height: 1.3; color: var(--primary); }
+button.bilan-post::after { text-decoration: underline; text-underline-offset: 2px; }
+.bilan-post.done::after { content: '✓ ' attr(data-hint); color: var(--credit); }
+.bilan-post.late::after { color: #8A5A00; }
 .bilan-table tfoot td { font-weight: 800; border-top: 2px solid var(--line-strong); background: var(--head); }
 @media (max-width: 640px) {
   .bilan-figures { grid-template-columns: 1fr; }
